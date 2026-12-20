@@ -340,7 +340,11 @@ class CourseDateController extends Controller
         abort_unless(TeachingExplanationCatalog::find($attachment->explanation_key), 404);
 
         return ($request->expectsJson()
-            ? response()->json(['explanation' => $attachment->explanation_key, 'return_url' => '/admin/teaching?course='.$attachment->material->courseDate->teaching_course_id.'&panel=table'])
+            ? response()->json([
+                'explanation' => $attachment->explanation_key,
+                'return_url' => '/admin/teaching?course='.$attachment->material->courseDate->teaching_course_id.'&panel=table',
+                ...TeachingExplanationCatalog::workspaceProps($attachment->explanation_key, (string) $request->user()?->getAuthIdentifier()),
+            ])
             : response()->view('homepage'))->header('Cache-Control', 'private, no-store');
     }
 

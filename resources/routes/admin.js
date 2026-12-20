@@ -150,6 +150,7 @@ export const routes = [
     { path: '/admin/teaching-tools/explanations/networks', component: TeachingTools, props: { section: 'explanations', category: 'networks' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/artificial-intelligence', component: TeachingTools, props: { section: 'explanations', category: 'artificial-intelligence' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases', component: TeachingTools, props: { section: 'explanations', category: 'databases' }, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/database-workshop', component: TeachingTools, props: { section: 'database-workshop', category: 'database-workshop' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/table-design', component: TeachingTools, props: { section: 'explanations', explanation: 'table-design' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/book-queries', component: TeachingTools, props: { section: 'explanations', explanation: 'book-queries' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/neural-network-learning', component: TeachingTools, props: { section: 'explanations', explanation: 'neural-network-learning' }, meta: { capability: 'teaching' } },

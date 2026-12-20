@@ -832,7 +832,7 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('.teaching-nav')
 
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/multiple-choice')
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen', 'Selbst ausprobieren'])
         expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(true)
         expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
     })
@@ -851,7 +851,7 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('[aria-label="Unterricht Tools"]')
 
         expect(navigation.findAll('a').map(link => link.text())).toEqual([
-            'Multiple Choice', 'Tests', 'Spiele', 'Erklärungen',
+            'Multiple Choice', 'Tests', 'Spiele', 'Erklärungen', 'Selbst ausprobieren',
         ])
         await navigation.get(`a[href="${testsPath}"]`).trigger('click')
         await flushPromises()
@@ -1492,6 +1492,8 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        expect(lab.get('a[href="/admin/teaching-tools/database-workshop"]').text()).toContain('Selbst ausprobieren')
+        expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(3)
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
         expect(button('Zurück').attributes()).toHaveProperty('disabled')

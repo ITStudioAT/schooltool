@@ -45,6 +45,16 @@
                         <span class="teaching-nav__button-title">Erklärungen</span>
                     </span>
                 </v-btn>
+                <v-btn
+                    value="database-workshop"
+                    to="/admin/teaching-tools/database-workshop"
+                    prepend-icon="mdi-database-edit-outline"
+                    :aria-pressed="section === 'database-workshop'"
+                    class="teaching-nav__button">
+                    <span class="teaching-nav__button-copy">
+                        <span class="teaching-nav__button-title">Selbst ausprobieren</span>
+                    </span>
+                </v-btn>
             </v-btn-toggle>
         </v-sheet>
         <div v-if="filterApplies" class="teaching-school-filter mb-3">
@@ -61,7 +71,8 @@
         <template v-if="!loadingSchools || (!filterApplies && section !== 'multiple-choice')">
             <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" :v4="v4Workspace" />
             <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" :v4="v4Workspace" />
-            <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" :v4="v4Workspace" />
+            <TeachingExplanations v-else-if="section === 'explanations' || section === 'database-workshop'"
+                :key="accountKey" :category="category" :explanation="explanation" :v4="v4Workspace" />
             <MultipleChoiceWorkspace v-else :key="accountKey" :v4="v4Workspace" />
         </template>
     </v-container>
@@ -131,7 +142,7 @@ provide(teachingToolsSchoolsKey, {
 })
 
 let schoolRequest = 0
-const schoolOptionsAccount = computed(() => props.section === 'explanations' ? null : accountKey.value)
+const schoolOptionsAccount = computed(() => ['explanations', 'database-workshop'].includes(props.section) ? null : accountKey.value)
 watch(schoolOptionsAccount, loadSchools, { immediate: true })
 
 function validSelection(values) {

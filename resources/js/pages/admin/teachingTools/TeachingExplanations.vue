@@ -31,6 +31,12 @@
                 </v-card>
             </v-dialog>
         </template>
+        <template v-else-if="category === 'database-workshop'">
+            <RouterLink to="/admin/teaching-tools/explanations/databases" class="explanations__back">← Zum Datenbank-Labor</RouterLink>
+            <component :is="teachingExplanationComponent('database-workshop')" v-if="admin.config?.user?.id"
+                :key="admin.config.user.id" :account-id="admin.config.user.id" />
+            <p v-else role="status">Die Datenbank-Werkstatt wird geöffnet …</p>
+        </template>
         <template v-else-if="category === 'databases'">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <DatabaseLearningLab :pilot-available="admin.config?.database_lab_pilot_available === true" />

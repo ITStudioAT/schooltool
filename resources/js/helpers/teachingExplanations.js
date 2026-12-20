@@ -18,6 +18,7 @@ const explanationComponents = {
     'neural-network-learning': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NeuralNetworkExplanation.vue')),
     'table-design': defineAsyncComponent(() => import('@/pages/admin/teachingTools/TableDesignExplanation.vue')),
     'book-queries': defineAsyncComponent(() => import('@/pages/admin/teachingTools/BookQueriesExplanation.vue')),
+    'database-workshop': defineAsyncComponent(() => import('@/pages/admin/teachingTools/DatabaseWorkshop.vue')),
 }
 
 export const teachingExplanationCategories = [

@@ -3,7 +3,7 @@
         <header class="shared-explanation__toolbar"><a :href="returnUrl" class="shared-explanation__close" aria-label="Erklärung schließen" title="Erklärung schließen"><span aria-hidden="true">×</span> Schließen</a></header>
         <p v-if="loading" role="status">Erklärung wird geladen …</p>
         <section v-else-if="error" role="alert"><h1>Erklärung nicht verfügbar</h1><p>{{ error }}</p><button type="button" @click="load">Erneut prüfen</button></section>
-        <component :is="explanationComponent" v-else-if="explanationComponent" />
+        <component :is="explanationComponent" v-else-if="explanationComponent" v-bind="explanationProps" />
     </main>
 </template>
 
@@ -19,6 +19,7 @@ const props = defineProps({ materialContext: { type: String, required: true } })
 const route = useRoute()
 const loading = ref(false)
 const explanationComponent = shallowRef(null)
+const explanationProps = shallowRef({})
 const error = ref('')
 const returnUrl = ref('/')
 let loadVersion = 0
@@ -34,6 +35,7 @@ async function load() {
         const action = materialActions[props.materialContext]
         const { data } = await window.axios.get(action.url(String(route.params.material)), { headers: { Accept: 'application/json' } })
         if (currentVersion !== loadVersion) return
+        explanationProps.value = data.explanation === 'database-workshop' ? { accountId: data.workspace_account } : {}
         explanationComponent.value = teachingExplanationComponent(data.explanation)
         if (typeof data.return_url === 'string' && data.return_url.startsWith('/') && !data.return_url.startsWith('//')) returnUrl.value = data.return_url
         if (!explanationComponent.value) error.value = 'Diese Erklärung ist nicht mehr verfügbar.'

@@ -508,7 +508,11 @@ class CourseController extends Controller
         abort_unless(TeachingExplanationCatalog::find($attachment->explanation_key), 404);
 
         return ($request->expectsJson()
-            ? response()->json(['explanation' => $attachment->explanation_key, 'return_url' => '/student/course/'.$attachment->material->courseDate->teaching_course_id])
+            ? response()->json([
+                'explanation' => $attachment->explanation_key,
+                'return_url' => '/student/course/'.$attachment->material->courseDate->teaching_course_id,
+                ...TeachingExplanationCatalog::workspaceProps($attachment->explanation_key, (string) $request->user()?->getAuthIdentifier()),
+            ])
             : response()->view('homepage'))->header('Cache-Control', 'private, no-store');
     }
 

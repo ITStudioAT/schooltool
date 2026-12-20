@@ -100,7 +100,11 @@ class CurriculumUnitFileController extends Controller
         abort_unless($file->source_type === 'explanation' && TeachingExplanationCatalog::find($file->explanation_key), 404);
 
         return ($request->expectsJson()
-            ? response()->json(['explanation' => $file->explanation_key, 'return_url' => '/admin/teaching/curricula?curriculum='.$curriculum->id])
+            ? response()->json([
+                'explanation' => $file->explanation_key,
+                'return_url' => '/admin/teaching/curricula?curriculum='.$curriculum->id,
+                ...TeachingExplanationCatalog::workspaceProps($file->explanation_key, (string) $request->user()?->getAuthIdentifier()),
+            ])
             : response()->view('homepage'))->header('Cache-Control', 'private, no-store');
     }
 

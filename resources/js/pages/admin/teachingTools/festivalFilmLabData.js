@@ -29,7 +29,7 @@ export const festivalColumns = [
     { key: 'vorschaubild', type: 'BLOB', explanation: 'Speichert Binärdaten, hier die Bytes des Vorschaubilds.' },
 ]
 
-const films = [
+export const films = [
     {
         id: 1, titel: 'Nach dem Gong', produktionsland: 'AT', kurzbeschreibung: 'Ein Klassenzimmer nach Schulschluss.',
         produktionsjahr: 2025, laufzeit_minuten: 12, mindestalter: 10, dateigroesse_bytes: 420000000,

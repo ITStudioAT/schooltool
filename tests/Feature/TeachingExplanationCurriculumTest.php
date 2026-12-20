@@ -234,6 +234,11 @@ test('all registered explanations have separate public shares and course assignm
     config(['schooltool.teaching_explanation_sharing_enabled' => false]);
     curriculumExplanationAs($this, $this->student);
     foreach ($links as $key => $url) {
-        $this->getJson($url)->assertOk()->assertJsonPath('explanation', $key);
+        $response = $this->getJson($url)->assertOk()->assertJsonPath('explanation', $key);
+        if ($key === TeachingExplanationCatalog::DATABASE_WORKSHOP) {
+            $response->assertJsonPath('workspace_account', (string) $this->student->id);
+        } else {
+            $response->assertJsonMissingPath('workspace_account');
+        }
     }
 });

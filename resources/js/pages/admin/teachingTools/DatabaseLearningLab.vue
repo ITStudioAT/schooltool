@@ -1,8 +1,13 @@
 <template>
     <article class="database-lab" aria-labelledby="database-lab-title">
         <header class="lab-header">
-            <h1 id="database-lab-title">Datenbank-Labor</h1>
+            <div>
+                <h1 id="database-lab-title">Datenbank-Labor</h1>
                 <p>Geräteverleih und Schulkino-Festival</p>
+            </div>
+            <RouterLink class="primary workshop-link" to="/admin/teaching-tools/database-workshop">
+                Selbst ausprobieren <span aria-hidden="true">↗</span>
+            </RouterLink>
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
@@ -248,6 +253,7 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import { chapters, deviceColumns, devices, locations } from './databaseLearningLabData'
@@ -414,7 +420,7 @@ function move(direction) {
     outline: 2px solid #087c88;
     outline-offset: 3px;
 }
-.lab-header { margin-bottom: 20px; }
+.lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
 .lab-header p { padding-top: 5px; color: var(--muted); }
 .lab-chapters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
@@ -443,6 +449,7 @@ function move(direction) {
 .lab-chapters button[aria-current] { color: white; border-color: var(--accent); background: var(--accent); }
 .design-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
+.workshop-link { display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
 .lab-layout { display: grid; grid-template-columns: minmax(154px, .24fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .step-nav { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: white; }

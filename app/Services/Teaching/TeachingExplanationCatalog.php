@@ -4,6 +4,8 @@ namespace App\Services\Teaching;
 
 class TeachingExplanationCatalog
 {
+    public const DATABASE_WORKSHOP = 'database-workshop';
+
     /** @return array<string, array{key: string, title: string, category: string}> */
     public static function all(): array
     {
@@ -88,6 +90,11 @@ class TeachingExplanationCatalog
                 'title' => 'Abfragen',
                 'category' => 'Datenbanken',
             ],
+            self::DATABASE_WORKSHOP => [
+                'key' => self::DATABASE_WORKSHOP,
+                'title' => 'Datenbank-Werkstatt – Selbst ausprobieren',
+                'category' => 'Datenbanken',
+            ],
         ];
     }
 
@@ -95,5 +102,12 @@ class TeachingExplanationCatalog
     public static function find(?string $key): ?array
     {
         return self::all()[$key ?? ''] ?? null;
+    }
+
+    /** @return array{workspace_account?: string} */
+    public static function workspaceProps(?string $key, ?string $account): array
+    {
+        return $key === self::DATABASE_WORKSHOP && $account !== null && $account !== ''
+            ? ['workspace_account' => $account] : [];
     }
 }
