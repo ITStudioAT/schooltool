@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.9
+
+- Unter Unterricht Tools öffnet „Selbst ausprobieren“ die Datenbank-Werkstatt. Tabellen, Datensätze und SQLite-Abfragen lassen sich im Browser bearbeiten. Die Datenbank bleibt im Browser gespeichert und kann als Datei exportiert und importiert werden.
+- Lehrkräfte können die Datenbank-Werkstatt als Kursmaterial bereitstellen. Lernende öffnen dort ihre eigene Arbeitsdatenbank.
+
 ## 3.58.8
 
 - Die Sicherungsprüfungen kontrollieren wiederhergestellte Bewertungs-PDFs und Versandprotokolle sowie den Zugriffsschutz zwischen Schulen.
