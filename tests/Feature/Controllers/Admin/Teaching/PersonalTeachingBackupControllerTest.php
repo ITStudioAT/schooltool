@@ -485,15 +485,24 @@ test('personal restore reinstates all rows references files and settings while p
     Mail::assertNothingSent();
 });
 
-test('personal backup listing and restore stay isolated even for a same school administrator', function () {
+test('personal backup listing download and restore stay isolated from other administrators', function (bool $sameSchool) {
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $administrator = $this->peer;
+    if (! $sameSchool) {
+        $school = School::factory()->create();
+        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
+        enableSchoolToolModuleForTests($school, 'teaching');
+        grantSchoolToolLicenceForTests($school, 'Lehrertool');
+        $administrator = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => $schoolyear->id, 'is_active' => true]);
+        $administrator->assignRole('teacher');
+    }
     Role::findOrCreate('admin', 'web');
-    $this->peer->assignRole('admin');
-    $this->actingAs($this->peer, 'sanctum');
+    $administrator->assignRole('admin');
+    $this->actingAs($administrator, 'sanctum');
     $this->getJson('/api/admin/teaching/personal-backups')->assertOk()->assertJsonCount(0, 'data');
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertNotFound();
     $this->getJson("/api/admin/teaching/personal-backups/{$backup->id}/download")->assertNotFound();
-});
+})->with(['same school' => true, 'other school' => false]);
 
 test('personal backup routes require authentication and a teaching role', function () {
     $this->app['auth']->forgetGuards();
@@ -672,7 +681,7 @@ test('the byte quota measures stored encrypted bytes including legacy records an
 });
 
 test('only an exact owner confirmation can delete one personal backup and free capacity', function () {
-    config(['personal_teaching_backups.max_count' => 2]);
+    config(['app.url' => 'http://localhost', 'personal_teaching_backups.max_count' => 2]);
     $service = app(PersonalTeachingBackupService::class);
     $first = $service->create($this->owner);
     $second = $service->create($this->owner);

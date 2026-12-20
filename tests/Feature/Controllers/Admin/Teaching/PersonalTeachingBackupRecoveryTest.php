@@ -159,6 +159,7 @@ test('admin can approve a deleted student and restore grades attendance work gro
     $group = UserGroup::query()->create(['school_id' => $this->school->id, 'type' => 'own', 'name' => 'Kurs', 'created_by_user_id' => $this->owner->id, 'teaching_course_id' => $this->course->id, 'teaching_course_group_type' => 'students']);
     $member = UserGroupMember::query()->create(['user_group_id' => $group->id, 'school_id' => $this->school->id, 'member_provider' => 'user', 'member_ref' => 'user:'.$id, 'linked_user_id' => $id, 'added_by_user_id' => $this->owner->id, 'meta' => ['user_id' => $id]]);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    Storage::disk('local')->delete([...array_column($pdfs, 'file_path'), ...array_column($logs, 'file_path')]);
     Storage::disk($submissionDisk)->delete($submissionPath);
     config(['filesystems.teaching_work_submissions' => $targetDisk]);
     DB::table('users')->where('id', $id)->delete();
@@ -192,6 +193,10 @@ test('admin can approve a deleted student and restore grades attendance work gro
         ->and($work->fresh()->groups[0]['grades'][0]['student_id'])->toBe($this->target->id)
         ->and($work->fresh()->status['evaluation_pdfs'][0]['student_id'])->toBeNull()
         ->and($work->fresh()->status['evaluation_pdfs'][1]['student_id'])->toBe($this->target->id)
+        ->and($work->fresh()->status['evaluation_pdfs'][0]['file_path'])->toStartWith('teaching/personal_restores/')
+        ->and($work->fresh()->status['evaluation_pdfs'][1]['file_path'])->toStartWith('teaching/personal_restores/')
+        ->and(Storage::disk('local')->get($work->fresh()->status['evaluation_pdfs'][0]['file_path']))->toBe("%PDF-1.4\nOriginal 0")
+        ->and(Storage::disk('local')->get($work->fresh()->status['evaluation_pdfs'][1]['file_path']))->toBe("%PDF-1.4\nOriginal 1")
         ->and($work->fresh()->status['student_distribution']['student_ids'])->toBe([$this->target->id])
         ->and($work->fresh()->status['submission_method']['channel'])->toBe('portal')
         ->and($work->fresh()->status['portal_submissions'][0]['student_id'])->toBe($this->target->id)

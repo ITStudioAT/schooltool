@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.8
+
+- Die Sicherungsprüfungen kontrollieren wiederhergestellte Bewertungs-PDFs und Versandprotokolle sowie den Zugriffsschutz zwischen Schulen.
+
 ## 3.58.7
 
 - Die automatisierte Prüfung des Leistungsdrucks kontrolliert den gerenderten Bericht mit Semester, Eintrag und Bewertung.

@@ -1,6 +1,5 @@
 <?php
 
-use App\Services\PersonalTeachingBackupService;
 use App\Services\TeachingBackupService;
 use App\Services\TeachingSynchronisationFiles;
 use App\Services\TeachingSynchronisationGraph;
@@ -171,7 +170,7 @@ test('work evaluation Markdown refuses conflicts missing reports and unknown for
     expect(fn () => app(TeachingWorkMarkdownImport::class)->parse($reports))->toThrow(ValidationException::class);
 })->with(['conflict', 'missing', 'unknown', 'duplicate', 'wrong person']);
 
-test('work evaluation PDFs and dispatch logs survive both backups and synchronisation with private references', function () {
+test('work evaluation PDFs and dispatch logs survive school backup and synchronisation with private references', function () {
     Storage::fake('local');
     $disk = Storage::disk('local');
     $attachments = [];
@@ -215,23 +214,10 @@ test('work evaluation PDFs and dispatch logs survive both backups and synchronis
     $restore = new ReflectionMethod($backup, 'restoreWorkEvaluationFiles');
     $restoredSchool = json_decode($restore->invoke($backup, $work['status'], $archiveFiles, 1, $work['id'], [1 => 11]), true);
     expect($restoredSchool['evaluation_pdfs'][1]['student_id'])->toBe(11)
+        ->and($restoredSchool['evaluation_pdfs'][1]['file_path'])->toStartWith('teaching/work_evaluations/1/restored/')
         ->and($disk->get($restoredSchool['evaluation_pdfs'][1]['file_path']))->toBe('PDF 1');
     expect($restoredSchool['dispatch_notifications'][0]['student_id'])->toBe(11)
         ->and($restoredSchool['dispatch_attempts'][0]['student_id'])->toBe(11)
+        ->and($restoredSchool['dispatch_logs'][0]['file_path'])->toStartWith('teaching/work_dispatches/1/restored/')
         ->and($disk->get($restoredSchool['dispatch_logs'][0]['file_path']))->toBe('Dispatch');
-    $personal = app(PersonalTeachingBackupService::class);
-    $references = (new ReflectionMethod($personal, 'fileReferences'))->invoke($personal, $tables);
-    expect($references)->toHaveCount(3)->and($references[1]['column'])->toBe('status.evaluation_pdfs.1.file_path')
-        ->and($references[2]['column'])->toBe('status.dispatch_logs.0.file_path');
-    foreach ($references as &$reference) {
-        $reference['content'] = base64_encode($disk->get($reference['path']));
-    }
-    unset($reference);
-    $created = [];
-    (new ReflectionMethod($personal, 'restoreFiles'))->invokeArgs($personal, [&$tables, $references, &$created]);
-    $restored = json_decode($tables['teaching_course_works'][0]['status'], true);
-    expect($restored['evaluation_pdfs'][0]['file_path'])->toStartWith('teaching/personal_restores/')
-        ->and($disk->get($restored['evaluation_pdfs'][1]['file_path']))->toBe('PDF 1');
-    expect($restored['dispatch_logs'][0]['file_path'])->toStartWith('teaching/personal_restores/')
-        ->and($disk->get($restored['dispatch_logs'][0]['file_path']))->toBe('Dispatch');
 });
