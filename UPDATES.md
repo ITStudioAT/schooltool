@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.10
+
+- Die Versionsanzeige entspricht wieder dem veröffentlichten Stand der Datenbank-Werkstatt.
+
 ## 3.58.9
 
 - Unter Unterricht Tools öffnet „Selbst ausprobieren“ die Datenbank-Werkstatt. Tabellen, Datensätze und SQLite-Abfragen lassen sich im Browser bearbeiten. Die Datenbank bleibt im Browser gespeichert und kann als Datei exportiert und importiert werden.
