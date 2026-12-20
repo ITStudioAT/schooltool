@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.14
+
+- Eintragskürzel können bis zu fünf Zeichen lang sein.
+- Das Datenbank-Labor rechnet bei Textdatentypen mit einem Byte pro Zeichen und zeigt den zusätzlichen Speicherbedarf für die Längenangabe.
+
 ## 3.58.13
 
 - Das Datenbank-Labor erklärt MySQL-Datentypen samt passenden Einsatzfällen, SQL-Beispielen und Speicherbedarf pro Wert.

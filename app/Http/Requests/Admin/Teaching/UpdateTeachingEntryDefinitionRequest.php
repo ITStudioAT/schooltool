@@ -125,7 +125,7 @@ class UpdateTeachingEntryDefinitionRequest extends FormRequest
             'short_name' => [
                 'required',
                 'string',
-                'max:2',
+                'max:5',
                 'regex:/^[\pL\pN]+$/u',
                 Rule::unique('teaching_entry_definitions', 'short_name')
                     ->where(fn ($query) => $query

@@ -531,14 +531,14 @@ test('store creates and normalizes a definition', function () {
     $response = $this->actingAs($this->teacher, 'sanctum')->postJson(
         '/api/admin/teaching/entry_definitions',
         validEntryPayload($this->area, [
-            'short_name' => 'ab',
+            'short_name' => 'ab123',
             'name' => '  Kurze Abfrage  ',
             'description' => '  Wiederholt die Grundlagen.  ',
         ])
     );
 
     $response->assertCreated()
-        ->assertJsonPath('data.short_name', 'AB')
+        ->assertJsonPath('data.short_name', 'AB123')
         ->assertJsonPath('data.name', 'Kurze Abfrage')
         ->assertJsonPath('data.description', 'Wiederholt die Grundlagen.')
         ->assertJsonPath('data.teaching_entry_area_id', $this->area->id);
@@ -757,6 +757,18 @@ test('short names are unique within an area and foreign areas are rejected', fun
         ->assertCreated();
     $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->foreignArea))
         ->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_area_id');
+});
+
+test('updating accepts and stores five characters but rejects six', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area);
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_definitions/{$entry->id}";
+
+    $this->putJson($url, validEntryPayload($this->area, ['short_name' => 'test1']))
+        ->assertOk()->assertJsonPath('data.short_name', 'TEST1');
+    $this->putJson($url, validEntryPayload($this->area, ['short_name' => 'test12']))
+        ->assertUnprocessable()->assertJsonValidationErrors('short_name');
+    expect($entry->refresh()->short_name)->toBe('TEST1');
 });
 
 test('update can move an entry to another area and clears irrelevant properties', function () {

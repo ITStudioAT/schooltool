@@ -30,7 +30,7 @@ export const deviceColumns = [
 export const datatypeExamples = [
     { name: 'inventarnummer', label: 'Inventarnummer', type: 'VARCHAR(20)', value: "'0042'",
         hint: 'Die Inventarnummer ist Text mit bis zu 20 Zeichen. Die führenden Nullen bleiben erhalten.',
-        storage: '5 Bytes für 0042 bei UTF-8. Vier Bytes für den Text und ein Byte für die Längenangabe.' },
+        storage: '5 Bytes für 0042. Vier Bytes für die vier Zeichen und ein Byte für die Längenangabe.' },
     { name: 'gewicht_g', label: 'Gewicht in Gramm', type: 'INT', value: '280',
         hint: 'Das Gewicht wird in ganzen Gramm gespeichert. So kannst du die Werte sortieren, vergleichen und addieren.',
         storage: '4 Bytes je Wert.' },
@@ -111,14 +111,14 @@ export const chapters = [
     ] },
     { title: 'Datentypen', nextLabel: 'Zu den Datentypen', steps: [
         { view: 'datatype-guide', title: 'Text oder Zahl?', tab: 'Text',
-            summary: 'Der Datentyp legt fest, welche Werte in eine Spalte passen. Die Speicherangaben gelten für einzelne Werte in MySQL. Tabellenzeilen und Indizes brauchen zusätzlich Platz.',
+            summary: 'Der Datentyp legt fest, welche Werte in eine Spalte passen. Die Speicherangaben gelten pro Wert in MySQL. Für Text rechnen wir mit einem Ein-Byte-Zeichensatz. Jedes Zeichen belegt dabei ein Byte.',
             types: [
                 { label: 'Text mit Zeichenlimit', type: 'VARCHAR(20)', detail: 'Für Texte mit unterschiedlicher Länge, etwa Inventarnummern. Die 20 gibt an, wie viele Zeichen höchstens hineinpassen.', value: "'0042'",
-                    storage: 'Bei UTF-8 belegt der Text je nach Zeichen unterschiedlich viele Bytes. Bei VARCHAR(20) kommt 1 Byte für die Länge dazu. 0042 belegt zusammen 5 Bytes.' },
+                    storage: '1 Byte pro gespeichertem Zeichen plus 1 Byte für die Längenangabe. 0042 belegt 5 Bytes.' },
                 { label: 'Text mit fester Länge', type: 'CHAR(2)', detail: 'Für Werte mit gleichbleibender Länge. Ein Länderkürzel wie AT verwendet zwei Zeichen.', value: "'AT'",
-                    storage: '2 Bytes bei einem Ein-Byte-Zeichensatz. Bei Mehrbyte-Zeichensätzen hängt der Bedarf vom Zeichensatz und Zeilenformat ab.' },
+                    storage: '2 Bytes pro Wert. CHAR(2) reserviert Platz für zwei Zeichen.' },
                 { label: 'Längere Texte', type: 'TEXT', detail: 'Für Beschreibungen, Notizen oder Zusammenfassungen. In der Spaltendefinition steht einfach TEXT.', value: "'Mikrofon für Interviews'",
-                    storage: 'Anzahl der Textbytes plus 2 Bytes für die Länge. In TEXT passen bis zu 65.535 Textbytes.' },
+                    storage: '1 Byte pro gespeichertem Zeichen plus 2 Bytes für die Längenangabe. In TEXT passen bis zu 65.535 Zeichen.' },
             ],
             question: {
                 prompt: 'Die Inventarnummer 0042 soll mit beiden Nullen erhalten bleiben. Welchen Typ wählst du?',

@@ -1,7 +1,7 @@
 <template>
     <ItsGridBox variant="overview" color="primary" :title="assignGradingPartId ? 'Zuordnung' : 'Bereiche'" icon="mdi-layers-triple-outline" class="w-100">
         <template #header-actions>
-            <v-btn v-if="!assignGradingPartId" color="primary" variant="tonal" rounded="lg" prepend-icon="mdi-shape-square-plus" :disabled="isEditing" @click="openCreateAreaDialog">Neuer Bereich</v-btn>
+            <v-btn v-if="!assignGradingPartId" size="small" class="bereich-neu-btn" color="primary" variant="tonal" rounded="lg" prepend-icon="mdi-shape-square-plus" :disabled="isEditing" @click="openCreateAreaDialog">Neuer Bereich</v-btn>
         </template>
 
         <v-progress-linear v-if="isLoading" indeterminate color="primary" class="mt-4" />
@@ -1105,8 +1105,8 @@
                                 <v-text-field
                                     v-model="entryForm.short_name"
                                     label="Kürzel"
-                                    maxlength="2"
-                                    counter="2"
+                                    maxlength="5"
+                                    counter="5"
                                     variant="outlined"
                                     :error-messages="formErrors.short_name"
                                     @update:model-value="normalizeShortName(entryForm)" />
@@ -2784,7 +2784,7 @@ export default {
             entry.short_name = String(entry.short_name || '')
                 .trim()
                 .toUpperCase()
-                .slice(0, 2)
+                .slice(0, 5)
         },
         createEmptyEntry() {
             return {
@@ -4615,5 +4615,15 @@ export default {
     .entry-copy-area-grid {
         grid-template-columns: 1fr;
     }
+}
+
+.bereich-neu-btn {
+    font-size: 0.75rem;
+}
+
+.bereich-neu-btn .v-icon {
+    font-size: 0.875rem;
+    height: 0.875rem;
+    width: 0.875rem;
 }
 </style>
