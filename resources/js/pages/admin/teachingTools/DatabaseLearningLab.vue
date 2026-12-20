@@ -167,6 +167,37 @@
                             </section>
                         </div>
 
+                        <div v-else-if="step.view === 'datatype-guide'" class="type-grid">
+                            <section v-for="item in step.types" :key="item.type" class="type-card">
+                                <h3>{{ item.label }}</h3>
+                                <code class="type-label">{{ item.type }}</code>
+                                <p>{{ item.detail }}</p>
+                                <dl>
+                                    <div><dt>Beispiel</dt><dd><code v-if="item.value">{{ item.value }}</code><template v-else>{{ item.example }}</template></dd></div>
+                                    <div class="datatype-storage"><dt>Speicherbedarf</dt><dd>{{ item.storage }}</dd></div>
+                                </dl>
+                            </section>
+                        </div>
+
+                        <div v-else-if="step.view === 'datatype-settings'" class="datatype-settings">
+                            <ol><li v-for="instruction in step.instructions" :key="instruction">{{ instruction }}</li></ol>
+                            <div class="type-card">
+                                <label class="datatype-example">Beispielspalte
+                                    <select v-model="datatypeExample">
+                                        <option v-for="example in datatypeExamples" :key="example.name" :value="example">
+                                            {{ example.label }}
+                                        </option>
+                                    </select>
+                                </label>
+                                <p>{{ datatypeExample.hint }}</p>
+                                <pre class="sql-code" aria-label="SQL-Vorschau für den Datentyp" aria-live="polite"><code>{{ datatypeExampleSql }}</code></pre>
+                                <dl>
+                                    <div><dt>Beispielwert</dt><dd><code>{{ datatypeExample.value }}</code></dd></div>
+                                    <div class="datatype-storage"><dt>Speicherbedarf</dt><dd>{{ datatypeExample.storage }}</dd></div>
+                                </dl>
+                            </div>
+                        </div>
+
                         <div v-else-if="step.view === 'decimal'" class="decimal-stage">
                             <div><code>leihgebuehr</code><strong class="type-label">DECIMAL(7,2)</strong></div>
                             <figure class="precision">
@@ -262,7 +293,7 @@ import { computed, nextTick, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
-import { chapters, deviceColumns, devices, locations } from './databaseLearningLabData'
+import { chapters, datatypeExamples, deviceColumns, devices, locations } from './databaseLearningLabData'
 import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
 
 defineProps({ pilotAvailable: Boolean, standalone: Boolean })
@@ -319,6 +350,11 @@ const relationDevice = ref(relationDevices[0])
 const category = ref('Ton')
 const maxWeight = ref(0)
 const projection = ref('details')
+const datatypeExample = ref(datatypeExamples[0])
+const datatypeExampleSql = computed(() => {
+    const { name, type } = datatypeExample.value
+    return `CREATE TABLE beispiel (\n    ${name} ${type}\n);`
+})
 
 const isDesign = computed(() => chapterIndex.value === 1)
 const steps = computed(() => isDesign.value ? designExamples[designExampleIndex.value].steps : chapters[chapterIndex.value].steps)
@@ -398,6 +434,7 @@ function move(direction) {
     category.value = 'Ton'
     maxWeight.value = 0
     projection.value = 'details'
+    datatypeExample.value = datatypeExamples[0]
     return goToStep(0, 0)
 }
 </script>
@@ -430,7 +467,7 @@ function move(direction) {
 .lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
 .lab-header p { padding-top: 5px; color: var(--muted); }
-.lab-chapters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+.lab-chapters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
 .lab-chapters button, .step-nav button {
     display: flex;
     align-items: center;
@@ -598,6 +635,14 @@ function move(direction) {
 .type-card p, .type-card dt, .decimal-examples dt { color: var(--muted); font-size: .88rem; }
 .type-card dl div, .decimal-examples div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
 .type-card dd code, .decimal-examples code { padding: 2px 5px; background: #e9f1f8; border-radius: 3px; }
+.type-card dd { min-width: 0; overflow-wrap: anywhere; }
+.type-card dl .datatype-storage { display: grid; gap: 2px; margin-top: 8px; }
+.datatype-storage dt { font-weight: 720; }
+.datatype-settings { display: grid; gap: 14px; }
+.datatype-settings ol { display: grid; gap: 8px; padding-inline-start: 1.4rem; }
+.datatype-example { display: grid; gap: 4px; max-width: 100%; font-weight: 650; }
+.datatype-example select { min-height: 44px; max-width: 100%; padding-inline: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.datatype-settings .sql-code { max-width: 100%; }
 .decimal-stage > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
 .precision { max-width: 100%; }
 .precision figcaption { margin-top: 4px; font-weight: 720; font-size: .88rem; }
@@ -680,6 +725,7 @@ function move(direction) {
     .search-demo :deep(td) { font-size: .82rem; }
 }
 @media (max-width: 760px) {
+    .lab-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .lab-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .step-nav ol { display: flex; flex-wrap: wrap; gap: 4px; }
     .step-nav button { padding: 4px 6px; }

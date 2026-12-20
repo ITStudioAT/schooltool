@@ -17,6 +17,7 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseBehaviourEntry;
 use App\Models\TeachingCourseDateMaterial;
 use App\Models\TeachingCourseWork;
+use App\Models\TeachingExplanationGuestLink;
 use App\Models\TeachingExplanationShare;
 use App\Models\TeachingPersonalAppointment;
 use App\Models\TeachingWorkDropboxFolder;
@@ -816,12 +817,20 @@ test('synchronisation preserves installation explanation links without exporting
         'school_id' => $foreignSchool->id, 'user_id' => $foreignTeacher->id,
         'access_mode' => 'public', 'is_active' => true,
     ]);
+    $guestLink = TeachingExplanationGuestLink::query()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->actor->id,
+        'token_digest' => str_repeat('a', 64),
+        'explanation_keys' => ['decimal-to-binary'],
+        'expires_at' => now()->addHour(),
+    ]);
     $before = $share->fresh()->getAttributes();
     $foreignBefore = $foreignShare->fresh()->getAttributes();
+    $guestBefore = $guestLink->fresh()->getAttributes();
     $captured = app(TeachingSynchronisationGraph::class)->capture(DB::connection(), $this->school->id);
 
-    expect($captured['tables'])->not->toHaveKey('teaching_explanation_shares');
-    expect(json_encode($captured))->not->toContain($share->token, $foreignShare->token);
+    expect($captured['tables'])->not->toHaveKey('teaching_explanation_shares')->not->toHaveKey('teaching_explanation_guest_links');
+    expect(json_encode($captured))->not->toContain($share->token, $foreignShare->token, $guestLink->token_digest);
 
     $this->snapshot['tables']['teaching_courses'][0]['title'] = 'Updated cloud course';
     $this->actingAs($this->actor, 'sanctum');
@@ -832,7 +841,8 @@ test('synchronisation preserves installation explanation links without exporting
 
     expect($this->course->fresh()->title)->toBe('Updated cloud course')
         ->and($share->fresh()->getAttributes())->toBe($before)
-        ->and($foreignShare->fresh()->getAttributes())->toBe($foreignBefore);
+        ->and($foreignShare->fresh()->getAttributes())->toBe($foreignBefore)
+        ->and($guestLink->fresh()->getAttributes())->toBe($guestBefore);
 });
 
 test('synchronisation preserves local Dropbox folder choices and credentials without exporting them or changing foreign choices', function () {

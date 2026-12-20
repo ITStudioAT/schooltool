@@ -1,7 +1,13 @@
 <template>
     <section class="explanations" :class="{ 'explanations--v4': v4 }">
-        <TeachingExplanationAccess :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
-            :category="currentCategory?.title" />
+        <div class="explanation-tools">
+            <button v-if="inDatabaseView" type="button" class="explanation-action" @click="previewOpened = true">
+                <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Schüleransicht testen
+            </button>
+            <TeachingExplanationAccess v-if="currentExplanation || currentCategory || inDatabaseWorkshop"
+                :key="currentExplanation?.key ?? category" :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
+                :category="currentCategory?.title" />
+        </div>
         <template v-if="currentExplanation">
             <div class="explanation-detail">
                 <RouterLink :to="`/admin/teaching-tools/explanations/${currentExplanation.category}`" class="explanations__back">← Zur Kategorie {{ explanationCategory?.title }}</RouterLink>
@@ -21,30 +27,37 @@
                         <h2 id="explanation-preview-title">{{ currentExplanation.category === 'networks' ? 'Schüleransicht ansehen' : 'Erst selbst ausprobieren' }}</h2>
                         <p>Teste die Erklärung so, wie deine Schüler:innen sie sehen.</p>
                         <button type="button" class="explanation-action explanation-preview__button" @click="previewOpened = true">
-                            <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />{{ currentExplanation.previewButtonLabel ?? 'Schüleransicht testen' }}
+                            <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Schüleransicht testen
                         </button>
                     </div>
                 </section>
             </div>
-            <v-dialog v-model="previewOpened" fullscreen aria-label="Schüleransicht testen">
-                <v-card class="explanation-student-preview">
-                    <header class="explanation-preview-toolbar"><span>Schüleransicht</span><button type="button" class="explanation-action" aria-label="Erklärung schließen" title="Erklärung schließen" @click="previewOpened = false"><v-icon icon="mdi-close" size="22" aria-hidden="true" />Vorschau beenden</button></header>
-                    <div class="explanation-preview-content"><component :is="teachingExplanationComponent(explanation)" v-if="previewOpened" v-bind="currentExplanation.previewProps" /></div>
-                </v-card>
-            </v-dialog>
         </template>
-        <template v-else-if="category === 'databases' || inDatabaseWorkshop">
+        <template v-else-if="inDatabaseView">
             <RouterLink v-if="inDatabaseWorkshop" to="/admin/teaching-tools/explanations/databases" class="explanations__back">
                 ← Zu den Lernteilen im Datenbank-Labor
             </RouterLink>
             <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <DatabaseLearningLab v-show="!inDatabaseWorkshop" :pilot-available="admin.config?.database_lab_pilot_available === true" />
+            <KeepAlive>
+                <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
+                    :pilot-available="admin.config?.database_lab_pilot_available === true" />
+            </KeepAlive>
             <template v-if="inDatabaseWorkshop">
-                <component :is="teachingExplanationComponent('database-workshop')" v-if="admin.config?.user?.id"
-                    :key="admin.config.user.id" :account-id="admin.config.user.id" />
-                <p v-else role="status">Die SQL-Werkstatt wird geöffnet …</p>
+                <KeepAlive :max="1">
+                    <component :is="teachingExplanationComponent('database-workshop')" v-if="!previewOpened && admin.config?.user?.id"
+                        :key="admin.config.user.id" :account-id="admin.config.user.id" />
+                </KeepAlive>
+                <p v-if="!previewOpened && !admin.config?.user?.id" role="status">Die SQL-Werkstatt wird geöffnet …</p>
             </template>
         </template>
+        <v-dialog v-if="previewKey" v-model="previewOpened" fullscreen aria-label="Schüleransicht testen">
+            <v-card class="explanation-student-preview">
+                <header class="explanation-preview-toolbar"><span>Schüleransicht</span><button type="button" class="explanation-action" aria-label="Erklärung schließen" title="Erklärung schließen" @click="previewOpened = false"><v-icon icon="mdi-close" size="22" aria-hidden="true" />Vorschau beenden</button></header>
+                <div class="explanation-preview-content">
+                    <component :is="teachingExplanationComponent(previewKey)" v-if="previewOpened" :key="previewKey" v-bind="previewProps" />
+                </div>
+            </v-card>
+        </v-dialog>
         <template v-else-if="currentCategory">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <header><h1>{{ currentCategory.title }}</h1></header>
@@ -92,12 +105,21 @@ const router = useRouter()
 const route = useRoute()
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
 const inDatabaseWorkshop = computed(() => props.category === 'database-workshop')
+const inDatabaseView = computed(() => props.category === 'databases' || inDatabaseWorkshop.value)
 const isBookQueries = computed(() => props.explanation === 'book-queries')
 const explanationCategory = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category))
 const currentCategory = computed(() => teachingExplanationCategories.find(item => item.key === props.category))
 const categoryExplanations = computed(() => teachingExplanations.filter(item => item.category === props.category))
+const previewKey = computed(() => {
+    if (currentExplanation.value) return currentExplanation.value.key
+    if (inDatabaseWorkshop.value) return 'database-workshop'
+    return inDatabaseView.value ? 'database-fundamentals' : null
+})
+const previewProps = computed(() => previewKey.value === 'database-fundamentals'
+    ? { standalone: true }
+    : currentExplanation.value?.previewProps ?? {})
 const previewOpened = computed({
-    get: () => Boolean(currentExplanation.value) && route.query.preview === '1',
+    get: () => Boolean(previewKey.value) && route.query.preview === '1',
     set(opened) {
         const query = { ...route.query }
         if (opened) query.preview = '1'
@@ -109,6 +131,7 @@ const previewOpened = computed({
 
 <style scoped>
 .explanations { padding: 20px 8px 36px; color: #173458; }
+.explanation-tools { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 .explanations h1 { font-size: 1.7rem; line-height: 1.25; }
 .explanations header p { color: #50647c; margin-top: 8px; }
 .explanations__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 260px)); gap: 16px; padding: 0; margin-top: 20px; list-style: none; }

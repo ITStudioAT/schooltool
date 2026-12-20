@@ -11,7 +11,7 @@ export const festivalColumns = [
     { key: 'mindestalter', type: 'TINYINT UNSIGNED',
         explanation: 'Speichert kleine ganze Zahlen von 0 bis 255, etwa das Mindestalter.' },
     { key: 'dateigroesse_bytes', type: 'BIGINT UNSIGNED',
-        explanation: 'Speichert auch sehr große ganze Zahlen, etwa die Dateigröße in Bytes. UNSIGNED erlaubt 0 und positive Werte.' },
+        explanation: 'Eine Filmdatei kann 5.120.000.000 Bytes groß sein. Dafür reicht INT in MySQL nicht aus. BIGINT bietet den nötigen Wertebereich. UNSIGNED erlaubt nur Werte ab 0.' },
     { key: 'einreichgebuehr_euro', type: 'DECIMAL(6,2)',
         explanation: 'Speichert die Gebühr exakt mit höchstens sechs Ziffern insgesamt, davon zwei Nachkommastellen.' },
     { key: 'spitzenpegel_dbfs', type: 'FLOAT',
@@ -25,8 +25,8 @@ export const festivalColumns = [
         explanation: 'Speichert Datum und Uhrzeit ohne automatische Zeitzonenumrechnung, hier den Termin der Technikprobe.' },
     { key: 'eingereicht_am', type: 'TIMESTAMP',
         explanation: 'Speichert den Zeitpunkt der Einreichung. MySQL zeigt ihn in der eingestellten Zeitzone an.' },
-    { key: 'untertitel_sprachen', type: 'JSON', explanation: 'Speichert strukturierte Werte, hier eine Liste mit Sprachcodes.' },
-    { key: 'vorschaubild', type: 'BLOB', explanation: 'Speichert Binärdaten, hier die Bytes des Vorschaubilds.' },
+    { key: 'untertitel_sprachen', type: 'JSON', explanation: 'Speichert eine Liste von Sprachcodes. ["de","en"] enthält zwei Einträge, einen für Deutsch und einen für Englisch.' },
+    { key: 'vorschaubild', type: 'BLOB', explanation: 'Speichert den Inhalt der Bilddatei als Binärdaten. Beim Auslesen erhältst du die Bytes des Bildes.' },
 ]
 
 export const films = [

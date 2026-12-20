@@ -48,7 +48,6 @@ export const teachingExplanations = [
     {
         key: 'book-queries', category: 'databases', title: 'Abfragen',
         description: 'Öffne die Tabelle buch und bearbeite ihre Beispieldatensätze.',
-        previewButtonLabel: 'Tabelle buch öffnen',
         previewProps: { openImmediately: true },
     },
 ].map(item => item.category === 'number-systems'

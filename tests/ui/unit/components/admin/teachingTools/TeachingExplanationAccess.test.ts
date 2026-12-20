@@ -19,14 +19,14 @@ const catalog = [
 const slot = { template: '<div><slot /></div>' }
 const link = 'http://localhost/explanations/guest#synthetic'
 
-function setup(props: { category?: string; explanation?: string } = {}) {
+function setup(props: { category?: string; explanation?: string } = {}, initialLinks: { id: number; keys: string[]; expires_at: string }[] = []) {
     const axios = {
         get: vi.fn(async (url: string) => {
-            if (url.endsWith('guest-links')) return { data: { links: [] } }
+            if (url.endsWith('guest-links')) return { data: { links: initialLinks } }
             if (url.endsWith('dates')) return { data: { dates: [{ id: 11, date: '2026-12-21', hours: [1] }] } }
             return { data: { catalog, courses: [{ id: 3, title: 'Informatik' }], guest_links_available: true } }
         }),
-        post: vi.fn(async () => ({ data: { url: link, id: 9, keys: ['decimal-to-binary', 'database-workshop'],
+        post: vi.fn(async (_url: string, payload: { keys: string[] }) => ({ data: { url: link, id: 9, keys: payload.keys,
             expires_at: '2026-12-23T12:00:00Z' } })),
         delete: vi.fn(async () => ({ data: { revoked: true } })),
     }
@@ -52,7 +52,7 @@ it('provides a whole category on the selected course date', async () => {
     await flushPromises()
     expect(checkbox('binary-to-decimal').element.checked).toBe(true)
     expect(checkbox('decimal-to-binary').element.checked).toBe(true)
-    expect(checkbox('database-workshop').element.checked).toBe(false)
+    expect(wrapper.find('input[value="database-workshop"]').exists()).toBe(false)
     await wrapper.findAll('select')[0].setValue('3')
     await flushPromises()
     await wrapper.findAll('select')[1].setValue('11')
@@ -63,25 +63,46 @@ it('provides a whole category on the selected course date', async () => {
     expect(wrapper.get('[role="status"]').text()).toContain('am gewählten Kurstermin verfügbar')
 })
 
-it('creates, copies and revokes a link for specific explanations', async () => {
-    const { axios, wrapper, button, checkbox, clipboard } = setup({ explanation: 'decimal-to-binary' })
+it('creates, copies and revokes a guest link for the current explanation', async () => {
+    const { axios, wrapper, button, checkbox, clipboard } = setup({ category: 'Zahlensysteme', explanation: 'decimal-to-binary' })
     await button('Freigaben').trigger('click')
     await flushPromises()
     expect(checkbox('decimal-to-binary').element.checked).toBe(true)
-    expect(checkbox('binary-to-decimal').element.checked).toBe(false)
-    await checkbox('database-workshop').setValue(true)
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Zahlensysteme'])
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
     await button('Gastlink erstellen').trigger('click')
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
     await wrapper.get('input[type="number"]').setValue('24')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(axios.post).toHaveBeenCalledWith('/api/admin/teaching-explanation-access/guest-links',
-        { keys: ['decimal-to-binary', 'database-workshop'], valid_hours: 24 })
+        { keys: ['decimal-to-binary'], valid_hours: 24 })
     await button('Link kopieren').trigger('click')
     expect(clipboard.writeText).toHaveBeenCalledWith(link)
     await button('Widerrufen').trigger('click')
     await flushPromises()
     expect(axios.delete).toHaveBeenCalledWith('/api/admin/teaching-explanation-access/guest-links/9')
     expect(wrapper.find('input[type="url"]').exists()).toBe(false)
+})
+
+it('keeps content and existing guest links scoped to the current category', async () => {
+    const expires_at = '2026-12-23T12:00:00Z'
+    const { axios, button, wrapper } = setup({ category: 'Datenbanken' }, [
+        { id: 1, keys: ['database-workshop', 'binary-to-decimal'], expires_at },
+        { id: 2, keys: ['decimal-to-binary'], expires_at },
+    ])
+    await button('Freigaben').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Datenbanken'])
+    await button('Gastlink erstellen').trigger('click')
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Datenbanken'])
+    const rows = wrapper.findAll('.access-links li')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('SQL-Werkstatt', 'Der Widerruf gilt auch für weitere Inhalte dieses Links.')
+    expect(rows[0].text()).not.toContain('Dual auf Dezimal')
+    await rows[0].get('button').trigger('click')
+    await flushPromises()
+    expect(axios.delete).toHaveBeenCalledWith('/api/admin/teaching-explanation-access/guest-links/1')
 })
 
 it('can resolve a component for each server-approved explanation', () => {
@@ -116,4 +137,17 @@ it.each([false, true])('opens the same access dialog from the normal explanation
     expect(wrapper.get('[role="dialog"]').text()).toContain('Für Unterricht bereitstellen')
     expect(wrapper.get('[role="dialog"]').text()).toContain('Gastlink erstellen')
     expect(wrapper.get<HTMLInputElement>('input[value="decimal-to-binary"]').element.checked).toBe(true)
+    expect(wrapper.find('input[value="database-workshop"]').exists()).toBe(false)
+
+    await router.push('/admin/teaching-tools/explanations/databases')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    await wrapper.findAll('button').find(button => button.text() === 'Freigaben')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Datenbanken'])
+    expect(wrapper.get<HTMLInputElement>('input[value="database-workshop"]').element.checked).toBe(true)
+
+    await router.push('/admin/teaching-tools/explanations')
+    await flushPromises()
+    expect(wrapper.findAll('button').some(button => button.text() === 'Freigaben')).toBe(false)
 })

@@ -7,6 +7,7 @@ import { routes } from '../../../../../../resources/routes/admin.js'
 import { roomPlanPracticalScore, roomPlanTaskSteps } from '@/pages/admin/teachingTools/networkRoomPlanTasks'
 import { formatPoints } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { teachingExplanationCategories, teachingExplanations } from '@/helpers/teachingExplanations'
+import DatabaseWorkshop from '@/pages/admin/teachingTools/DatabaseWorkshop.vue'
 
 vi.mock('@/pages/admin/teachingTools/MultipleChoiceWorkspace.vue', () => ({
     default: { template: '<div data-test="mc-workspace">Vorhandener MC-Workflow</div>' },
@@ -144,7 +145,7 @@ describe('Teaching tools navigation', () => {
         await answers.findAll('button')[1].trigger('click')
         expect(next.attributes('disabled')).toBeUndefined()
 
-        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
         await steps.findAll('button')[3].trigger('click')
         const filters = lab.get('[aria-label="Abfrage ausprobieren"]').findAll('select')
         await filters[0].setValue('Ton')
@@ -1493,7 +1494,7 @@ describe('Teaching tools navigation', () => {
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         expect(lab.get('a[href="/admin/teaching-tools/explanations/databases/workshop"]').text()).toBe('SQL-Werkstatt')
-        expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(3)
+        expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(4)
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
         expect(button('Zurück').attributes()).toHaveProperty('disabled')
@@ -1569,6 +1570,39 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.find('#workshop-title').exists()).toBe(false)
     })
 
+    it.each([false, true])('previews the database lab in student mode and restores the teaching lesson (V4 = %s)', async (v4) => {
+        const path = '/admin/teaching-tools/explanations/databases?quelle=kurs'
+        const { wrapper, router } = await renderTools(path, 'mailpit', 42, ['teacher'], v4, true)
+        const lab = wrapper.get('.database-lab')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        const previousLesson = lab.get('#database-lab-step').text()
+
+        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen')!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] #database-lab-step').text()).toBe('Was ist eine Datenbank?'))
+        expect(router.currentRoute.value.fullPath).toBe(`${path}&preview=1`)
+        expect(wrapper.findAll('#database-lab-title')).toHaveLength(1)
+        const dialog = wrapper.get('[role="dialog"]')
+        await dialog.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(dialog.find('a[href*="/workshop"], a[href*="database-lab-pilot"]').exists()).toBe(false)
+        await dialog.get('[aria-label="Erklärung schließen"]').trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.fullPath).toBe(path)
+        expect(wrapper.get('#database-lab-step').text()).toBe(previousLesson)
+        expect(wrapper.get('.database-lab a[href*="/workshop"]').exists()).toBe(true)
+    })
+
+    it('opens the SQL workshop preview with a workspace separate from the teacher account', async () => {
+        const path = '/admin/teaching-tools/explanations/databases/workshop'
+        const { wrapper, router } = await renderTools(`${path}?preview=1`, 'mailpit', 42)
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] #workshop-title').text()).toBe('SQL-Werkstatt'))
+        expect(wrapper.getComponent(DatabaseWorkshop).props('accountId')).toBeNull()
+        await wrapper.get('[role="dialog"] [aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(wrapper.getComponent(DatabaseWorkshop).props('accountId')).toBe(42))
+        expect(router.currentRoute.value.fullPath).toBe(path)
+        expect(wrapper.findAll('#workshop-title')).toHaveLength(1)
+    })
+
     it('demonstrates types before showing the complete schema and inventory', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
@@ -1603,7 +1637,7 @@ describe('Teaching tools navigation', () => {
         expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
             '101', 'AV-0241', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
         ])
-        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
         expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
         await button('Weiter').trigger('click')
         expect(lab.get('[aria-label="SQL-Abfrage"]').text()).toMatch(/SELECT name, gewicht_g\s+FROM geraet;$/)
@@ -1611,10 +1645,10 @@ describe('Teaching tools navigation', () => {
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Spalten für die Ausgabe wählen')
         await button('Zurück').trigger('click')
-        expect(lab.get('h2').text()).toBe('Datensätze im Gerätebestand')
+        expect(lab.get('h2').text()).toBe('Datentyp in SQL festlegen')
     })
 
-    it('walks from the device design through the festival design to selection queries', async () => {
+    it('walks from the device design through the festival design to data types', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
@@ -1654,19 +1688,64 @@ describe('Teaching tools navigation', () => {
         expect(lab.get('.marked-field').text()).toBe('NULL')
         expect(lab.text()).toContain('PNG-Bild · 24 KB')
         expect(lab.text()).toContain('["de","en"]')
-        await button('Zu den Selektionsabfragen').trigger('click')
-        expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
+        await button('Zu den Datentypen').trigger('click')
+        expect(lab.get('h2').text()).toBe('Text oder Zahl?')
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Die eingereichten Filme')
         await button('Geräteverleih').trigger('click')
         expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
     })
 
+    it('explains type choices and shows field definitions in MySQL', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('.database-lab')
+        const chapters = lab.get('[aria-label="Lernteile"]').findAll('button')
+        expect(chapters.map(chapter => chapter.text())).toEqual([
+            '1Grundlagen von Datenbanken', '2Tabellenentwurf', '3Datentypen', '4Selektionsabfragen',
+        ])
+        await chapters[2].trigger('click')
+        const options = lab.get('.step-question').findAll('button')
+        const next = lab.get('.lesson-actions .primary')
+        await options[1].trigger('click')
+        expect(next.attributes('disabled')).toBeDefined()
+        await options[0].trigger('click')
+        await next.trigger('click')
+        expect(lab.get('.lesson').text()).toContain('INT und INTEGER sind in MySQL zwei Namen für denselben Typ')
+        expect(lab.get('.lesson').text()).toContain('5.120.000.000 Bytes')
+        const numericCards = lab.findAll('.type-card')
+        const bigint = numericCards.find(card => card.get('.type-label').text() === 'BIGINT')!
+        expect(bigint.get('.datatype-storage dd').text()).toBe('8 Bytes je Wert.')
+
+        const steps = lab.get('[aria-label="Lernschritte"]').findAll('button')
+        for (const step of steps) {
+            await step.trigger('click')
+            expect(lab.get('.lesson').text()).not.toContain('Werkstatt')
+            expect(lab.findAll('.datatype-storage')).toHaveLength(lab.findAll('.type-card').length)
+        }
+        await steps[4].trigger('click')
+        const examples = lab.get('.lesson').text()
+        expect(examples).toContain('{"anschluss":"USB-C","kabellaenge_m":2}')
+        expect(examples).toContain('Der Inhalt von vorschaubild.png')
+        await steps.at(-1)!.trigger('click')
+        const definition = lab.get('[aria-label="SQL-Vorschau für den Datentyp"]')
+        expect(definition.text()).toBe('CREATE TABLE beispiel (\n    inventarnummer VARCHAR(20)\n);')
+        const select = lab.get('.datatype-example select')
+        await select.findAll('option')[2].setValue()
+        expect(definition.text()).toBe('CREATE TABLE beispiel (\n    einreichgebuehr_euro DECIMAL(6,2)\n);')
+        expect(lab.get('.datatype-storage dd').text()).toMatch(/^3 Bytes/)
+        await select.findAll('option').at(-1)!.setValue()
+        expect(definition.text()).toBe('CREATE TABLE beispiel (\n    dateigroesse_bytes BIGINT\n);')
+        expect(lab.get('.datatype-storage dd').text()).toMatch(/^8 Bytes/)
+        expect(next.text()).toBe('Zu den Selektionsabfragen')
+        await next.trigger('click')
+        expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
+    })
+
     it('filters device records and projects columns with consistent SQL and results', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
-        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
         expect(lab.get('[aria-label="Lernschritte"]').findAll('button').map(step => step.text())).toEqual([
             '1SELECT', '2FROM', '3WHERE', '4SQL ausprobieren',
         ])
@@ -1710,7 +1789,7 @@ describe('Teaching tools navigation', () => {
 
     it('keeps new books, edits and confirmed deletions after a fresh load', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/book-queries')
-        await wrapper.findAll('button').find(button => button.text() === 'Tabelle buch öffnen')!.trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen')!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(100))
         const dialog = wrapper.get('[role="dialog"]')
 
@@ -1954,13 +2033,13 @@ describe('Teaching tools navigation', () => {
         },
     )
 
-    it.each(teachingExplanations.map(({ key, previewButtonLabel }) => [key, previewButtonLabel ?? 'Schüleransicht testen']))(
+    it.each(teachingExplanations.map(({ key }) => key))(
         'offers the student preview without separate sharing for %s',
-        async (key, buttonLabel) => {
+        async key => {
             const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${key}`)
             const detail = wrapper.get('.explanation-detail')
 
-            expect(detail.findAll('button').map(button => button.text())).toEqual([buttonLabel])
+            expect(detail.findAll('button').map(button => button.text())).toEqual(['Schüleransicht testen'])
             expect(detail.find('figure, img, input, select').exists()).toBe(false)
             expect(detail.text()).not.toMatch(/\bTeilen\b|Freigabe|Veröffentlichen|QR-Code/)
             expect(window.axios.get).not.toHaveBeenCalled()

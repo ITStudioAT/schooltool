@@ -6,7 +6,7 @@
                 <v-card-title id="explanation-access-title">Interaktive Erklärungen freigeben</v-card-title>
                 <v-card-text class="access-form">
                     <p v-if="loading" role="status">Freigaben werden geladen …</p>
-                    <template v-else-if="catalog.length">
+                    <template v-else-if="visibleCatalog.length">
                         <div class="access-actions" role="group" aria-label="Art der Freigabe">
                             <v-btn :variant="mode === 'course' ? 'flat' : 'outlined'" :aria-pressed="mode === 'course'"
                                 @click="mode = 'course'">Für Unterricht bereitstellen</v-btn>
@@ -16,7 +16,7 @@
                         <div class="access-catalog">
                             <fieldset v-for="(items, category) in grouped" :key="category">
                                 <legend>{{ category }}</legend>
-                                <label>
+                                <label v-if="items.length > 1">
                                     <input type="checkbox" :checked="items.every(item => selection.includes(item.key))"
                                         :indeterminate="items.some(item => selection.includes(item.key)) && !items.every(item => selection.includes(item.key))"
                                         @change="toggleCategory(items, $event.target.checked)">
@@ -59,11 +59,13 @@
                                 <v-btn variant="outlined" prepend-icon="mdi-content-copy" @click="copyLink">Link kopieren</v-btn>
                             </div>
                             <p v-if="generatedUrl">Kopiere den Link jetzt. Danach kannst du die Freigabe hier widerrufen.</p>
-                            <section v-if="links.length">
+                            <section v-if="visibleLinks.length">
                                 <h2>Aktive Gastlinks</h2>
                                 <ul class="access-links">
-                                    <li v-for="link in links" :key="link.id">
-                                        <span>{{ link.keys.map(titleFor).join(', ') }}<br>Gültig bis {{ formatDateTime(link.expires_at) }}</span>
+                                    <li v-for="link in visibleLinks" :key="link.id">
+                                        <span>{{ link.visibleKeys.map(titleFor).join(', ') }}<br>Gültig bis {{ formatDateTime(link.expires_at) }}
+                                            <template v-if="link.visibleKeys.length < link.keys.length"><br>Der Widerruf gilt auch für weitere Inhalte dieses Links.</template>
+                                        </span>
                                         <v-btn variant="text" color="error" :disabled="saving" @click="revoke(link.id)">Widerrufen</v-btn>
                                     </li>
                                 </ul>
@@ -105,7 +107,15 @@ const generatedId = ref(null)
 const linkField = ref(null)
 const feedback = ref('')
 const error = ref('')
-const grouped = computed(() => Object.groupBy(catalog.value, item => item.category))
+const visibleCatalog = computed(() => catalog.value.filter(item => props.explanation
+    ? item.key === props.explanation
+    : item.category === props.category))
+const grouped = computed(() => Object.groupBy(visibleCatalog.value, item => item.category))
+const visibleLinks = computed(() => {
+    const keys = new Set(visibleCatalog.value.map(item => item.key))
+    return links.value.map(link => ({ ...link, visibleKeys: link.keys.filter(key => keys.has(key)) }))
+        .filter(link => link.visibleKeys.length)
+})
 const dateFormat = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium' })
 const dateTimeFormat = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short' })
 const formatDate = value => dateFormat.format(new Date(value))
@@ -127,8 +137,7 @@ async function open() {
         catalog.value = data.catalog
         courses.value = data.courses
         guestAvailable.value = data.guest_links_available
-        selection.value = catalog.value.filter(item => props.explanation ? item.key === props.explanation : item.category === props.category)
-            .map(item => item.key)
+        selection.value = visibleCatalog.value.map(item => item.key)
         if (guestAvailable.value) links.value = (await window.axios.get(guestLinks.url())).data.links
     } catch (failure) {
         error.value = failure.response?.status === 403 ? 'Dein Konto hat keinen Zugriff auf die Freigaben.' : 'Die Freigaben konnten nicht geladen werden.'

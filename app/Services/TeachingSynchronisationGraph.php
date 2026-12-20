@@ -19,6 +19,7 @@ class TeachingSynchronisationGraph
         'teaching_work_dropbox_folders',
         'teaching_work_module_links',
         'teaching_explanation_shares',
+        'teaching_explanation_guest_links',
         'teaching_work_action_events',
         'teaching_student_documents',
         'teaching_student_file_moves',

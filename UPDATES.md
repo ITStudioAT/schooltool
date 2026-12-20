@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.13
+
+- Das Datenbank-Labor erklärt MySQL-Datentypen samt passenden Einsatzfällen, SQL-Beispielen und Speicherbedarf pro Wert.
+- Freigaben zeigen nur die geöffnete Kategorie oder Erklärung. „Schüleransicht testen“ ist auch im Datenbank-Labor und in der SQL-Werkstatt verfügbar.
+- Bei der Unterrichtssynchronisation bleiben Gastlinks auf ihrer jeweiligen Installation erhalten.
+
 ## 3.58.12
 
 - Lehrkräfte können einzelne interaktive Erklärungen oder ganze Module einem Kurstermin zuweisen. Ein befristeter, widerrufbarer Gastlink erlaubt das Ausprobieren ohne Anmeldung.
