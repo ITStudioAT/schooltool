@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.6
+
+- Die System-Log-Tests prüfen Verzeichnisse und symbolische Links mit eigenen Testdateinamen.
+
 ## 3.58.5
 
 - Persönliche Unterrichtssicherungen wechseln bei großen Anhängen abhängig vom Datenbanklimit auf das Streaming-Archiv.

@@ -167,55 +167,67 @@ test('delete_log rejects missing or unsafe filenames without changing the curren
 ]);
 
 test('delete_log removes only the selected file for super administrators', function () {
-    file_put_contents($this->logPath, "selected\n");
+    $selected = storage_path('logs/selected-fixture.log');
+    file_put_contents($selected, "selected\n");
     file_put_contents($this->backupPath, "other log\n");
+    $filename = basename($selected);
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
-    $this->postJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertMethodNotAllowed();
-    $this->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertNoContent();
-    $this->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertNotFound();
-    $this->getJson('/api/admin/list_logs')
-        ->assertOk()
-        ->assertJsonMissing(['name' => 'laravel.log'])
-        ->assertJsonFragment(['name' => 'laravel_backup.log']);
-    $this->get('/api/admin/get_log?filename=laravel_backup.log')->assertOk()->assertContent("other log\n");
+    try {
+        $this->postJson('/api/admin/delete_log', ['filename' => $filename])->assertMethodNotAllowed();
+        $this->deleteJson('/api/admin/delete_log', ['filename' => $filename])->assertNoContent();
+        $this->deleteJson('/api/admin/delete_log', ['filename' => $filename])->assertNotFound();
+        $this->getJson('/api/admin/list_logs')
+            ->assertOk()
+            ->assertJsonMissing(['name' => $filename])
+            ->assertJsonFragment(['name' => 'laravel_backup.log']);
+        $this->get('/api/admin/get_log?filename=laravel_backup.log')->assertOk()->assertContent("other log\n");
 
-    expect(is_file($this->logPath))->toBeFalse();
+        expect(is_file($selected))->toBeFalse();
+    } finally {
+        if (is_file($selected)) {
+            unlink($selected);
+        }
+    }
 });
 
 test('delete_log rejects a directory with a log filename', function () {
-    mkdir($this->logPath);
+    file_put_contents($this->logPath, "existing application log\n");
+    $directory = storage_path('logs/directory-fixture.log');
+    mkdir($directory);
 
     try {
         $this->actingAs($this->superAdmin, 'sanctum')
-            ->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])
+            ->deleteJson('/api/admin/delete_log', ['filename' => basename($directory)])
             ->assertNotFound();
 
-        expect(is_dir($this->logPath))->toBeTrue();
+        expect(is_dir($directory))->toBeTrue()
+            ->and(file_get_contents($this->logPath))->toBe("existing application log\n");
     } finally {
-        rmdir($this->logPath);
+        rmdir($directory);
     }
 });
 
 test('delete_log rejects a symbolic link and preserves its target', function () {
     $target = storage_path('outside.log');
+    $link = storage_path('logs/symlink-fixture.log');
     file_put_contents($target, 'outside log');
 
     try {
-        if (! @symlink($target, $this->logPath)) {
+        if (! @symlink($target, $link)) {
             $this->markTestSkipped('File symlinks are unavailable on this system.');
         }
 
         $this->actingAs($this->superAdmin, 'sanctum')
-            ->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])
+            ->deleteJson('/api/admin/delete_log', ['filename' => basename($link)])
             ->assertNotFound();
 
-        expect(is_link($this->logPath))->toBeTrue()
+        expect(is_link($link))->toBeTrue()
             ->and(file_get_contents($target))->toBe('outside log');
     } finally {
-        if (is_link($this->logPath)) {
-            unlink($this->logPath);
+        if (is_link($link)) {
+            unlink($link);
         }
         unlink($target);
     }
