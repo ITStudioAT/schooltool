@@ -36,9 +36,6 @@
 
     <v-col
         cols="12"
-        :md="selected_course && show_students ? 12 : 8"
-        :lg="selected_course && show_students ? 12 : 7"
-        :xl="selected_course && show_students ? 12 : 6"
         class="teaching-overview-card-col"
         :class="{ 'teaching-overview-card-col--full-width': v4TeachingTable && !selected_course }"
         v-if="show_students || !selected_course">

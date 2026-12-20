@@ -7,13 +7,16 @@ import { compileStyle, parse } from '@vue/compiler-sfc'
 import { createVuetify } from 'vuetify'
 import { VIcon } from 'vuetify/components/VIcon'
 import { VCard, VCardText, VCardTitle } from 'vuetify/components/VCard'
+import { VCol, VRow } from 'vuetify/components/VGrid'
 import puppeteer, { type Browser } from 'puppeteer'
+import Overview from '@/pages/admin/teaching/overview/Overview.vue'
 import MyTimetable from '@/pages/admin/teaching/overview/components/MyTimetable.vue'
 import PersonalAppointmentCard from '@/pages/admin/teaching/overview/components/PersonalAppointmentCard.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
+import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 
 let browser: Browser
 
@@ -254,6 +257,18 @@ it('fills the available width with equal weekdays and keeps long entries readabl
         }],
     })) as any
 
+    useTeachingStore().settings = {} as any
+    const overview = mount({
+        ...Overview,
+        components: { ...Overview.components, MyTimetable: { template: '<div />' } },
+    }, {
+        global: {
+            plugins: [createVuetify()],
+            components: { VCol, VRow },
+            mocks: { $route: { path: '/admin/teaching', query: { panel: 'table' } }, $router: { replace: vi.fn().mockResolvedValue(undefined) } },
+            stubs: { 'v-col': false, 'v-row': false },
+        },
+    })
     const wrapper = mount(MyTimetable, {
         global: {
             plugins: [createVuetify()],
@@ -278,12 +293,23 @@ it('fills the available width with equal weekdays and keeps long entries readabl
             'node_modules/vuetify/lib/styles/main.css',
             'node_modules/vuetify/lib/components/VIcon/VIcon.css',
             'node_modules/vuetify/lib/components/VCard/VCard.css',
+            'node_modules/vuetify/lib/components/VGrid/VGrid.css',
         ].map((path) => readFileSync(resolve(path), 'utf8')).join('\n')
 
         const themeStyles = document.getElementById('vuetify-theme-stylesheet')?.textContent || ''
-        await page.setContent(`<style>${vuetifyStyles}\n${themeStyles}\n${styles}</style><div class="v-theme--light">${wrapper.get('.timetable-table-card').html()}</div>`)
+        const gridColumn = overview.get('.teaching-overview-card-col').element.cloneNode(false) as HTMLElement
+        gridColumn.innerHTML = wrapper.get('.timetable-table-card').html()
+        await page.setContent(`
+            <style>
+                ${vuetifyStyles}
+                ${themeStyles}
+                ${styles}
+                @media (min-width: 960px) { main { margin-left: 256px; } }
+            </style>
+            <main class="v-theme--light v-row v-row--density-compact">${gridColumn.outerHTML}</main>
+        `)
 
-        for (const width of [400, 900, 1440]) {
+        for (const width of [400, 1100, 1440, 1920]) {
             await page.setViewport({ width, height: 900 })
             const layout = await page.evaluate(() => {
                 const headers = [...document.querySelectorAll('.timetable-day-header-cell')]
@@ -304,8 +330,6 @@ it('fills the available width with equal weekdays and keeps long entries readabl
                 const statusIcons = document.querySelector('[data-date="2026-09-17"] .timetable-status-icons')!
                 const table = document.querySelector('.timetable-grid-table')!
                 const container = document.querySelector('.timetable-table-wrapper')!
-                const card = document.querySelector('.timetable-table-card')!
-
                 return {
                     days,
                     statusLabels: [...statusIcons.querySelectorAll('.v-icon')].map((icon) => icon.getAttribute('aria-label')),
@@ -314,7 +338,8 @@ it('fills the available width with equal weekdays and keeps long entries readabl
                     containerWidth: container.clientWidth,
                     scrollWidth: container.scrollWidth,
                     hourWidth: document.querySelector('.timetable-hour-header-cell')!.getBoundingClientRect().width,
-                    cardWidth: card.getBoundingClientRect().width,
+                    overviewWidth: document.querySelector('main')!.getBoundingClientRect().width,
+                    timetableColumnWidth: table.closest('.teaching-overview-card-col')!.getBoundingClientRect().width,
                     dayCount: headers.length,
                 }
             })
@@ -326,7 +351,7 @@ it('fills the available width with equal weekdays and keeps long entries readabl
             expect(layout.statusIconWidths).toEqual([16, 16, 16, 16])
             expect(layout.hourWidth).toBe(44)
             expect(layout.dayCount).toBe(5)
-            expect(layout.cardWidth).toBe(width)
+            expect(layout.timetableColumnWidth).toBeCloseTo(layout.overviewWidth, 0)
             for (const [index, day] of layout.days.entries()) {
                 expect(day.clipped, `viewport ${width}, day ${index}: ${JSON.stringify(day)}`).toBe(false)
                 expect(Math.abs(day.width - layout.days[0].width)).toBeLessThanOrEqual(1)
@@ -407,6 +432,7 @@ it('fills the available width with equal weekdays and keeps long entries readabl
         }
     } finally {
         wrapper.unmount()
+        overview.unmount()
         vi.useRealTimers()
         await page.close()
     }

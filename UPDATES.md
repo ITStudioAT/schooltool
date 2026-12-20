@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.17
+
+- Der Stundenplan in der Unterrichtsübersicht nutzt auch ohne V4 die gesamte verfügbare Breite. So passen alle Wochentage ohne horizontales Scrollen auf ausreichend breite Bildschirme.
+
 ## 3.58.16
 
 - Die Terminübersicht zeigt Stoff und zugeordnete Arbeiten, Spiele und Curriculum-Einheiten je Termin. Semesterzähler markieren abgeschlossene Unterrichtseinheiten grün und bevorstehende rot.
