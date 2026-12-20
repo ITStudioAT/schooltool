@@ -5,7 +5,7 @@
                 <h1 id="database-lab-title">Datenbank-Labor</h1>
                 <p>Geräteverleih und Schulkino-Festival</p>
             </div>
-            <RouterLink class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
+            <RouterLink v-if="!standalone" class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
                 SQL-Werkstatt
             </RouterLink>
         </header>
@@ -22,7 +22,7 @@
                 :aria-pressed="designExampleIndex === index" @click="goToDesignExample(index)">
                 {{ example.title }}
             </button>
-            <a v-if="pilotAvailable" class="primary pilot-link" :href="databaseLabPilot.url()"
+            <a v-if="!standalone && pilotAvailable" class="primary pilot-link" :href="databaseLabPilot.url()"
                 target="_blank" rel="noopener noreferrer">phpMyAdmin öffnen (neuer Tab)</a>
         </nav>
 
@@ -265,7 +265,7 @@ import DatabaseLabTable from './DatabaseLabTable.vue'
 import { chapters, deviceColumns, devices, locations } from './databaseLearningLabData'
 import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
 
-defineProps({ pilotAvailable: Boolean })
+defineProps({ pilotAvailable: Boolean, standalone: Boolean })
 
 const designExamples = [
     { title: 'Geräteverleih', steps: chapters[1].steps },

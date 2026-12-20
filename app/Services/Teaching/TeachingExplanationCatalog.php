@@ -2,6 +2,8 @@
 
 namespace App\Services\Teaching;
 
+use Illuminate\Validation\Rule;
+
 class TeachingExplanationCatalog
 {
     public const DATABASE_WORKSHOP = 'database-workshop';
@@ -80,6 +82,11 @@ class TeachingExplanationCatalog
                 'title' => 'Wie ein neuronales Netz lernt',
                 'category' => 'Künstliche Intelligenz',
             ],
+            'database-fundamentals' => [
+                'key' => 'database-fundamentals',
+                'title' => 'Datenbank-Labor',
+                'category' => 'Datenbanken',
+            ],
             'table-design' => [
                 'key' => 'table-design',
                 'title' => 'Tabellenentwurf',
@@ -102,6 +109,14 @@ class TeachingExplanationCatalog
     public static function find(?string $key): ?array
     {
         return self::all()[$key ?? ''] ?? null;
+    }
+
+    public static function selectionRules(): array
+    {
+        return [
+            'keys' => ['required', 'array', 'list', 'min:1', 'max:'.count(self::all())],
+            'keys.*' => ['required', 'string', 'distinct', Rule::in(array_keys(self::all()))],
+        ];
     }
 
     /** @return array{workspace_account?: string} */

@@ -22,6 +22,7 @@
                             height="42"
                             rounded="0"
                             variant="text"
+                            :aria-label="`${area.name} bearbeiten`"
                             :disabled="isEditing"
                             @click="openEditAreaDialog(area)">
                             <v-icon icon="mdi-pencil-outline" size="18" />
@@ -33,6 +34,7 @@
                             rounded="0"
                             variant="text"
                             color="error"
+                            :aria-label="`${area.name} löschen`"
                             :disabled="isEditing || entryCountForArea(area.id) > 0"
                             :title="entryCountForArea(area.id) ? 'Zuerst alle Einträge entfernen' : 'Bereich löschen'"
                             @click="openDeleteAreaDialog(area)">
@@ -483,7 +485,13 @@
 
             <template v-if="activeCategory !== 'Berechnung'">
                 <v-list class="bg-transparent pa-0 mt-2">
-                    <v-list-item v-for="entry in filteredEntries" :key="entry.id" class="entry-row mb-2">
+                    <div v-if="filteredEntries.length" class="entry-columns" aria-hidden="true">
+                        <span>Kürzel</span>
+                        <span>Eintrag</span>
+                        <span>{{ activeCategory === 'Benotung' ? 'Eigenschaften' : '' }}</span>
+                        <span>Aktionen</span>
+                    </div>
+                    <v-list-item v-for="entry in filteredEntries" :key="entry.id" class="entry-row">
                         <div class="entry-row-content">
                             <div class="entry-main-row">
                                 <span class="entry-short">{{ entry.short_name }}</span>
@@ -500,8 +508,8 @@
                                     </span>
                                 </div>
                                 <div class="entry-actions">
-                                    <v-btn :icon="['Benotung', 'Verhalten', 'Weitere'].includes(entry.category) ? 'mdi-cog-outline' : 'mdi-pencil-outline'" variant="tonal" color="primary" size="small" title="Einstellungen" aria-label="Einstellungen" :disabled="isEditing" @click="openEditDialog(entry)" />
-                                    <v-btn icon="mdi-delete-outline" variant="tonal" color="error" size="small" title="Eintrag löschen" :disabled="isEditing" @click="openDeleteDialog(entry)" />
+                                    <v-btn :icon="['Benotung', 'Verhalten', 'Weitere'].includes(entry.category) ? 'mdi-cog-outline' : 'mdi-pencil-outline'" variant="tonal" color="primary" size="small" title="Einstellungen" :aria-label="`${entry.name} bearbeiten`" :disabled="isEditing" @click="openEditDialog(entry)" />
+                                    <v-btn icon="mdi-delete-outline" variant="tonal" color="error" size="small" title="Eintrag löschen" :aria-label="`${entry.name} löschen`" :disabled="isEditing" @click="openDeleteDialog(entry)" />
                                 </div>
                             </div>
                             <div v-if="entry.category === 'Benotung' && entry.has_properties" class="entry-properties">
@@ -3333,7 +3341,6 @@ export default {
 <style scoped>
 .entry-section-header,
 .entry-section-actions,
-.entry-row-content,
 .dialog-header,
 .dialog-title-group,
 .dialog-actions,
@@ -3420,7 +3427,7 @@ export default {
 .entry-area-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 12px;
+    gap: 8px;
     width: 100%;
 }
 .entry-area-card {
@@ -3432,20 +3439,19 @@ export default {
     min-width: 0;
     overflow: hidden;
     border: 1px solid rgba(var(--v-border-color), 0.2);
-    border-radius: 18px;
+    border-radius: 8px;
     background: rgb(var(--v-theme-surface));
     color: inherit;
-    box-shadow: 0 6px 20px rgba(20, 32, 60, 0.06);
-    transition: 0.2s ease;
 }
 .entry-area-select {
     position: relative;
     display: flex;
     flex: 1 1 auto;
     align-items: center;
-    gap: 13px;
+    gap: 8px;
     width: 100%;
-    padding: 18px 16px;
+    min-height: 48px;
+    padding: 7px 10px;
     border: 0;
     background: transparent;
     color: inherit;
@@ -3453,13 +3459,11 @@ export default {
     cursor: pointer;
 }
 .entry-area-card:hover {
-    transform: translateY(-2px);
     border-color: rgba(var(--v-theme-primary), 0.35);
-    box-shadow: 0 10px 28px rgba(var(--v-theme-primary), 0.12);
 }
 .entry-area-card-active {
     border-color: rgb(var(--v-theme-primary));
-    background: linear-gradient(135deg, rgba(var(--v-theme-primary), 0.12), rgba(var(--v-theme-primary), 0.03));
+    background: rgba(var(--v-theme-primary), 0.08);
 }
 .entry-area-icon,
 .dialog-icon,
@@ -3475,12 +3479,18 @@ export default {
 .entry-area-content {
     display: flex;
     flex-direction: column;
-    min-width: 85px;
+    min-width: 0;
     flex: 1;
 }
+.entry-area-icon {
+    flex-basis: 30px;
+    height: 30px;
+    border-radius: 6px;
+}
 .entry-area-name {
-    font-weight: 750;
-    font-size: 0.98rem;
+    font-weight: 700;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
 }
 .entry-area-actions {
     display: grid;
@@ -3515,11 +3525,7 @@ export default {
     background: rgba(var(--v-theme-error), 0.08);
 }
 .entry-area-check {
-    position: absolute;
-    top: 9px;
-    right: 9px;
-    background: rgb(var(--v-theme-surface));
-    border-radius: 50%;
+    flex-shrink: 0;
 }
 .entry-empty-area {
     display: flex;
@@ -4164,46 +4170,56 @@ export default {
     color: rgb(var(--v-theme-info));
     background: rgba(var(--v-theme-info), 0.08);
 }
+.entry-columns,
+.entry-row-content {
+    display: grid;
+    grid-template-columns: minmax(3.2rem, 0.25fr) minmax(0, 1fr) minmax(0, 1.15fr) 88px;
+    align-items: start;
+    gap: 10px;
+}
+.entry-columns {
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(var(--v-border-color), 0.2);
+    background: rgba(var(--v-theme-primary), 0.06);
+    color: rgba(var(--v-theme-on-surface), 0.76);
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+.entry-columns > :last-child {
+    text-align: center;
+}
 .entry-row {
-    border: 1px solid rgba(var(--v-border-color), 0.16);
-    border-radius: 16px !important;
-    background: rgb(var(--v-theme-surface));
-    box-shadow: 0 4px 16px rgba(20, 32, 60, 0.04);
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(var(--v-border-color), 0.15);
+    border-radius: 0 !important;
 }
 .entry-row-content {
     width: 100%;
     min-width: 0;
-    align-items: stretch;
-    flex-direction: column;
-    gap: 6px;
+    grid-template-areas: 'short title properties actions';
 }
 .entry-main-row {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: 14px;
+    display: contents;
 }
 .entry-short {
-    min-width: 50px;
-    font-size: 0.95rem;
-    font-weight: 400;
+    grid-area: short;
+    font-size: 0.85rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
 }
 .entry-title {
     display: flex;
+    grid-area: title;
     flex-direction: column;
     min-width: 0;
     gap: 2px;
 }
 .entry-name {
-    min-width: 150px;
-    max-width: 260px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     font-weight: 650;
 }
 .entry-description {
-    max-width: 420px;
+    overflow-wrap: anywhere;
     color: rgba(var(--v-theme-on-surface), 0.62);
     font-size: 0.78rem;
     font-weight: 400;
@@ -4212,11 +4228,11 @@ export default {
 }
 .entry-properties {
     display: flex;
+    grid-area: properties;
     flex-direction: column;
     align-items: flex-start;
     min-width: 0;
-    margin-left: 64px;
-    gap: 6px;
+    gap: 4px;
     color: rgba(var(--v-theme-on-surface), 0.72);
     font-size: 0.9rem;
     font-weight: 400;
@@ -4452,8 +4468,9 @@ export default {
 }
 .entry-actions {
     display: flex;
+    grid-area: actions;
     gap: 8px;
-    margin-left: auto;
+    justify-content: flex-end;
 }
 .dialog-header {
     padding: 22px 24px;
@@ -4577,10 +4594,21 @@ export default {
         flex-wrap: wrap;
     }
     .entry-area-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
     }
-    .entry-name {
-        min-width: 100px;
+    .entry-area-icon,
+    .entry-area-action-button :deep(.v-icon) {
+        display: none;
+    }
+    .entry-columns {
+        display: none;
+    }
+    .entry-row-content {
+        grid-template-columns: minmax(2.25rem, 0.24fr) minmax(0, 1fr) auto;
+        grid-template-areas:
+            'short title actions'
+            '. properties properties';
+        row-gap: 4px;
     }
     .choice-grid,
     .notification-options,

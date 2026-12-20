@@ -128,7 +128,9 @@ use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkGradeVisibilityController;
 use App\Http\Controllers\Admin\Teaching\WorkResultNotificationController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
+use App\Http\Controllers\Admin\TeachingExplanationAssignmentController;
 use App\Http\Controllers\Admin\TeachingExplanationController;
+use App\Http\Controllers\Admin\TeachingExplanationGuestLinkController;
 use App\Http\Controllers\Admin\TwoFactorAuthenticationController;
 use App\Http\Controllers\Admin\TwoFactorChallengeController;
 use App\Http\Controllers\Admin\UserController;
@@ -146,6 +148,7 @@ use App\Http\Controllers\Student\CourseStudentEntryController;
 use App\Http\Controllers\Student\CourseWorkTaskController;
 use App\Http\Controllers\Student\NetworkTestAttemptController;
 use App\Http\Controllers\Student\StudentController;
+use App\Http\Controllers\TeachingExplanationGuestController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
 use App\Http\Middleware\LimitStudentTimetableCalculation;
@@ -159,6 +162,8 @@ use Illuminate\Support\Facades\Route;
 
 // Globales Throttle
 Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function () {
+    Route::get('/explanation-guest', [TeachingExplanationGuestController::class, 'show'])
+        ->middleware('throttle:60,1')->name('explanation-guest.show');
 
     Route::get('admin/token', function (Request $request) {
         return csrf_token();
@@ -279,6 +284,18 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /***** ADMIN ROUTES *****/
     Route::get('/admin/config', [AdminController::class, 'config']);
+
+    Route::prefix('/admin/teaching-explanation-access')->middleware([
+        'auth:sanctum', 'students-timetables-impersonation', 'api-allowed:scope:teaching_access',
+        'tool-licensed:Lehrertool,auth,scope:teaching_access',
+    ])->name('admin.teaching-explanation-access.')->group(function (): void {
+        Route::get('/', [TeachingExplanationAssignmentController::class, 'index'])->name('index');
+        Route::get('/courses/{course}/dates', [TeachingExplanationAssignmentController::class, 'dates'])->whereNumber('course')->name('dates');
+        Route::post('/courses/{course}/assignments', [TeachingExplanationAssignmentController::class, 'store'])->whereNumber('course')->name('assign');
+        Route::get('/guest-links', [TeachingExplanationGuestLinkController::class, 'index'])->name('guest-links.index');
+        Route::post('/guest-links', [TeachingExplanationGuestLinkController::class, 'store'])->middleware('throttle:15,1')->name('guest-links.store');
+        Route::delete('/guest-links/{link}', [TeachingExplanationGuestLinkController::class, 'destroy'])->whereNumber('link')->name('guest-links.destroy');
+    });
 
     Route::prefix('/admin/teaching-explanations')->middleware([
         EnsureTeachingExplanationSharingEnabled::class,

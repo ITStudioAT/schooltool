@@ -35,7 +35,8 @@ async function load() {
         const action = materialActions[props.materialContext]
         const { data } = await window.axios.get(action.url(String(route.params.material)), { headers: { Accept: 'application/json' } })
         if (currentVersion !== loadVersion) return
-        explanationProps.value = data.explanation === 'database-workshop' ? { accountId: data.workspace_account } : {}
+        explanationProps.value = data.explanation === 'database-workshop' ? { accountId: data.workspace_account }
+            : data.explanation === 'database-fundamentals' ? { standalone: true } : {}
         explanationComponent.value = teachingExplanationComponent(data.explanation)
         if (typeof data.return_url === 'string' && data.return_url.startsWith('/') && !data.return_url.startsWith('//')) returnUrl.value = data.return_url
         if (!explanationComponent.value) error.value = 'Diese Erklärung ist nicht mehr verfügbar.'

@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.12
+
+- Lehrkräfte können einzelne interaktive Erklärungen oder ganze Module einem Kurstermin zuweisen. Ein befristeter, widerrufbarer Gastlink erlaubt das Ausprobieren ohne Anmeldung.
+- Unter Unterricht, Einstellungen und Einträge zeigt eine kompakte Liste Kürzel, Eintrag, Eigenschaften und Aktionen.
+- In der SQL-Werkstatt steht „Datenbank auswählen“ oberhalb der Tabellen.
+
 ## 3.58.11
 
 - Die SQL-Werkstatt verwendet eine gemeinsame Datensatzmaske zum Anlegen und Bearbeiten. Auch die Tabellenstruktur lässt sich direkt bearbeiten.

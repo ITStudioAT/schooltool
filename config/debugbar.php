@@ -23,6 +23,9 @@ return [
         'api/admin/health/status',
         'admin/speicher/windows-explorer*',
         'api/windows-explorer/*',
+        'explanations/guest',
+        'api/explanation-guest',
+        'api/admin/teaching-explanation-access/*',
     ],
 
     /*

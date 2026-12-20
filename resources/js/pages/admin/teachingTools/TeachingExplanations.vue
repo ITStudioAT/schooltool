@@ -1,5 +1,7 @@
 <template>
     <section class="explanations" :class="{ 'explanations--v4': v4 }">
+        <TeachingExplanationAccess :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
+            :category="currentCategory?.title" />
         <template v-if="currentExplanation">
             <div class="explanation-detail">
                 <RouterLink :to="`/admin/teaching-tools/explanations/${currentExplanation.category}`" class="explanations__back">← Zur Kategorie {{ explanationCategory?.title }}</RouterLink>
@@ -82,6 +84,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import DatabaseLearningLab from './DatabaseLearningLab.vue'
+import TeachingExplanationAccess from './TeachingExplanationAccess.vue'
 
 const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null }, v4: Boolean })
 const admin = useAdminStore()

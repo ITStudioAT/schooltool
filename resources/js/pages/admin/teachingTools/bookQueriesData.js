@@ -106,8 +106,8 @@ function createSampleBooks() {
     return books
 }
 
-export function readBookTable() {
-    const saved = window.localStorage.getItem(storageKey)
+export function readBookTable(storage = window.localStorage) {
+    const saved = storage.getItem(storageKey)
     if (saved === null) return createSampleBooks()
 
     const books = JSON.parse(saved)
@@ -124,13 +124,13 @@ export function newBookDraft() {
     }
 }
 
-function withBookTableLock(commit) {
-    return window.navigator.locks ? window.navigator.locks.request(storageKey, commit) : commit()
+function withBookTableLock(storage, commit) {
+    return !storage && window.navigator.locks ? window.navigator.locks.request(storageKey, commit) : commit()
 }
 
-export function saveBook(draft) {
-    return withBookTableLock(() => {
-        const books = readBookTable()
+export function saveBook(draft, storage) {
+    return withBookTableLock(storage, () => {
+        const books = readBookTable(storage)
         const id = draft.id ?? books.reduce((maximum, row) => Math.max(maximum, row.id), 0) + 1
         if (id > 4294967295) throw new Error('Die maximale ID ist erreicht.')
         if (draft.id !== null && !books.some(row => row.id === id)) {
@@ -145,14 +145,15 @@ export function saveBook(draft) {
         if (!row.titel) throw new Error('Gib einen Titel ein.')
 
         const updated = draft.id === null ? [...books, row] : books.map(book => book.id === id ? row : book)
-        window.localStorage.setItem(storageKey, JSON.stringify(updated))
+        const tableStorage = storage ?? window.localStorage
+        tableStorage.setItem(storageKey, JSON.stringify(updated))
         return { books: updated, id }
     })
 }
 
-export function deleteBook(book) {
-    return withBookTableLock(() => {
-        const books = readBookTable()
+export function deleteBook(book, storage) {
+    return withBookTableLock(storage, () => {
+        const books = readBookTable(storage)
         const index = books.findIndex(row => row.id === book.id)
         const stored = books[index]
         if (!stored) {
@@ -163,7 +164,8 @@ export function deleteBook(book) {
         }
 
         books.splice(index, 1)
-        window.localStorage.setItem(storageKey, JSON.stringify(books))
+        const tableStorage = storage ?? window.localStorage
+        tableStorage.setItem(storageKey, JSON.stringify(books))
         return { books }
     })
 }

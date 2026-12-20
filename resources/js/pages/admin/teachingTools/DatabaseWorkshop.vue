@@ -35,7 +35,15 @@
         </section>
 
         <div v-if="ready" class="workbench" :aria-busy="busy">
-            <aside class="table-list" aria-label="Tabellen und Ansichten">
+            <aside class="table-list" aria-label="Datenbank und Tabellen">
+                <section class="database-selection" aria-labelledby="database-selection-heading">
+                    <h2 id="database-selection-heading">Datenbank auswählen</h2>
+                    <div class="database-actions">
+                        <button class="control" type="button" :disabled="busy" @click="queueReplacement('example', 'Geräteverleih laden')">Geräteverleih laden</button>
+                        <button class="control" type="button" :disabled="busy" @click="queueReplacement('festival', 'Schulkino-Festival laden')">Schulkino-Festival laden</button>
+                        <button class="control" type="button" :disabled="busy || !bytes" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
+                    </div>
+                </section>
                 <div class="list-heading"><h2>Tabellen</h2><span>{{ workspace.objects.length }}</span></div>
                 <ul v-if="workspace.objects.length">
                     <li v-for="object in workspace.objects" :key="object.name">
@@ -51,11 +59,6 @@
                 <button class="control new-table" type="button" :disabled="busy" @click="showPanel('builder')">
                     <span aria-hidden="true">＋</span> Neue Tabelle
                 </button>
-                <div class="database-actions">
-                    <button class="control" type="button" :disabled="busy" @click="queueReplacement('example', 'Geräteverleih laden')">Geräteverleih laden</button>
-                    <button class="control" type="button" :disabled="busy" @click="queueReplacement('festival', 'Schulkino-Festival laden')">Schulkino-Festival laden</button>
-                    <button class="control" type="button" :disabled="busy || !bytes" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
-                </div>
             </aside>
 
             <section class="workbench-main" aria-label="Arbeitsbereich">
@@ -187,7 +190,7 @@
 
                 <section v-else class="empty-workbench">
                     <h2>Eine leere Datenbank</h2>
-                    <p>Entwirf eine Tabelle oder starte mit einem Beispiel aus dem Datenbank-Labor.</p>
+                    <p>Wähle unter „Datenbank auswählen“ ein Beispiel oder entwirf hier deine eigene Tabelle.</p>
                     <div class="form-actions">
                         <button type="button" class="control primary" :disabled="busy" @click="showPanel('builder')">Tabelle entwerfen</button>
                     </div>
@@ -395,7 +398,7 @@ function exportDatabase() {
 .workbench { display: grid; grid-template-columns: minmax(185px, .26fr) minmax(0, 1fr); min-width: 0; border: 1px solid var(--line); background: white; border-radius: 11px; }
 .table-list { min-width: 0; display: flex; flex-direction: column; padding: 14px; gap: 9px; background: #eaf3f3; border-inline-end: 1px solid var(--line); border-radius: 10px 0 0 10px; }
 .list-heading { display: flex; align-items: center; justify-content: space-between; }
-.list-heading h2, .editor-heading h2, .empty-workbench h2 { font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
+.database-selection h2, .list-heading h2, .editor-heading h2, .empty-workbench h2 { font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
 .list-heading span { font-size: .8rem; color: var(--muted); }
 .table-list ul { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; }
 .table-list li button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; text-align: left; }
@@ -404,7 +407,8 @@ function exportDatabase() {
 .table-list code { overflow-wrap: anywhere; }
 .table-symbol { color: var(--accent); font-size: 1.2rem; line-height: 1; }
 .view-label { margin-inline-start: auto; font-size: .74rem; color: var(--muted); }
-.database-actions { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); margin-top: 5px; }
+.database-selection { display: grid; gap: 9px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.database-actions { display: grid; gap: 6px; }
 .workbench-main { min-width: 0; }
 .panel-nav { padding: 8px 12px; border-bottom: 1px solid var(--line); border-radius: 0 10px 0 0; background: #fafcfc; }
 .panel-nav .control { border-color: transparent; background: transparent; }

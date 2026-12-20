@@ -96,7 +96,13 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { tableName } from './bookTableSchema'
 import { bookColumns, bookEditors, createBookTableSql, deleteBook, newBookDraft, readBookTable, saveBook } from './bookQueriesData'
 
-const props = defineProps({ openImmediately: Boolean })
+const props = defineProps({ openImmediately: Boolean, guest: Boolean })
+let guestSnapshot = null
+const guestStorage = {
+    getItem: () => guestSnapshot,
+    setItem: (key, value) => { guestSnapshot = value },
+}
+const storage = props.guest ? guestStorage : undefined
 const dataColumns = bookColumns.slice(1)
 const books = ref([])
 const opened = ref(false)
@@ -124,7 +130,7 @@ async function openTable() {
     deleteError.value = ''
     feedbackMessage.value = ''
     try {
-        books.value = readBookTable()
+        books.value = readBookTable(storage)
         opened.value = true
         await nextTick()
         tableHeading.value?.focus()
@@ -154,7 +160,7 @@ async function submitBook() {
     saving.value = true
     saveError.value = ''
     try {
-        const saved = await saveBook(draft.value)
+        const saved = await saveBook(draft.value, storage)
         books.value = saved.books
         feedbackMessage.value = `Buch ${saved.id} gespeichert.`
         await cancelEditing()
@@ -172,7 +178,7 @@ async function removeBook(row) {
     deleteError.value = ''
     feedbackMessage.value = ''
     try {
-        const result = await deleteBook(row)
+        const result = await deleteBook(row, storage)
         books.value = result.books
         if (result.error) {
             deleteError.value = result.error

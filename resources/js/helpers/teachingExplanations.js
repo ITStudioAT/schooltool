@@ -16,6 +16,7 @@ const explanationComponents = {
     'network-security': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworkSecurityExplanation.vue')),
     'network-operations': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworkOperationsExplanation.vue')),
     'neural-network-learning': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NeuralNetworkExplanation.vue')),
+    'database-fundamentals': defineAsyncComponent(() => import('@/pages/admin/teachingTools/DatabaseLearningLab.vue')),
     'table-design': defineAsyncComponent(() => import('@/pages/admin/teachingTools/TableDesignExplanation.vue')),
     'book-queries': defineAsyncComponent(() => import('@/pages/admin/teachingTools/BookQueriesExplanation.vue')),
     'database-workshop': defineAsyncComponent(() => import('@/pages/admin/teachingTools/DatabaseWorkshop.vue')),
