@@ -92,7 +92,7 @@ class TeachingExplanationCatalog
             ],
             self::DATABASE_WORKSHOP => [
                 'key' => self::DATABASE_WORKSHOP,
-                'title' => 'Datenbank-Werkstatt – Selbst ausprobieren',
+                'title' => 'SQL-Werkstatt',
                 'category' => 'Datenbanken',
             ],
         ];

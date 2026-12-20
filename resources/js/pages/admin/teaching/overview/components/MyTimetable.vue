@@ -168,7 +168,7 @@
                                 <tbody>
                                     <tr v-if="outsideAppointmentPlacements.length">
                                         <td class="timetable-hour-cell"><span class="text-caption">Vor Unterricht</span></td>
-                                        <td v-for="day in tableWeekDays" :key="normalizeDateToString(day)" class="timetable-grid-cell timetable-gap-cell" :class="{ 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }">
+                                        <td v-for="day in tableWeekDays" :key="normalizeDateToString(day)" class="timetable-grid-cell timetable-gap-cell" :class="{ 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }">
                                             <div class="personal-appointment-cell">
                                                 <PersonalAppointmentCard v-for="placement in outsideAppointmentsOnDay(day)" :key="`${placement.appointment.id}-${placement.segments[0].starts_at}`"
                                                     class="timetable-duration-card" :data-duration="personalAppointmentDuration(placement.segments)" :data-gap-minutes="placement.gapMinutes"
@@ -187,14 +187,14 @@
                                         <template v-for="day in tableWeekDays" :key="normalizeDateToString(day)">
                                         <td v-if="!isTableCellContinuation(day, hour)" :rowspan="tableRowSpan(day, hour)"
                                             :data-date="normalizeDateToString(day)" :data-hour="hour"
-                                            :class="['timetable-grid-cell', { 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }]">
+                                            class="timetable-grid-cell" :class="{ 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }">
                                             <div class="timetable-cell-content">
                                             <div v-if="getTableCellItems(day, hour).length" class="timetable-cell-courses">
                                             <div
                                                 v-for="item in getTableCellItems(day, hour)"
                                                 :key="item.key"
                                                 :class="['timetable-grid-item', ...getStatusClass(item, hour), { 'timetable-grid-item--block': tableCellSpan(day, hour) > 1, 'timetable-item--upcoming': tableBlockHours(day, hour).some((blockHour) => isUpcomingLesson(item, blockHour)) }]"
-                                                :style="tableCellSpan(day, hour) > 1 ? { minHeight: `${tableCellSpan(day, hour) * 52}px` } : undefined"
+                                                :style="tableCellSpan(day, hour) > 1 ? { '--timetable-lesson-span': tableCellSpan(day, hour) } : undefined"
                                                 @click="openCourse(item)">
                                                 <div class="timetable-card-header">
                                                     <div class="timetable-card-heading">
@@ -234,7 +234,7 @@
                                             </div>
                                             </div>
                                             <div v-for="column in tablePersonalAppointmentColumns(day, hour)" :key="column.appointment.id"
-                                                class="timetable-cell-appointments" :style="{ gridTemplateRows: tableBlockSlots(day, hour).map((slot) => slot.gap ? 'minmax(28px, auto)' : v4Timetable ? 'minmax(min-content, 1fr)' : 'minmax(0, 1fr)').join(' ') }">
+                                                class="timetable-cell-appointments" :style="{ gridTemplateRows: tableBlockSlots(day, hour).map((slot) => slot.gap ? 'minmax(28px, auto)' : 'minmax(min-content, 1fr)').join(' ') }">
                                                 <PersonalAppointmentCard v-for="block in column.blocks" :key="block.start"
                                                     :class="{ 'timetable-duration-card': tableBlockSlots(day, hour)[block.start - 1]?.gap }"
                                                     :data-duration="tableBlockSlots(day, hour)[block.start - 1]?.gap ? personalAppointmentDuration(block.time_segments) : undefined"
@@ -250,7 +250,7 @@
                                     <tr v-if="hasAppointmentGapAfter(hour)" class="timetable-gap-row" :data-gap-after="hour">
                                         <td class="timetable-hour-cell"><span class="text-caption">{{ school_hours.some((entry) => Number(entry.hour) > Number(hour)) ? 'Pause' : '' }}</span></td>
                                         <template v-for="day in tableWeekDays" :key="normalizeDateToString(day)">
-                                            <td v-if="!tableCellsConnect(day, hour, Number(hour) + 1)" class="timetable-grid-cell timetable-gap-cell" :class="{ 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }" :data-date="normalizeDateToString(day)">
+                                            <td v-if="!tableCellsConnect(day, hour, Number(hour) + 1)" class="timetable-grid-cell timetable-gap-cell" :class="{ 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }" :data-date="normalizeDateToString(day)">
                                                 <div class="personal-appointment-cell">
                                                     <PersonalAppointmentCard v-for="placement in gapAppointmentsOnDay(day, hour)" :key="`${placement.appointment.id}-${placement.segments[0].starts_at}`"
                                                         class="timetable-duration-card" :data-duration="personalAppointmentDuration(placement.segments)" :data-gap-minutes="placement.gapMinutes"
@@ -1328,12 +1328,37 @@ export default {
     padding: 4px;
 }
 
-.timetable-cell-content { display: flex; gap: 2px; align-items: stretch; height: 100%; }
-.timetable-cell-courses, .timetable-cell-appointments { flex: 1; min-width: 84px; }
+.timetable-cell-content {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    align-items: stretch;
+    height: 100%;
+    min-height: calc(var(--timetable-lesson-height) - 2px);
+}
+.timetable-cell-courses, .timetable-cell-appointments {
+    flex: 1 1 84px;
+    min-width: min(100%, 84px);
+}
 .timetable-cell-courses { display: flex; flex-direction: column; gap: 2px; }
-.timetable-cell-courses > .timetable-grid-item { flex: 1 0 52px; min-height: max-content; margin-bottom: 0; }
+.timetable-cell-courses > .timetable-grid-item {
+    flex: 1 0 calc(var(--timetable-lesson-height) * var(--timetable-lesson-span, 1));
+    min-height: max-content;
+    margin-bottom: 0;
+}
 .timetable-cell-appointments { display: grid; gap: 0; }
 .timetable-cell-appointments :deep(.personal-appointment-card) { padding: 4px 5px; gap: 0; }
+.timetable-grid-table :deep(.personal-appointment-card) { appearance: none; border: 0; }
+.timetable-grid-table :deep(.personal-appointment-card:focus-visible) { outline-offset: -2px; }
+.timetable-grid-table :deep(.personal-appointment-card--break) {
+    flex-wrap: wrap;
+    gap: 0 4px;
+}
+.timetable-grid-table :deep(.personal-appointment-break-title),
+.timetable-grid-table :deep(.personal-appointment-break-time) {
+    max-width: 100%;
+    white-space: normal;
+}
 .timetable-gap-cell { height: auto !important; }
 .timetable-gap-cell .personal-appointment-cell { padding: 0; gap: 2px; }
 .personal-appointment-cell :deep(.timetable-duration-card) { flex: none; }
@@ -1360,21 +1385,11 @@ export default {
 
 .teaching-timetable--v4 .timetable-cell-content {
     height: auto;
-    min-height: 51px;
-    flex-wrap: wrap;
-}
-
-.teaching-timetable--v4 :is(.timetable-cell-courses, .timetable-cell-appointments) {
-    flex: 1 1 84px;
-    min-width: min(100%, 84px);
-}
-
-.teaching-timetable--v4 .timetable-cell-courses > .timetable-grid-item {
-    flex-basis: auto;
-    min-height: 51px;
 }
 
 .timetable-grid-table {
+    --timetable-lesson-height: 64px;
+
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
@@ -1423,27 +1438,8 @@ export default {
     background-color: #c8e6c9;
 }
 
-.timetable-grid-table .day-highlighted {
-    --frame-top: 0px;
-    --frame-bottom: 0px;
-    position: relative;
-}
-
-.timetable-grid-table .day-highlighted::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border: solid #4b5563;
-    border-width: var(--frame-top) 2px var(--frame-bottom);
-    pointer-events: none;
-}
-
-.timetable-grid-table th.day-highlighted {
-    --frame-top: 2px;
-}
-
-.timetable-grid-table tbody tr:last-child .day-highlighted {
-    --frame-bottom: 2px;
+.timetable-day-header-cell.day-highlighted {
+    box-shadow: inset 0 -2px #4b5563;
 }
 
 .timetable-day-date {
@@ -1473,7 +1469,7 @@ export default {
 .timetable-grid-table td.timetable-grid-cell {
     position: relative;
     min-width: 130px;
-    height: 52px;
+    height: var(--timetable-lesson-height);
     padding: 0.5px 1px;
 }
 

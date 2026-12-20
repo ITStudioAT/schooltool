@@ -9,8 +9,10 @@ import { VIcon } from 'vuetify/components/VIcon'
 import { VCard, VCardText, VCardTitle } from 'vuetify/components/VCard'
 import puppeteer, { type Browser } from 'puppeteer'
 import MyTimetable from '@/pages/admin/teaching/overview/components/MyTimetable.vue'
+import PersonalAppointmentCard from '@/pages/admin/teaching/overview/components/PersonalAppointmentCard.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 
 let browser: Browser
@@ -117,6 +119,112 @@ it('keeps the cancelled lesson inside its row when the timetable becomes narrowe
 afterAll(async () => {
     await browser?.close()
 })
+
+it.each([false, true])('fits personal appointment text into the timetable grid (V4: %s)', async (v4Timetable) => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 19, 12))
+    useAdminStore().config = { user: { id: 7 } } as any
+    const hours = [
+        { hour: 1, from: '08:00', until: '08:50' },
+        { hour: 2, from: '09:00', until: '09:50' },
+        { hour: 3, from: '10:00', until: '10:50' },
+    ]
+    useSchoolHourStore().school_hours = hours as any
+    useHolidayStore().my_holidays = [{ date: '2026-12-24', scope: 'school', reason: 'Ferien' }] as any
+    const courseStore = useCourseStore()
+    courseStore.timetable_view_mode = 'table'
+    courseStore.courses = [
+        { id: 1, title: 'Mathematik', date: '2026-12-21', hours: [2] },
+        { id: 2, title: 'Informatik', date: '2026-12-22', hours: [1, 2] },
+        { id: 3, title: 'Daten und Gesellschaft', date: '2026-12-24', hours: [1] },
+    ].map(({ date, hours, ...course }) => ({
+        ...course, classes: ['5L1'], user_id: 7, course_dates: [{ id: course.id, date, hours }],
+    })) as any
+    const wrapper = mount(MyTimetable, {
+        props: { v4Timetable },
+        global: {
+            plugins: [createVuetify()],
+            stubs: { ItsGridBox: { template: '<div><slot /></div>' }, VDivider: true, VListItemTitle: true, 'v-checkbox': true },
+        },
+    })
+    const page = await browser.newPage()
+
+    try {
+        await wrapper.setData({ range: 'next_week', appointmentDefinitions: [
+            { id: 1, kind: 'supplier_standby', title: 'XSUP', date: '2026-12-21', starts_at: '08:00', ends_at: '08:50', repeat_until: null },
+            { id: 2, kind: 'consultation', title: 'XSPR Beratung nach Vereinbarung', date: '2026-12-22',
+                starts_at: '09:00', ends_at: '09:50', repeat_until: null, school_hours: [2],
+                time_segments: [{ hour: 2, starts_at: '09:00', ends_at: '09:50' }] },
+            { id: 3, kind: 'supplier_standby', title: 'XSUP Doppelstunde', date: '2026-12-23',
+                starts_at: '08:00', ends_at: '09:50', repeat_until: null, school_hours: [1, 2],
+                time_segments: hours.slice(0, 2).map(({ hour, from, until }) => ({ hour, starts_at: from, ends_at: until })) },
+            { id: 4, kind: 'break_supervision', title: 'Pausenaufsicht', date: '2026-12-21', starts_at: '08:52', ends_at: '08:57', repeat_until: null },
+        ] })
+        const styles = [
+            ['MyTimetable', (MyTimetable as any).__scopeId],
+            ['PersonalAppointmentCard', (PersonalAppointmentCard as any).__scopeId],
+        ].flatMap(([name, id]) => {
+            const file = resolve(`resources/js/pages/admin/teaching/overview/components/${name}.vue`)
+            return parse(readFileSync(file, 'utf8')).descriptor.styles.map(({ content, scoped }) =>
+                compileStyle({ source: content, filename: file, id, scoped }).code)
+        }).join('\n')
+        const vuetifyStyles = readFileSync(resolve('node_modules/vuetify/lib/styles/main.css'), 'utf8')
+        const grid = wrapper.get('.timetable-table-wrapper').html()
+        const className = v4Timetable ? 'teaching-timetable--v4' : ''
+        await page.setContent(`<style>${vuetifyStyles}\n${styles}</style><main class="${className}">${grid}</main>`)
+        const supplier = '[data-date="2026-12-21"][data-hour="1"] button'
+
+        for (const width of [1440, 400]) {
+            await page.setViewport({ width, height: 600 })
+            const result = await page.evaluate(selector => {
+                const standby = document.querySelector(selector)!
+                const nextLesson = document.querySelector('[data-date="2026-12-21"][data-hour="2"] .timetable-grid-item')!
+                const appointments = [...document.querySelectorAll('.personal-appointment-card')]
+                return {
+                    appointments: appointments.map(card => card.textContent?.trim().replace(/\s+/g, ' ')),
+                    overflowing: appointments.filter(card => {
+                        const bounds = card.getBoundingClientRect()
+                        const cell = card.closest('td')!.getBoundingClientRect()
+                        const text = document.createRange()
+                        text.selectNodeContents(card)
+                        return bounds.right > cell.right + 1 || bounds.bottom > cell.bottom + 1
+                            || [...text.getClientRects()].some(rect => rect.bottom > bounds.bottom + 1 || rect.right > bounds.right + 1)
+                    }).map(card => card.textContent),
+                    nextTop: nextLesson.getBoundingClientRect().top,
+                    standbyBottom: standby.getBoundingClientRect().bottom,
+                    border: getComputedStyle(standby).borderTopWidth,
+                    cellOverlay: getComputedStyle(standby.closest('td')!, '::after').content,
+                    highlightedDay: document.querySelector('.timetable-day-header-cell.day-highlighted')?.getAttribute('aria-label'),
+                    holiday: document.querySelector('[data-date="2026-12-24"].day-holiday .timetable-cancelled-label')?.textContent,
+                    multiHour: document.querySelector('[data-date="2026-12-23"][data-hour="1"]')?.getAttribute('rowspan'),
+                }
+            }, supplier)
+
+            expect(result.appointments).toHaveLength(4)
+            for (const text of ['Supplierbereitschaft', 'Sprechstunde', 'Pausenaufsicht', '08:52–08:57', '2. Std · 09:00–09:50']) {
+                expect(result.appointments.join(' ')).toContain(text)
+            }
+            expect(result.overflowing, `viewport ${width}`).toEqual([])
+            expect(result.standbyBottom).toBeLessThanOrEqual(result.nextTop)
+            expect(result.border).toBe('0px')
+            expect(result.cellOverlay).toBe('none')
+            expect(result.highlightedDay).toContain('Nächster Unterrichtstag')
+            expect(result.holiday).toBe('Entfallen')
+            expect(result.multiHour).toBe('3')
+            if (width === 1440 && !v4Timetable && process.env.TIMETABLE_APPOINTMENTS_SCREENSHOT) {
+                await (await page.$('.timetable-grid-table'))!.screenshot({ path: process.env.TIMETABLE_APPOINTMENTS_SCREENSHOT })
+            }
+        }
+
+        await page.keyboard.press('Tab')
+        expect(await page.$eval(supplier, element => element.matches(':focus-visible') && getComputedStyle(element).outlineWidth === '2px')).toBe(true)
+    } finally {
+        wrapper.unmount()
+        vi.useRealTimers()
+        await page.close()
+    }
+}, 30_000)
 
 it('fills the available width with equal weekdays and keeps long entries readable on small screens', async () => {
     setActivePinia(createPinia())

@@ -31,15 +31,17 @@
                 </v-card>
             </v-dialog>
         </template>
-        <template v-else-if="category === 'database-workshop'">
-            <RouterLink to="/admin/teaching-tools/explanations/databases" class="explanations__back">← Zum Datenbank-Labor</RouterLink>
-            <component :is="teachingExplanationComponent('database-workshop')" v-if="admin.config?.user?.id"
-                :key="admin.config.user.id" :account-id="admin.config.user.id" />
-            <p v-else role="status">Die Datenbank-Werkstatt wird geöffnet …</p>
-        </template>
-        <template v-else-if="category === 'databases'">
-            <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <DatabaseLearningLab :pilot-available="admin.config?.database_lab_pilot_available === true" />
+        <template v-else-if="category === 'databases' || inDatabaseWorkshop">
+            <RouterLink v-if="inDatabaseWorkshop" to="/admin/teaching-tools/explanations/databases" class="explanations__back">
+                ← Zu den Lernteilen im Datenbank-Labor
+            </RouterLink>
+            <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
+            <DatabaseLearningLab v-show="!inDatabaseWorkshop" :pilot-available="admin.config?.database_lab_pilot_available === true" />
+            <template v-if="inDatabaseWorkshop">
+                <component :is="teachingExplanationComponent('database-workshop')" v-if="admin.config?.user?.id"
+                    :key="admin.config.user.id" :account-id="admin.config.user.id" />
+                <p v-else role="status">Die SQL-Werkstatt wird geöffnet …</p>
+            </template>
         </template>
         <template v-else-if="currentCategory">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
@@ -86,6 +88,7 @@ const admin = useAdminStore()
 const router = useRouter()
 const route = useRoute()
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
+const inDatabaseWorkshop = computed(() => props.category === 'database-workshop')
 const isBookQueries = computed(() => props.explanation === 'book-queries')
 const explanationCategory = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category))
 const currentCategory = computed(() => teachingExplanationCategories.find(item => item.key === props.category))

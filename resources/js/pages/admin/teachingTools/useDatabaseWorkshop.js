@@ -81,7 +81,8 @@ export function useDatabaseWorkshop(account) {
                         const latest = await readWorkshopSnapshot(storage, account)
                         revision = latest.revision
                         bytes.value = latest.bytes
-                        workspace.value = (await workerRequest({ action: 'inspect', bytes: latest.bytes })).workspace
+                        workspace.value = (await workerRequest({ action: 'inspect', bytes: latest.bytes,
+                            table: input.table ?? workspace.value.table?.name })).workspace
                         unsaved.value = false
                         queryResult.value = null
                         throw new Error('Ein anderer Tab hat gespeichert. Der neuere Stand wurde geladen. Wiederhole deine Änderung hier.')

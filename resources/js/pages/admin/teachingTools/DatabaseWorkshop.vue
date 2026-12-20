@@ -2,8 +2,8 @@
     <article class="database-workshop" aria-labelledby="workshop-title">
         <header class="workshop-header">
             <div>
-                <h1 id="workshop-title">Selbst ausprobieren</h1>
-                <p>Datenbank-Werkstatt mit SQLite</p>
+                <h1 id="workshop-title">SQL-Werkstatt</h1>
+                <p>Tabellen und Abfragen mit SQLite</p>
             </div>
             <nav class="file-actions" aria-label="Datenbankdatei">
                 <button class="control" type="button" :disabled="!ready || busy" @click="importInput?.click()">Importieren</button>
@@ -19,7 +19,7 @@
                 : ready ? 'Speichert in diesem Browser' : 'SQLite wird geladen …' }}
             <span v-if="status" class="status-message">{{ status }}</span>
         </div>
-        <p v-if="error" class="workshop-error" role="alert">{{ error }}</p>
+        <p v-if="error && !structureField" class="workshop-error" role="alert">{{ error }}</p>
         <div v-if="!ready && error" class="form-actions">
             <button class="control" type="button" :disabled="busy" @click="initialize">Erneut versuchen</button>
             <button v-if="bytes" class="control" type="button" :disabled="busy" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
@@ -116,12 +116,22 @@
                             type="button" :disabled="busy" @click="openRecord(null)">Neuer Datensatz</button>
                     </div>
                     <template v-if="panel === 'structure'">
-                        <div class="data-scroll" tabindex="0" role="region" :aria-label="`Struktur von ${workspace.table.name}`">
+                        <div v-if="structureField" ref="structureFormArea">
+                            <DatabaseWorkshopStructureForm :key="structureField.name"
+                                :field="structureField" :table="structureTarget.table" :busy="busy" :error="error"
+                                @save="saveStructure" @cancel="closeStructure(structureField.name)" />
+                        </div>
+                        <div ref="structureTableArea" class="data-scroll" tabindex="0" role="region" :aria-label="`Struktur von ${workspace.table.name}`">
                             <table>
-                                <thead><tr><th scope="col">Feld</th><th scope="col">Datentyp</th><th scope="col">Regeln</th><th scope="col">Standardwert</th></tr></thead>
+                                <thead><tr><th scope="col">Feld</th><th scope="col">Datentyp</th><th scope="col">Regeln</th><th scope="col">Standardwert</th>
+                                    <th v-if="workspace.table.editable" scope="col">Aktionen</th></tr></thead>
                                 <tbody><tr v-for="field in workspace.table.fields" :key="field.name">
                                     <th scope="row">{{ field.name }}</th><td><code>{{ field.type || '–' }}</code></td>
                                     <td>{{ fieldRules(field) || '–' }}</td><td><code>{{ field.fallback ?? '–' }}</code></td>
+                                    <td v-if="workspace.table.editable">
+                                        <button class="control" type="button" :disabled="busy || !!structureField"
+                                            :aria-label="`Feld ${field.name} bearbeiten`" @click="openStructure(field)">Bearbeiten</button>
+                                    </td>
                                 </tr></tbody>
                             </table>
                         </div>
@@ -139,7 +149,7 @@
                             </div>
                         </div>
                         <div class="data-scroll" tabindex="0" role="region" :aria-label="`Datensätze in ${workspace.table.name}`">
-                            <table>
+                            <table class="records-table">
                                 <thead><tr>
                                     <th v-for="field in workspace.table.fields" :key="field.name" scope="col">
                                         {{ field.name }}<span v-if="field.primary" class="key-mark" title="Primärschlüssel"> PK</span>
@@ -148,7 +158,10 @@
                                 </tr></thead>
                                 <tbody>
                                     <tr v-for="(record, index) in workspace.table.records" :key="index">
-                                        <td v-for="(value, column) in record.values" :key="column" :class="{ 'null-cell': value === null }">{{ cellText(value) }}</td>
+                                        <td v-for="(value, column) in record.values" :key="column"
+                                            :class="{ 'null-cell': value === null, 'long-text-cell': typeof value === 'string' && value.length > 32 }">
+                                            <span>{{ recordCell(value) }}</span>
+                                        </td>
                                         <td v-if="workspace.table.editable" class="row-actions">
                                             <template v-if="record.key">
                                                 <button class="control" type="button" :disabled="busy || !!pendingDelete"
@@ -163,6 +176,7 @@
                                 </tbody>
                             </table>
                         </div>
+                        <p v-if="workspace.table.fields.length > 10" class="hint">Seitlich scrollen, um alle Spalten und Aktionen zu sehen.</p>
                         <nav v-if="workspace.table.offset || workspace.table.more" class="form-actions paging" aria-label="Seiten der Tabelle">
                             <button class="control" type="button" :disabled="busy || !workspace.table.offset" @click="page(-1)">Zurück</button>
                             <span>Seite {{ workspace.table.offset / recordPageSize + 1 }}</span>
@@ -184,9 +198,10 @@
 </template>
 
 <script setup>
-import { ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import DatabaseWorkshopTableForm from './DatabaseWorkshopTableForm.vue'
 import DatabaseWorkshopRecordForm from './DatabaseWorkshopRecordForm.vue'
+import DatabaseWorkshopStructureForm from './DatabaseWorkshopStructureForm.vue'
 import { cellText, maxDatabaseSize, recordPageSize } from './databaseWorkshopSchema'
 import { useDatabaseWorkshop } from './useDatabaseWorkshop'
 
@@ -198,6 +213,10 @@ const panel = ref('records')
 const sql = ref('')
 const replacement = shallowRef(null)
 const recordForm = shallowRef(null)
+const structureTarget = shallowRef(null)
+const structureField = computed(() => structureTarget.value?.field)
+const structureFormArea = ref(null)
+const structureTableArea = ref(null)
 const pendingDelete = shallowRef(null)
 let formToken = 0
 
@@ -213,7 +232,30 @@ const sqlExamples = [
 function showPanel(view) {
     panel.value = view
     recordForm.value = null
+    structureTarget.value = null
     pendingDelete.value = null
+}
+
+async function openStructure(field) {
+    error.value = ''
+    structureTarget.value = { field, table: workspace.value.table }
+    await nextTick()
+    structureFormArea.value?.querySelector('input')?.focus()
+}
+
+async function closeStructure(name) {
+    error.value = ''
+    structureTarget.value = null
+    await nextTick()
+    const index = workspace.value.table?.fields.findIndex(field => field.name === name)
+    structureTableArea.value?.querySelectorAll('tbody button')[index]?.focus()
+}
+
+async function saveStructure(changes) {
+    const { field, table } = structureTarget.value
+    const completed = await perform('structure', { table: table.name, expectedSql: table.sql,
+        column: field.name, changes }, 'Struktur gespeichert.')
+    if (completed) await closeStructure(changes.name ?? field.name)
 }
 
 async function openTable(table) {
@@ -251,8 +293,13 @@ function page(direction) {
 }
 
 function fieldRules(field) {
-    return [field.primary && `Primärschlüssel ${field.primary}`, field.automatic && 'automatische ID',
-        field.required && 'Pflichtfeld', field.generated && 'berechnet'].filter(Boolean).join(' · ')
+    return [field.primary && `Primärschlüssel ${field.primary}`,
+        field.autoIncrement ? 'Auto-Increment' : field.automatic && 'automatische ID',
+        field.required && 'Pflichtfeld', field.unique && 'eindeutig', field.generated && 'berechnet'].filter(Boolean).join(' · ')
+}
+
+function recordCell(value) {
+    return typeof value === 'string' ? value : cellText(value)
 }
 
 function useExample(event) {
@@ -380,13 +427,11 @@ function exportDatabase() {
     border: 1px solid #9db8c1; border-radius: 6px; background: white; font: inherit;
 }
 .database-workshop :deep(input[type='checkbox']) { accent-color: var(--accent); }
-.database-workshop :deep(.column-form), .database-workshop :deep(.record-field) { display: grid; gap: 7px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 9px; }
+.database-workshop :deep(.column-form) { display: grid; gap: 7px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 9px; }
 .database-workshop :deep(legend) { padding-inline: 5px; font-size: .85rem; font-weight: 650; overflow-wrap: anywhere; }
 .database-workshop :deep(.column-inputs) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
 .database-workshop :deep(.column-options), .database-workshop :deep(.form-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .database-workshop :deep(.column-options label), .database-workshop :deep(.form-actions label) { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; }
-.database-workshop :deep(.record-fields) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr)); gap: 8px; }
-.database-workshop :deep(.record-field textarea) { resize: vertical; font: .9rem var(--mono); }
 .database-workshop :deep(code), .database-workshop :deep(pre) { font-family: var(--mono); }
 .database-workshop :deep(pre) { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 9px; background: var(--paper); font-size: .83rem; }
 .data-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
@@ -395,15 +440,20 @@ function exportDatabase() {
 .data-scroll thead { background: #e8f1f3; font-family: var(--mono); }
 .data-scroll tbody tr:last-child > * { border-bottom-width: 0; }
 .data-scroll tbody tr:nth-child(even) { background: #f6f9fa; }
-.data-scroll .row-actions { white-space: nowrap; }
+.data-scroll .records-table { width: max-content; min-width: 100%; }
+.records-table :is(th, td) { max-width: none; white-space: pre; overflow-wrap: normal; }
+.records-table .long-text-cell > span { display: block; width: 34ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.records-table .row-actions { white-space: nowrap; }
+.records-table .row-actions .control { padding-inline: 8px; }
 .row-actions .control + .control { margin-inline-start: 4px; }
+.table-content :deep(.table-preview ul) { padding-inline-start: 1.4em; overflow-wrap: anywhere; }
 .key-mark { color: #00595e; font-size: .7rem; }
 .null-cell { color: #526977; font: .78rem var(--mono); }
 .sql-panel .sql-editor { width: 100%; min-width: 0; min-height: 180px; resize: vertical; border: 1px solid #24495c; border-radius: 6px; padding: 13px; background: #153449; color: #edf9f7; font: .94rem/1.55 var(--mono); }
 .sql-editor::placeholder { color: #bdd3dd; opacity: 1; }
 .sql-results, .query-result { display: grid; gap: 7px; min-width: 0; }
 .query-result h3 { font-size: 1rem; }
-.workshop-error, .replacement { padding: 10px 12px; margin-bottom: 10px; border: 1px solid #ce8e89; border-radius: 7px; color: #7d2721; background: #fff3f1; overflow-wrap: anywhere; }
+.workshop-error, .table-content :deep(.workshop-error), .replacement { padding: 10px 12px; margin-bottom: 10px; border: 1px solid #ce8e89; border-radius: 7px; color: #7d2721; background: #fff3f1; overflow-wrap: anywhere; }
 .replacement { display: grid; gap: 8px; border-color: #d7bc81; background: #fff9e9; color: #644607; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 720px) {

@@ -36,7 +36,7 @@ function quoteText(value) {
     return `'${value.replaceAll("'", "''")}'`
 }
 
-function columnType(column, identifier) {
+export function columnType(column, identifier) {
     const type = column.type
     if (type === 'VARCHAR' || type === 'CHAR') {
         const size = Number(column.args.trim())
@@ -72,19 +72,25 @@ function columnType(column, identifier) {
     throw new Error(`Wähle einen Datentyp für ${column.name}.`)
 }
 
-export function createTableSql(name, columns, automaticId) {
+export function eligibleAutoIncrementColumn(primaryKeys) {
+    return primaryKeys.length === 1 && primaryKeys[0].type === 'INTEGER' ? primaryKeys[0] : null
+}
+
+export function createTableSql(name, columns) {
     const table = quoteIdentifier(name.trim())
     if (columns.length === 0) throw new Error('Füge mindestens ein Feld hinzu.')
     const keys = columns.filter(column => column.primary)
-    if (automaticId && (keys.length !== 1 || keys[0].type !== 'INTEGER')) {
-        throw new Error('Für automatische IDs muss genau ein INTEGER-Feld als Primärschlüssel ausgewählt sein.')
+    const autoIncrementColumn = eligibleAutoIncrementColumn(keys)
+    if (columns.some(column => column.autoIncrement && column !== autoIncrementColumn)) {
+        throw new Error('Auto-Increment ist nur für ein einzelnes INTEGER-Feld als Primärschlüssel möglich.')
     }
     const definitions = columns.map(column => {
         const identifier = quoteIdentifier(column.name.trim())
         const type = columnType(column, identifier)
         const primary = column.primary && keys.length === 1 ? ' PRIMARY KEY' : ''
+        const autoIncrement = column.autoIncrement ? ' AUTOINCREMENT' : ''
         const required = column.required || (column.primary && !(primary && type === 'INTEGER')) ? ' NOT NULL' : ''
-        return `${identifier} ${type}${primary}${automaticId && primary ? ' AUTOINCREMENT' : ''}${required}${column.unique ? ' UNIQUE' : ''}`
+        return `${identifier} ${type}${primary}${autoIncrement}${required}${column.unique ? ' UNIQUE' : ''}`
     })
     if (keys.length > 1) definitions.push(`PRIMARY KEY (${keys.map(column => quoteIdentifier(column.name.trim())).join(', ')})`)
     return `CREATE TABLE ${table} (\n    ${definitions.join(',\n    ')}\n);`

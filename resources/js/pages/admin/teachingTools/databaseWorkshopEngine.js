@@ -1,6 +1,7 @@
 import { devices, locations } from './databaseLearningLabData'
 import { festivalColumns, films } from './festivalFilmLabData'
 import { createTableSql, maxDatabaseSize, quoteIdentifier, recordPageSize, recordValue } from './databaseWorkshopSchema'
+import { hasAutoIncrement, hasImplicitJoin, rebuildDefinition, sqlReferences } from './databaseWorkshopStructure'
 
 const sqliteHeader = 'SQLite format 3\0'
 const resultRowLimit = 100
@@ -25,7 +26,7 @@ function getObjects(database) {
         .map(([name, type, sql]) => ({ name, type, sql, virtual: objectTypes.get(name) === 'virtual' }))
 }
 
-function getStructure(database, name) {
+function getStructure(database, name, sql = '') {
     const fields = readRows(database, 'SELECT * FROM pragma_table_xinfo(?, \'main\')', [name])
         .filter(row => row[6] !== 1n).map(row => ({
             name: row[1], type: row[2] ?? '', required: Boolean(row[3]), fallback: row[4],
@@ -33,14 +34,23 @@ function getStructure(database, name) {
         }))
     const listEntry = readRows(database, 'PRAGMA main.table_list').find(row => row[1] === name)
     const columnNames = new Set(fields.map(field => field.name.toLowerCase()))
-    const rowAlias = listEntry?.[2] === 'table' && listEntry[4] === 0n
+    const withoutRowid = listEntry?.[4] === 1n
+    const rowAlias = listEntry?.[2] === 'table' && !withoutRowid
         ? ['rowid', '_rowid_', 'oid'].find(candidate => !columnNames.has(candidate)) : null
     const primary = fields.filter(field => field.primary).sort((a, b) => a.primary - b.primary)
     const keys = rowAlias ? [rowAlias] : primary.map(field => field.name)
-    const automatic = Boolean(rowAlias && primary.length === 1 && primary[0].type.toUpperCase() === 'INTEGER'
-        && !readRows(database, 'SELECT origin FROM pragma_index_list(?, \'main\')', [name]).some(([origin]) => origin === 'pk'))
+    const indexes = readRows(database, `SELECT name, "unique", origin, partial FROM pragma_index_list(?, 'main')`, [name])
+    const automatic = Boolean(listEntry?.[2] === 'table' && !withoutRowid && primary.length === 1
+        && primary[0].type.toUpperCase() === 'INTEGER' && !indexes.some(index => index[2] === 'pk'))
+    const autoIncrement = automatic && hasAutoIncrement(sql)
+    const uniqueFields = new Set(indexes.filter(index => index[1] && index[2] !== 'pk' && !index[3]).flatMap(([index]) => {
+        const columns = readRows(database, `SELECT name FROM pragma_index_info(?, 'main')`, [index])
+        return columns.length === 1 ? [columns[0][0]] : []
+    }))
     return {
-        fields: fields.map(field => ({ ...field, automatic: automatic && field.primary === 1 })), keys,
+        fields: fields.map(field => ({ ...field, automatic: automatic && field.primary === 1,
+            autoIncrement: Boolean(autoIncrement && field.primary === 1), unique: uniqueFields.has(field.name) })),
+        keys, rowAlias, withoutRowid, primaryCount: primary.length,
     }
 }
 
@@ -49,14 +59,14 @@ function inspect(database, table, offset) {
     const selected = objects.find(object => object.name === table) ?? objects[0]
     if (!selected) return { objects, table: null }
 
-    const { fields, keys } = getStructure(database, selected.name)
+    const { fields, keys, primaryCount, withoutRowid } = getStructure(database, selected.name, selected.sql)
     const target = `main.${quoteIdentifier(selected.name)}`
     const fieldsSql = [...keys, ...fields.map(field => field.name)].map(quoteIdentifier).join(', ')
     const order = keys.length ? ` ORDER BY ${keys.map(quoteIdentifier).join(', ')}` : ''
     const records = readRows(database, `SELECT ${fieldsSql} FROM ${target}${order} LIMIT ? OFFSET ?`,
         [recordPageSize + 1, offset])
     return {
-        objects, table: { ...selected, fields, editable: selected.type === 'table' && !selected.virtual,
+        objects, table: { ...selected, fields, primaryCount, withoutRowid, editable: selected.type === 'table' && !selected.virtual,
             records: records.slice(0, recordPageSize).map(row => ({
                 key: selected.type === 'table' && !selected.virtual && keys.length
                     && row.slice(0, keys.length).every(value => value !== null) ? row.slice(0, keys.length) : null,
@@ -129,6 +139,164 @@ function runSql(database, sql) {
     return { statements, changed: after - before, results, omitted }
 }
 
+function tableReference(table) {
+    return `main.${quoteIdentifier(table)}`
+}
+
+function schemaSql(database, table) {
+    return readRows(database, "SELECT sql FROM main.sqlite_schema WHERE name = ? AND type = 'table'", [table])[0]?.[0]
+}
+
+function sequenceValue(database, table) {
+    if (!schemaSql(database, 'sqlite_sequence')) return null
+    return readRows(database, 'SELECT MAX(seq) FROM main.sqlite_sequence WHERE name = ?', [table])[0][0]
+}
+
+function dependentObjects(database, table) {
+    const candidates = readRows(database, "SELECT name, tbl_name, type, sql FROM main.sqlite_schema WHERE type IN ('view', 'trigger')")
+    const names = new Set([table.toLowerCase()])
+    const dependents = new Set()
+    let size
+    do {
+        size = names.size
+        for (const object of candidates) {
+            const [name, owner, type, sql] = object
+            if (names.has(owner.toLowerCase()) || sqlReferences(sql, names)) {
+                dependents.add(object)
+                if (type === 'view') names.add(name.toLowerCase())
+            }
+        }
+    } while (names.size !== size)
+    return [...dependents]
+}
+
+function copyTableData(database, table, temporaryName, original, replacement) {
+    const contents = original.fields.filter(field => !field.generated).map(field => quoteIdentifier(field.name))
+    const source = tableReference(table)
+    const destination = tableReference(temporaryName)
+    const originalAlias = original.rowAlias ?? original.fields.find(field => field.automatic)?.name
+    const replacementKey = replacement.fields.find(field => field.automatic)?.name
+    const replacementAlias = replacement.rowAlias ?? replacementKey
+    if (!original.withoutRowid && (!originalAlias || !replacementAlias)) {
+        throw new Error('Die internen Zeilennummern dieser Tabelle sind durch Feldnamen verdeckt.')
+    }
+    const insertColumns = [...contents]
+    const selectColumns = [...contents]
+    if (!original.withoutRowid && !replacementKey) {
+        insertColumns.unshift(quoteIdentifier(replacementAlias))
+        selectColumns.unshift(quoteIdentifier(originalAlias))
+    }
+    database.run(`INSERT OR ABORT INTO ${destination} (${insertColumns.join(', ')}) SELECT ${selectColumns.join(', ')} FROM ${source}`)
+
+    const names = original.fields.map(field => quoteIdentifier(field.name))
+    const values = names.flatMap(name => [`typeof(${name})`, `${name} COLLATE BINARY`])
+    const oldIdentity = original.withoutRowid ? [] : [quoteIdentifier(originalAlias)]
+    const newIdentity = original.withoutRowid ? [] : [quoteIdentifier(replacementAlias)]
+    const oldRows = `SELECT ${[...oldIdentity, ...values].join(', ')} FROM ${source}`
+    const newRows = `SELECT ${[...newIdentity, ...values].join(', ')} FROM ${destination}`
+    const [[oldCount, newCount, changed]] = readRows(database, `SELECT (SELECT count(*) FROM ${source}),
+        (SELECT count(*) FROM ${destination}), EXISTS (${oldRows} EXCEPT ${newRows})`)
+    if (oldCount !== newCount || changed) {
+        throw new Error('Die Änderung würde vorhandene Werte oder Zeilennummern umwandeln.')
+    }
+}
+
+function rebuildTable(database, table, sql, original, field, changes) {
+    let temporaryName = '__werkstatt_neue_tabelle'
+    while (readRows(database, 'SELECT 1 FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE', [temporaryName]).length) {
+        temporaryName += '_'
+    }
+    const objects = readRows(database, `SELECT sql FROM main.sqlite_schema
+        WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type`, [table])
+    const sequence = sequenceValue(database, table)
+    const definition = rebuildDefinition(sql, original, field, changes, temporaryName)
+    database.run(definition)
+    const replacement = getStructure(database, temporaryName, definition)
+    copyTableData(database, table, temporaryName, original, replacement)
+
+    database.run(`DROP TABLE ${tableReference(table)}`)
+    // Keep references in external views, triggers and self-referencing foreign keys on the original name.
+    database.run('PRAGMA legacy_alter_table = ON')
+    try {
+        database.run(`ALTER TABLE ${tableReference(temporaryName)} RENAME TO ${quoteIdentifier(table)}`)
+    } finally {
+        database.run('PRAGMA legacy_alter_table = OFF')
+    }
+    for (const [statement] of objects) {
+        const prepared = database.prepare(statement)
+        try { prepared.step() } finally { prepared.free() }
+    }
+    if (sequence !== null && replacement.fields.some(column => column.autoIncrement)) {
+        database.run('UPDATE main.sqlite_sequence SET seq = MAX(seq, CAST(? AS INTEGER)) WHERE name = ?', [sequence, table])
+        database.run(`INSERT INTO main.sqlite_sequence (name, seq)
+            SELECT ?, CAST(? AS INTEGER) WHERE NOT EXISTS (SELECT 1 FROM main.sqlite_sequence WHERE name = ?)`,
+        [table, sequence, table])
+    }
+}
+
+function changeStructure(database, { table, column, changes, expectedSql }) {
+    const object = getObjects(database).find(candidate => candidate.name === table)
+    if (object?.type !== 'table' || object.virtual) throw new Error('Diese Struktur ist im SQL-Editor verfügbar.')
+    if (expectedSql !== undefined && object.sql !== expectedSql) {
+        throw new Error('Das Schema wurde inzwischen geändert. Schließe das Formular und öffne das Feld erneut.')
+    }
+    const { name, required, ...rebuild } = changes
+    const needsRebuild = Object.keys(rebuild).length > 0
+    database.run(`PRAGMA foreign_keys = ${needsRebuild ? 'OFF' : 'ON'}; BEGIN;`)
+    try {
+        const target = tableReference(table)
+        let currentName = column
+        const current = getStructure(database, table, object.sql).fields.find(field => field.name === column)
+        if (!current) throw new Error('Das Tabellenfeld ist nicht mehr verfügbar.')
+        if (name !== undefined && name !== column) {
+            if (dependentObjects(database, table).some(([, , , sql]) => hasImplicitJoin(sql))) {
+                throw new Error('Eine Ansicht oder ein Trigger verwendet NATURAL oder USING. Prüfe diese Verknüpfungen im SQL-Editor vor der Umbenennung.')
+            }
+            if (!name.trim()) throw new Error('Gib dem Feld einen Namen.')
+            database.run(`ALTER TABLE ${target} RENAME COLUMN ${quoteIdentifier(column)} TO ${quoteIdentifier(name)}`)
+            currentName = name
+        }
+        if (required !== undefined && required !== current.required) {
+            if (required && readRows(database, `SELECT 1 FROM ${target} WHERE ${quoteIdentifier(currentName)} IS NULL LIMIT 1`).length) {
+                throw new Error('Das Feld enthält NULL-Werte und kann deshalb noch kein Pflichtfeld werden.')
+            }
+            database.run(`ALTER TABLE ${target} ALTER COLUMN ${quoteIdentifier(currentName)} ${required ? 'SET' : 'DROP'} NOT NULL`)
+        }
+        if (needsRebuild) {
+            const sql = schemaSql(database, table)
+            const original = getStructure(database, table, sql)
+            const field = original.fields.find(candidate => candidate.name === currentName)
+            if (field.generated && (rebuild.type !== undefined || rebuild.fallback !== undefined || rebuild.primary !== undefined)) {
+                throw new Error('Der Typ, Schlüssel oder Standardwert eines berechneten Feldes muss im SQL-Editor geändert werden.')
+            }
+            rebuildTable(database, table, sql, original, field, rebuild)
+            const updated = getStructure(database, table, schemaSql(database, table)).fields.find(candidate => candidate.name === currentName)
+            if (rebuild.unique !== undefined && updated.unique !== rebuild.unique) {
+                throw new Error('Ein weiterer Index oder eine Tabellenregel erzwingt die Eindeutigkeit dieses Feldes.')
+            }
+            if (rebuild.autoIncrement !== undefined && updated.autoIncrement !== rebuild.autoIncrement) {
+                throw new Error('SQLite konnte Auto-Increment für dieses Feld nicht wie gewünscht ändern.')
+            }
+        }
+        const updated = getStructure(database, table, schemaSql(database, table)).fields.find(candidate => candidate.name === currentName)
+        if (required !== undefined && updated.required !== required && !rebuild.primary) {
+            throw new Error('Eine weitere Tabellenregel legt fest, ob dieses Feld ein Pflichtfeld ist.')
+        }
+        if (readRows(database, 'SELECT 1 FROM pragma_foreign_key_check LIMIT 1').length) {
+            throw new Error('Ein Fremdschlüssel würde nach der Änderung auf einen fehlenden Datensatz zeigen.')
+        }
+        for (const [view, , type] of dependentObjects(database, table)) {
+            if (type === 'view') database.run(`SELECT * FROM ${tableReference(view)} LIMIT 0`)
+        }
+        database.run('COMMIT')
+    } catch (error) {
+        database.run('ROLLBACK')
+        throw new Error(`Struktur unverändert. ${error.message}`)
+    } finally {
+        database.run('PRAGMA foreign_keys = ON')
+    }
+}
+
 function loadExample(database) {
     database.run(`
         CREATE TABLE standort (id INTEGER PRIMARY KEY, raum TEXT NOT NULL);
@@ -152,9 +320,9 @@ function loadFestival(database) {
     const fields = festivalColumns.map(({ key, type }) => {
         const [base] = /^[A-Z]+/.exec(type)
         const args = base === 'ENUM' ? categories : type.match(/\(([^)]+)\)/)?.[1] ?? ''
-        return { name: key, type: base === 'INT' ? 'INTEGER' : base, args, primary: key === 'id', required: key === 'titel' }
+        return { name: key, type: base === 'INT' ? 'INTEGER' : base, args, primary: key === 'id', autoIncrement: key === 'id', required: key === 'titel' }
     })
-    database.run(createTableSql('festivalfilme', fields, true))
+    database.run(createTableSql('festivalfilme', fields))
     const names = fields.map(field => quoteIdentifier(field.name)).join(', ')
     const placeholders = fields.map(() => '?').join(', ')
     for (const film of films) {
@@ -195,6 +363,7 @@ export function processWorkshopRequest(SQLite, request) {
         }
         if (action === 'sql' || action === 'create') query = runSql(database, request.sql)
         if (action === 'record') changeRecord(database, request)
+        if (action === 'structure') changeStructure(database, request)
         database.run('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON;')
         const refreshedTable = action === 'create' ? request.createdTable : selected
         const workspace = inspect(database, refreshedTable, offset)

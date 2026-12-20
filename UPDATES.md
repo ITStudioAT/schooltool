@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.11
+
+- Die SQL-Werkstatt verwendet eine gemeinsame Datensatzmaske zum Anlegen und Bearbeiten. Auch die Tabellenstruktur lässt sich direkt bearbeiten.
+- Das Datenbank-Labor erklärt die Ausgabespalten einer Abfrage in einem eigenen Schritt.
+- Der Stundenplan bietet mehr Platz für Terminangaben. Der nächste Unterrichtstag ist am Spaltenkopf markiert.
+
 ## 3.58.10
 
 - Die Versionsanzeige entspricht wieder dem veröffentlichten Stand der Datenbank-Werkstatt.

@@ -832,7 +832,7 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('.teaching-nav')
 
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/multiple-choice')
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen', 'Selbst ausprobieren'])
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
         expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(true)
         expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
     })
@@ -851,7 +851,7 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('[aria-label="Unterricht Tools"]')
 
         expect(navigation.findAll('a').map(link => link.text())).toEqual([
-            'Multiple Choice', 'Tests', 'Spiele', 'Erklärungen', 'Selbst ausprobieren',
+            'Multiple Choice', 'Tests', 'Spiele', 'Erklärungen',
         ])
         await navigation.get(`a[href="${testsPath}"]`).trigger('click')
         await flushPromises()
@@ -1492,7 +1492,7 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
-        expect(lab.get('a[href="/admin/teaching-tools/database-workshop"]').text()).toContain('Selbst ausprobieren')
+        expect(lab.get('a[href="/admin/teaching-tools/explanations/databases/workshop"]').text()).toBe('SQL-Werkstatt')
         expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(3)
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
@@ -1543,6 +1543,32 @@ describe('Teaching tools navigation', () => {
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
+    it.each([false, true])('opens the SQL workshop inside the lab and returns to the previous lesson (V4 = %s)', async (v4) => {
+        const labPath = '/admin/teaching-tools/explanations/databases'
+        const { wrapper, router } = await renderTools(labPath, 'mailpit', 42, ['teacher'], v4)
+        const navigation = wrapper.get('.teaching-nav')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        const lesson = lab.get('#database-lab-step').text()
+        await lab.get(`a[href="${labPath}/workshop"]`).trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(`${labPath}/workshop`)
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
+        expect(lab.isVisible()).toBe(false)
+        await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
+
+        await router.push('/admin/teaching-tools/database-workshop?quelle=kurs#workshop-title')
+        expect(router.currentRoute.value.fullPath).toBe(`${labPath}/workshop?quelle=kurs#workshop-title`)
+        await wrapper.get(`a[href="${labPath}"]`).trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(labPath)
+        expect(lab.isVisible()).toBe(true)
+        expect(lab.get('#database-lab-step').text()).toBe(lesson)
+        expect(wrapper.find('#workshop-title').exists()).toBe(false)
+    })
+
     it('demonstrates types before showing the complete schema and inventory', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
@@ -1578,10 +1604,12 @@ describe('Teaching tools navigation', () => {
             '101', 'AV-0241', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
         ])
         await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
-        expect(lab.get('pre').text()).toContain('SELECT *')
-        expect(lab.get('pre').text()).toContain('FROM geraet')
-        expect(lab.get('pre').text()).not.toContain('WHERE')
+        expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
+        await button('Weiter').trigger('click')
+        expect(lab.get('[aria-label="SQL-Abfrage"]').text()).toMatch(/SELECT name, gewicht_g\s+FROM geraet;$/)
         expect(lab.findAll('th').map(cell => cell.text())).toEqual(columns)
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Spalten für die Ausgabe wählen')
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Datensätze im Gerätebestand')
     })
@@ -1627,7 +1655,7 @@ describe('Teaching tools navigation', () => {
         expect(lab.text()).toContain('PNG-Bild · 24 KB')
         expect(lab.text()).toContain('["de","en"]')
         await button('Zu den Selektionsabfragen').trigger('click')
-        expect(lab.get('pre').text()).toContain('FROM geraet')
+        expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Die eingereichten Filme')
         await button('Geräteverleih').trigger('click')
@@ -1639,7 +1667,19 @@ describe('Teaching tools navigation', () => {
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
-        await lab.get('[aria-label="Lernschritte"]').findAll('button')[3].trigger('click')
+        expect(lab.get('[aria-label="Lernschritte"]').findAll('button').map(step => step.text())).toEqual([
+            '1SELECT', '2FROM', '3WHERE', '4SQL ausprobieren',
+        ])
+        await lab.get('select').setValue('names')
+        expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name')
+        expect(lab.find('[aria-label="SQL-Abfrage"]').exists()).toBe(false)
+        await button('Weiter').trigger('click')
+        expect(lab.get('pre').text()).toMatch(/SELECT name\s+FROM geraet;$/)
+        await button('Weiter').trigger('click')
+        expect(lab.get('pre').text()).toMatch(/SELECT name\s+FROM geraet\s+WHERE kategorie = 'Ton';$/)
+        expect(lab.findAll('table').at(-1)!.findAll('tbody tr')).toHaveLength(3)
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Ein leichtes Tongerät finden')
         const [category, weight, output] = lab.findAll('select')
         const result = () => lab.findAll('table').at(-1)!
 

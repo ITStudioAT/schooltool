@@ -5,8 +5,8 @@
                 <h1 id="database-lab-title">Datenbank-Labor</h1>
                 <p>Geräteverleih und Schulkino-Festival</p>
             </div>
-            <RouterLink class="primary workshop-link" to="/admin/teaching-tools/database-workshop">
-                Selbst ausprobieren <span aria-hidden="true">↗</span>
+            <RouterLink class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
+                SQL-Werkstatt
             </RouterLink>
         </header>
 
@@ -63,14 +63,15 @@
                             Gerät {{ device.id }}
                         </button>
                     </div>
-                    <form v-if="isFiltering" class="control-bar query-controls" aria-label="Abfrage ausprobieren" @submit.prevent>
-                        <label>Kategorie
+                    <form v-if="isFiltering || canProject" class="control-bar query-controls"
+                        :aria-label="isSelecting ? 'Ausgabespalten wählen' : 'Abfrage ausprobieren'" @submit.prevent>
+                        <label v-if="isFiltering">Kategorie
                             <select v-model="category" @change="replay">
                                 <option value="">Alle Kategorien</option>
                                 <option v-for="option in categories" :key="option">{{ option }}</option>
                             </select>
                         </label>
-                        <label>Höchstens
+                        <label v-if="isFiltering">Höchstens
                             <select v-model.number="maxWeight" @change="replay">
                                 <option :value="0">Keine Grenze</option>
                                 <option v-for="weight in [100, 250, 500]" :key="weight" :value="weight">{{ weight }} g</option>
@@ -211,15 +212,20 @@
                         </template>
 
                         <template v-else>
-                            <pre v-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
+                            <pre v-if="isSelecting" class="sql-code" aria-label="SQL-Baustein"><code><b>SELECT</b> {{ selectList }}</code></pre>
+                            <pre v-else-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
 <b>FROM</b> geraet<template v-if="whereClause">
 <b>WHERE</b> {{ whereClause }}</template>;</code></pre>
-                            <p v-if="!isFiltering || resultColumns === deviceColumns" class="scroll-hint">Seitlich scrollen, um alle Spalten zu sehen.</p>
-                            <div class="query-tables" :class="{ 'split-result': isFiltering && resultColumns !== deviceColumns }">
-                                <DatabaseLabTable :caption="isFiltering ? 'Quelle · Ausschnitt aus geraet' : 'geraet · Gerätebestand'"
-                                    :columns="isFiltering ? filterColumns : deviceColumns" :rows="devices"
-                                    :match-ids="isFiltering ? matchIds : null" :wide="!isFiltering" />
-                                <DatabaseLabTable v-if="isFiltering" :caption="`Ergebnis · ${results.length} von ${devices.length} Datensätzen`"
+                            <p v-if="isSelecting" class="scroll-hint">Im nächsten Schritt ergänzt du FROM. Dann ist die Abfrage ausführbar.</p>
+                            <p v-else-if="!isFiltering || resultColumns === deviceColumns" class="scroll-hint">Seitlich scrollen, um alle Spalten zu sehen.</p>
+                            <div class="query-tables" :class="{ 'split-result': (isSelecting || isFiltering) && resultColumns !== deviceColumns }">
+                                <DatabaseLabTable v-if="!isSelecting || resultColumns !== deviceColumns"
+                                    :caption="isFiltering || isSelecting ? 'Quelle · Ausschnitt aus geraet' : 'geraet · Gerätebestand'"
+                                    :columns="isFiltering || isSelecting ? filterColumns : deviceColumns" :rows="devices"
+                                    :match-ids="isFiltering ? matchIds : null" :wide="!isFiltering && !isSelecting" />
+                                <DatabaseLabTable v-if="isSelecting" caption="Vorschau der Ausgabespalten"
+                                    :columns="resultColumns" :rows="devices" :wide="resultColumns === deviceColumns" />
+                                <DatabaseLabTable v-else-if="isFiltering" :caption="`Ergebnis · ${results.length} von ${devices.length} Datensätzen`"
                                     :columns="resultColumns" :rows="results" :wide="resultColumns === deviceColumns" />
                             </div>
                         </template>
@@ -328,10 +334,11 @@ const selectedAnswer = computed(() => step.value.question?.options[answers.value
 const canMoveForward = computed(() => !step.value.question || selectedAnswer.value?.correct === true)
 const relationLocation = computed(() => locationNames[relationDevice.value.standort_id])
 const isQuery = computed(() => ['from', 'where', 'select', 'challenge'].includes(step.value.view))
-const isFiltering = computed(() => isQuery.value && step.value.view !== 'from')
-const canProject = computed(() => ['select', 'challenge'].includes(step.value.view))
+const isSelecting = computed(() => step.value.view === 'select')
+const isFiltering = computed(() => ['where', 'challenge'].includes(step.value.view))
+const canProject = computed(() => isSelecting.value || step.value.view === 'challenge')
 const resultColumns = computed(() => {
-    if (!canProject.value || projection.value === 'all') return deviceColumns
+    if (projection.value === 'all') return deviceColumns
     if (projection.value === 'names') return [columnsByKey.name]
     return [columnsByKey.name, columnsByKey.gewicht_g]
 })
