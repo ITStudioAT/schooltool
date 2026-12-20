@@ -48,6 +48,43 @@ export const datatypeExamples = [
         storage: '8 Bytes für die Zahl. Sie gibt die Größe der Datei an.' },
 ]
 
+export const designIntroduction = {
+    view: 'design-introduction',
+    title: 'Wie entwirft man eine Tabelle?',
+    tab: 'Vorgehen',
+    summary: 'Beim Tabellenentwurf planst du, welche Daten du brauchst und wie du sie in Tabellen ordnest.',
+    instructions: [
+        'Verstehe die Situation. Was tun die späteren Nutzerinnen und Nutzer? In einer Schulbibliothek sucht das Team Bücher und verwaltet einzelne Exemplare.',
+        'Kläre mit dem Auftraggeber, was er erfassen und später abfragen will. Das Bibliotheksteam möchte etwa nach einem Titel suchen und sehen, welche Exemplare verfügbar sind.',
+        'Leite daraus die relevanten Objekte und Eigenschaften ab. Ein Exemplar ist ein Datensatz (eine Zeile). Titel und Verfügbarkeit sind Eigenschaften und bekommen je eine Spalte. Das Feld ist die einzelne Zelle.',
+        'Wähle einen Primärschlüssel. Jedes Exemplar erhält eine eigene Exemplarnummer. So bleiben auch zwei Exemplare desselben Titels eindeutig unterscheidbar.',
+    ],
+    autoIncrement: 'Für eine neue Tabelle kannst du als Primärschlüssel ein eigenes Ganzzahlfeld „ID“ anlegen. Mit Auto-Increment zählt die Datenbank die ID bei jedem neuen Datensatz automatisch hoch. So musst du unter den vorhandenen Eigenschaften kein eindeutiges Feld suchen.',
+    fieldExamples: [
+        ['Name', 'Nachname und Vorname'],
+        ['Adresse', 'Straße, Postleitzahl, Ort und Land'],
+    ],
+}
+
+const shopCategories = [
+    { id: 10, name: 'Schreibwaren', beschreibung: 'Stifte und Papier' },
+    { id: 20, name: 'Unterwegs', beschreibung: 'Zubehör für unterwegs' },
+]
+const shopProducts = [
+    { id: 101, name: 'Heft', kategorie_id: 10 },
+    { id: 102, name: 'Bleistift', kategorie_id: 10 },
+    { id: 103, name: 'Trinkflasche', kategorie_id: 20 },
+]
+const shopProductsWithCategoryDetails = shopProducts.map(product => {
+    const category = shopCategories.find(item => item.id === product.kategorie_id)
+    return { ...product, kategorie: category.name, beschreibung: category.beschreibung }
+})
+const productName = { key: 'name', heading: 'Produkt' }
+const categoryName = { key: 'kategorie', heading: 'Kategorie' }
+const categoryDescription = { key: 'beschreibung', heading: 'Beschreibung' }
+const shopCategoryColumns = [{ key: 'id' }, { key: 'name' }]
+const categoryReference = { key: 'kategorie_id' }
+
 export const chapters = [
     { title: 'Grundlagen von Datenbanken', steps: [
         { view: 'database', title: 'Was ist eine Datenbank?', tab: 'Datenbank',
@@ -111,14 +148,14 @@ export const chapters = [
     ] },
     { title: 'Datentypen', nextLabel: 'Zu den Datentypen', steps: [
         { view: 'datatype-guide', title: 'Text oder Zahl?', tab: 'Text',
-            summary: 'Der Datentyp legt fest, welche Werte in eine Spalte passen. Die Speicherangaben gelten pro Wert in MySQL. Für Text rechnen wir mit einem Ein-Byte-Zeichensatz. Jedes Zeichen belegt dabei ein Byte.',
+            summary: 'Der Datentyp legt fest, welche Werte in eine Spalte passen. Die Speicherangaben gelten pro Wert in MySQL. In den Textbeispielen rechnen wir mit einem Byte pro Zeichen.',
             types: [
                 { label: 'Text mit Zeichenlimit', type: 'VARCHAR(20)', detail: 'Für Texte mit unterschiedlicher Länge, etwa Inventarnummern. Die 20 gibt an, wie viele Zeichen höchstens hineinpassen.', value: "'0042'",
-                    storage: '1 Byte pro gespeichertem Zeichen plus 1 Byte für die Längenangabe. 0042 belegt 5 Bytes.' },
-                { label: 'Text mit fester Länge', type: 'CHAR(2)', detail: 'Für Werte mit gleichbleibender Länge. Ein Länderkürzel wie AT verwendet zwei Zeichen.', value: "'AT'",
-                    storage: '2 Bytes pro Wert. CHAR(2) reserviert Platz für zwei Zeichen.' },
-                { label: 'Längere Texte', type: 'TEXT', detail: 'Für Beschreibungen, Notizen oder Zusammenfassungen. In der Spaltendefinition steht einfach TEXT.', value: "'Mikrofon für Interviews'",
-                    storage: '1 Byte pro gespeichertem Zeichen plus 2 Bytes für die Längenangabe. In TEXT passen bis zu 65.535 Zeichen.' },
+                    storage: 'Zum Text kommt 1 Byte für die Länge dazu. 0042 belegt insgesamt 5 Bytes.' },
+                { label: 'Text mit fester Länge', type: 'CHAR(2)', detail: 'Für Werte mit genau zwei Zeichen, etwa das Länderkürzel AT.', value: "'AT'",
+                    storage: '2 Bytes pro Wert.' },
+                { label: 'Längere Texte', type: 'TEXT', detail: 'Für Beschreibungen, Notizen oder Zusammenfassungen.', value: "'Mikrofon für Interviews'",
+                    storage: 'Textbytes plus 2 Bytes für die Längenangabe. Bis zu 65.535 Zeichen.' },
             ],
             question: {
                 prompt: 'Die Inventarnummer 0042 soll mit beiden Nullen erhalten bleiben. Welchen Typ wählst du?',
@@ -135,12 +172,12 @@ export const chapters = [
                     storage: 'TINYINT belegt 1 Byte, SMALLINT 2 Bytes.' },
                 { label: 'Ganze Zahlen', type: 'INT / INTEGER', detail: 'INT und INTEGER sind in MySQL zwei Namen für denselben Typ. Er speichert Stückzahlen, IDs oder ganze Gramm. Mit Vorzeichen reicht der Bereich von −2.147.483.648 bis 2.147.483.647.', value: '280',
                     storage: '4 Bytes je Wert.' },
-                { label: 'Sehr große ganze Zahlen', type: 'BIGINT', detail: 'BIGINT hat in MySQL 64 Bit. Es eignet sich für Zahlen, die den Bereich von INT überschreiten, etwa 5.120.000.000 Bytes für eine Filmdatei.', value: '5120000000',
+                { label: 'Sehr große ganze Zahlen', type: 'BIGINT', detail: 'Für Zahlen außerhalb des INT-Bereichs, etwa 5.120.000.000 Bytes für eine Filmdatei.', value: '5120000000',
                     storage: '8 Bytes je Wert.' },
                 { label: 'Messwerte mit Nachkommastellen', type: 'FLOAT / DOUBLE', detail: 'Für Werte wie Temperatur oder Tonpegel, bei denen kleine Rundungsabweichungen zulässig sind. DOUBLE bietet mehr Genauigkeit als FLOAT.', value: '-3.4',
                     storage: 'FLOAT belegt 4 Bytes, DOUBLE 8 Bytes.' },
                 { label: 'Exakte Dezimalzahlen', type: 'DECIMAL(7,2)', detail: 'Für Beträge wie eine Leihgebühr. Die 7 gibt die Gesamtzahl der Ziffern an, die 2 die Nachkommastellen. Damit bleiben bis zu fünf Ziffern vor dem Komma. NUMERIC ist in MySQL ein gleichbedeutender Name.', value: '4.50',
-                    storage: '4 Bytes bei DECIMAL(7,2). Drei Bytes für bis zu fünf Vorkommastellen und ein Byte für zwei Nachkommastellen.' },
+                    storage: '4 Bytes bei DECIMAL(7,2). Davon entfallen 3 auf die Vor- und 1 auf die Nachkommastellen.' },
             ],
         },
         { view: 'datatype-guide', title: 'Datum und Uhrzeit', tab: 'Datum und Zeit',
@@ -148,7 +185,7 @@ export const chapters = [
             types: [
                 { label: 'Ein Kalendertag', type: 'DATE', detail: 'Für das Datum einer Vorführung oder den Tag eines Einkaufs. In SQL steht das Jahr zuerst.', value: "'2026-06-18'",
                     storage: '3 Bytes je Wert.' },
-                { label: 'Eine Uhrzeit oder Dauer', type: 'TIME', detail: 'Für eine Uhrzeit wie den Beginn einer Vorführung. In MySQL kann TIME auch eine Dauer ausdrücken, etwa 01:30:00 für eineinhalb Stunden.', value: "'14:30:00'",
+                { label: 'Eine Uhrzeit oder Dauer', type: 'TIME', detail: 'Für den Beginn einer Vorführung oder eine Dauer wie 01:30:00 (eineinhalb Stunden).', value: "'14:30:00'",
                     storage: '3 Bytes. Für Sekundenbruchteile kommen je nach Genauigkeit bis zu 3 Bytes dazu.' },
                 { label: 'Datum und Uhrzeit eines Termins', type: 'DATETIME', detail: 'Für einen Termin mit fester Ortszeit, etwa die Technikprobe um 14:30 Uhr. Datum und Uhrzeit bleiben so gespeichert, wie du sie eingibst.', value: "'2026-06-18 14:30:00'",
                     storage: '5 Bytes. Für Sekundenbruchteile kommen je nach Genauigkeit bis zu 3 Bytes dazu.' },
@@ -161,8 +198,8 @@ export const chapters = [
         { view: 'datatype-guide', title: 'Ja, Nein und fehlende Werte', tab: 'Ja, Nein, NULL',
             summary: 'Ein fehlender Wert sagt etwas anderes aus als Nein oder null Stück. Entscheide beim Entwurf, ob ein Feld ausgefüllt werden muss.',
             types: [
-                { label: 'Wahr oder falsch', type: 'BOOLEAN', detail: 'Für Ja/Nein-Angaben wie „verfügbar“. TRUE steht für Ja, FALSE für Nein. In MySQL entsprechen diese Werte 1 und 0.', value: 'TRUE',
-                    storage: '1 Byte je Wert. MySQL speichert BOOLEAN als TINYINT.' },
+                { label: 'Wahr oder falsch', type: 'BOOLEAN', detail: 'Für Ja/Nein-Angaben wie „verfügbar“. In MySQL gilt TRUE = 1 (Ja) und FALSE = 0 (Nein).', value: 'TRUE',
+                    storage: '1 Byte pro Wert (TINYINT).' },
                 { label: 'Fehlende Angabe', type: 'NULL', detail: 'NULL bedeutet, dass kein Wert vorhanden ist, etwa wenn der Vorführtermin noch offen ist. Mit der Regel NOT NULL wird die Angabe verpflichtend.', value: 'NULL',
                     storage: '0 Bytes für den Wert. InnoDB vermerkt fehlende Werte in den Verwaltungsdaten der Zeile.' },
             ],
@@ -179,16 +216,16 @@ export const chapters = [
             types: [
                 { label: 'Ein Wert aus einer festen Auswahl', type: 'ENUM', detail: 'Die erlaubten Werte stehen in der Spaltendefinition. Bei ENUM(\'Bild\', \'Ton\', \'Licht\') kannst du einem Gerät eine dieser drei Kategorien zuweisen.', value: "'Ton'",
                     storage: '1 Byte bei bis zu 255 erlaubten Werten. Bei mehr Auswahlwerten sind es 2 Bytes.' },
-                { label: 'Strukturierte Daten', type: 'JSON', detail: 'Speichert Objekte mit benannten Eigenschaften oder Listen. Im Beispiel enthält eine Spalte die technischen Angaben eines Geräts. Die Eigenschaft „anschluss“ enthält den Text „USB-C“. Die Kabellänge ist als Zahl gespeichert.', value: '{"anschluss":"USB-C","kabellaenge_m":2}',
-                    storage: 'Abhängig vom Inhalt und der Struktur. JSON_STORAGE_SIZE() liefert den benötigten Platz des gespeicherten JSON-Werts in Bytes.' },
+                { label: 'Strukturierte Daten', type: 'JSON', detail: 'Speichert Objekte mit benannten Eigenschaften oder Listen. Hier stehen Anschluss (Text) und Kabellänge (Zahl) in einer Spalte.', value: '{"anschluss":"USB-C","kabellaenge_m":2}',
+                    storage: 'Der Platzbedarf hängt von Inhalt und Struktur ab. JSON_STORAGE_SIZE() gibt ihn in Bytes an.' },
                 { label: 'Dateiinhalt als Binärdaten', type: 'BLOB', detail: 'Speichert den Inhalt einer Datei direkt in der Datenbank. Die Anwendung kann daraus etwa das Vorschaubild eines Films anzeigen. Der Dateiname kann in einer eigenen Textspalte stehen.', example: 'Der Inhalt von vorschaubild.png',
                     storage: 'Dateigröße in Bytes plus 2 Bytes für die Länge. In BLOB passen bis zu 65.535 Bytes Dateiinhalt.' },
             ],
         },
         { view: 'datatype-settings', title: 'Datentyp in SQL festlegen', tab: 'Datentyp einstellen',
-            summary: 'In einer SQL-Tabellendefinition steht hinter dem Spaltennamen der Datentyp. Wähle eine Beispielspalte und sieh dir ihre Definition an.',
+            summary: 'Wähle eine Beispielspalte und sieh dir ihre SQL-Definition an.',
             instructions: [
-                'Mit CREATE TABLE legst du eine Tabelle an. In der Klammer stehen die Spalten mit ihren Namen und Datentypen.',
+                'Mit CREATE TABLE legst du eine Tabelle an. In der Klammer stehen die Spalten. Hinter jedem Spaltennamen folgt der Datentyp.',
                 'Typen wie VARCHAR und DECIMAL erhalten zusätzliche Angaben in Klammern. Bei VARCHAR ist es die Zeichenanzahl, bei DECIMAL sind es Gesamtstellen und Nachkommastellen.',
                 'Zusätzliche Regeln stehen hinter dem Typ. NOT NULL macht die Angabe verpflichtend.',
                 'In MySQL kannst du einen bestehenden Datentyp mit ALTER TABLE und MODIFY COLUMN ändern. Prüfe vorher, ob die vorhandenen Daten in den neuen Typ passen.',
@@ -196,6 +233,11 @@ export const chapters = [
         },
     ] },
     { title: 'Selektionsabfragen', nextLabel: 'Zu den Selektionsabfragen', steps: [
+        { view: 'query-introduction', title: 'Was ist eine Abfrage?', tab: 'Einführung',
+            summary: 'Eine Abfrage (englisch: Query) ist ein formulierter Auftrag an die Datenbank. Je nach Abfrage kannst du damit Daten abrufen, ändern, einfügen oder löschen.',
+            detail: 'Eine Selektionsabfrage liest Daten. Bedingungen bestimmen, welche Datensätze ins Ergebnis kommen. Die Auswahl der Spalten bestimmt, welche Angaben du zu diesen Datensätzen siehst.',
+            example: '„Zeige mir die Titel aller verfügbaren Bücher.“ Die Datenbank wählt die Zeilen der verfügbaren Bücher aus und zeigt daraus nur die Spalte Titel.',
+        },
         { view: 'select', title: 'Spalten für die Ausgabe wählen', tab: 'SELECT',
             summary: 'Nach SELECT stehen die gewünschten Spalten. Ein Stern (*) steht für alle Spalten.' },
         { view: 'from', title: 'Die Quelltabelle lesen', tab: 'FROM',
@@ -204,5 +246,43 @@ export const chapters = [
             summary: 'WHERE lässt nur passende Zeilen durch. Mit AND müssen beide Bedingungen zutreffen, auch in Spalten außerhalb der Ausgabe.' },
         { view: 'challenge', title: 'Ein leichtes Tongerät finden', tab: 'SQL ausprobieren',
             summary: 'Finde Tongeräte bis einschließlich 250 g und gib nur ihre Namen aus.' },
+    ] },
+    { title: 'Beziehungen / Relationen', nextLabel: 'Zu den Beziehungen', steps: [
+        { view: 'shop-table-comparison', title: 'Warum zwei Tabellen?', tab: 'Eine oder zwei Tabellen?',
+            summary: 'Ein kleiner Onlineshop ordnet jedes Produkt genau einer Kategorie zu. Die Kategorie „Schreibwaren“ soll in „Schreibbedarf“ umbenannt werden.',
+            combinedColumns: [productName, categoryName, categoryDescription],
+            combinedRows: shopProductsWithCategoryDetails,
+            categoryColumns: [{ key: 'name', heading: 'Kategorie' }, categoryDescription],
+            categories: shopCategories,
+            productColumns: [productName, categoryName],
+            products: shopProductsWithCategoryDetails,
+        },
+        { view: 'relation-introduction', title: 'Jede Kategorie hat eine ID', tab: 'Kategorie-ID',
+            summary: 'Eine Beziehung verbindet passende Zeilen aus zwei Tabellen. Dazu brauchen wir zuerst eine eindeutige Kennzeichnung für jede Kategorie.',
+            categoryColumns: shopCategoryColumns,
+            categories: shopCategories,
+        },
+        { view: 'shop-relation', title: 'Vom Heft zu seiner Kategorie', tab: 'Kategorie zuordnen',
+            summary: 'Beim Heft steht in der Spalte kategorie_id der Wert 10. Suche die 10 in der Spalte id der Kategorientabelle. Dort steht „Schreibwaren“.',
+            categoryColumns: shopCategoryColumns,
+            categories: shopCategories,
+            categoryHighlight: { row: shopCategories[0].id, column: 'id' },
+            productColumns: [{ key: 'id' }, productName, categoryReference],
+            products: [shopProducts[0]],
+            productHighlight: { row: shopProducts[0].id, column: categoryReference.key },
+        },
+        { view: 'relation-directions', title: 'Die Zuordnung in beide Richtungen lesen', tab: 'Beide Richtungen',
+            summary: 'Die gleiche Zuordnung beantwortet zwei Fragen.',
+        },
+        { view: 'shop-relation', title: '1:n-Beziehung', tab: '1:n-Beziehung',
+            summary: 'Zu einer Kategorie können mehrere Produkte gehören. Jedes Produkt ist in diesem Shop genau einer Kategorie zugeordnet.',
+            cardinality: true,
+            categoryColumns: shopCategoryColumns,
+            categories: [shopCategories[0]],
+            categoryHighlight: { column: 'id' },
+            productColumns: [productName, categoryReference],
+            products: shopProducts.filter(product => product.kategorie_id === shopCategories[0].id),
+            productHighlight: { column: categoryReference.key },
+        },
     ] },
 ]

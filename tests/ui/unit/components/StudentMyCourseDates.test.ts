@@ -52,15 +52,18 @@ describe('Student MyCourse date ranges', () => {
             schoolToday: '2026-12-08',
             normalizeDateKey: methods.normalizeDateKey,
             isDatePast: methods.isDatePast,
+            isDateToday: methods.isDateToday,
         })
 
         expect(groups.upcoming).toEqual(filteredDates.slice(2))
         expect(groups.past).toEqual([filteredDates[1], filteredDates[0]])
+        expect(groups.pastAndToday).toEqual([filteredDates[2], filteredDates[1], filteredDates[0]])
     })
 
-    it('defaults to the past dates when the selected semester has no upcoming lessons', () => {
-        expect(computed.activeDateRange.call({ dateRange: null, courseDatesByRange: { upcoming: [] } })).toBe('past')
-        expect(computed.activeDateRange.call({ dateRange: 'upcoming', courseDatesByRange: { upcoming: [] } })).toBe('upcoming')
+    it('defaults to past dates including today and respects explicit range selections', () => {
+        expect(computed.activeDateRange.call({ dateRange: null })).toBe('pastAndToday')
+        expect(computed.activeDateRange.call({ dateRange: 'upcoming' })).toBe('upcoming')
+        expect(computed.activeDateRange.call({ dateRange: 'past' })).toBe('past')
     })
 
     it('shows school-local time and keeps school hours as the fallback', () => {

@@ -92,6 +92,7 @@
                 <div
                     ref="courseTableScroll"
                     class="course-table-scroll"
+                    @focusin="revealFocusedCourseDate"
                     @pointerdown.capture="startCourseTableDrag"
                     @pointermove="moveCourseTableDrag"
                     @pointerup="finishCourseTableDrag"
@@ -237,16 +238,22 @@
                                         },
                                         courseDateColumnMarkingClass(courseDate),
                                     ]"
-                                    role="button"
-                                    tabindex="0"
-                                    :aria-label="`${compactCourseDateTitle(courseDate)}: Arbeiten öffnen`"
+                                    :role="v4Layout ? undefined : 'button'"
+                                    :tabindex="v4Layout ? undefined : 0"
+                                    :aria-label="v4Layout ? undefined : `${compactCourseDateTitle(courseDate)}: Arbeiten öffnen`"
                                     @blur="clearHoveredCourseWorkTimelines"
-                                    @click="openWorkDialog(courseDate)"
+                                    @click="openWorkDateCell(courseDate, $event)"
                                     @focus="activateCourseWorkTimelinesForDate(courseDate)"
-                                    @keydown.enter.prevent="openWorkDialog(courseDate)"
-                                    @keydown.space.prevent="openWorkDialog(courseDate)"
+                                    @keydown.enter.self.prevent="openWorkDialog(courseDate)"
+                                    @keydown.space.self.prevent="openWorkDialog(courseDate)"
                                     @mouseenter="activateCourseWorkTimelinesForDate(courseDate)"
                                     @mouseleave="clearHoveredCourseWorkTimelines">
+                                    <CourseDateCellAction
+                                        v-if="v4Layout"
+                                        :label="`Arbeiten am ${compactCourseDateTitle(courseDate)} öffnen`"
+                                        :empty="!courseWorksForDate(courseDate).length && !courseWorkTimelinesForDate(courseDate).length"
+                                        @focus="activateCourseWorkTimelinesForDate(courseDate)"
+                                        @blur="clearHoveredCourseWorkTimelines" />
                                     <div
                                         class="course-table-work-list"
                                         :class="{
@@ -278,6 +285,7 @@
                                             </div>
                                         </div>
                                         <v-icon
+                                            v-if="!v4Layout"
                                             class="course-table-work-empty-icon"
                                             color="primary"
                                             role="button"
@@ -297,12 +305,15 @@
                                                 'course-table-work-summary--initial': workIsInitial(work.work),
                                                 'course-table-work-summary--group': work.isGroupWork,
                                             }"
-                                            role="button"
-                                            tabindex="0"
-                                            :aria-label="`${work.work.title || work.label}: Arbeit öffnen`"
-                                            @click.stop="openExistingWorkDialog(courseDate, work.work)"
+                                            :role="v4Layout ? undefined : 'button'"
+                                            :tabindex="v4Layout ? undefined : 0"
+                                            :aria-label="v4Layout ? undefined : `${work.work.title || work.label}: Arbeit öffnen`"
+                                            @click="openWorkCard(courseDate, work.work, $event)"
                                             @keydown.enter.stop.prevent="openExistingWorkDialog(courseDate, work.work)"
                                             @keydown.space.stop.prevent="openExistingWorkDialog(courseDate, work.work)">
+                                            <span v-if="v4Layout" class="course-table-work-title-width" aria-hidden="true">
+                                                {{ work.work.title || work.label }}
+                                            </span>
                                             <template v-if="workIsInitial(work.work)">
                                                 <div class="course-table-work-summary-meta">
                                                     <v-icon :icon="work.modeIcon" color="#1e3a8a" size="15"
@@ -360,7 +371,7 @@
                                         </div>
                                     </div>
                                     <v-tooltip
-                                        v-if="!courseWorksForDate(courseDate).length"
+                                        v-if="!v4Layout && !courseWorksForDate(courseDate).length"
                                         activator="parent"
                                         content-class="course-table-work-tooltip"
                                         location="top"
@@ -377,7 +388,7 @@
                             </tr>
                             <CourseGamesRow
                                 v-if="tableView === 'entries' && config?.user?.teaching_show_games !== false"
-                                :key="selected_course.id" :course="selected_course" :dates="sortedCourseDates"
+                                :key="selected_course.id" :course="selected_course" :dates="sortedCourseDates" :v4-layout="v4Layout"
                                 @games-updated="applyUpdatedCourseDate($event, true)" />
                             <tr
                                 v-if="tableView === 'entries' && curriculaEnabled"
@@ -511,6 +522,7 @@
                                                 type="button"
                                                 class="course-table-entries-without-column"
                                                 :title="`Einträge ohne Unterrichtsspalte für ${studentName(student)} öffnen`"
+                                                :aria-label="`Einträge ohne Unterrichtsspalte für ${studentName(student)} öffnen`"
                                                 aria-haspopup="dialog"
                                                 :disabled="Boolean(entryTransfer)"
                                                 @click.stop="openEntryDialog(student, null, $event.currentTarget)">
@@ -1042,9 +1054,11 @@
 
         <WorkEvaluationImport ref="evaluationImport" @imported="evaluationImported" />
         <WorkDropboxLink ref="moduleLink" :course-id="selected_course?.id" @linked="dateHandshakeLinked" @portal-target-saved="applySavedCourseWork({ data: $event })" />
-        <v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720">
+        <v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720"
+            :scrollable="v4Layout && !workDialogFormOpen" @after-leave="restoreWorkDialogFocus">
             <v-card :class="{ 'course-table-work-card--saved': workDialogFormOpen && workDialogForm.id }">
-                <v-card-title class="course-table-work-header text-subtitle-1 font-weight-bold text-wrap">
+                <v-card-title class="course-table-work-header text-subtitle-1 font-weight-bold text-wrap"
+                    :class="{ 'course-table-work-header--v4': v4Layout }">
                     <div class="course-table-work-title">
                         <div v-if="!workDialogFormOpen || !workDialogForm.id || workDialogTab !== 'work'" class="d-flex align-center ga-2">
                             <v-icon size="20">mdi-calendar-outline</v-icon>
@@ -1130,9 +1144,9 @@
                                 v-for="assignment in dateWorkAssignments"
                                 :key="assignment.key"
                                 class="course-table-date-work-item cursor-pointer"
-                                role="button"
-                                tabindex="0"
-                                @click="startEditingDateWork(assignment.work)"
+                                :role="v4Layout ? undefined : 'button'"
+                                :tabindex="v4Layout ? undefined : 0"
+                                @click="!v4Layout && startEditingDateWork(assignment.work)"
                                 @keydown.enter.self.prevent="startEditingDateWork(assignment.work)"
                                 @keydown.space.self.prevent="startEditingDateWork(assignment.work)">
                                 <div class="course-table-date-work-main">
@@ -1143,7 +1157,11 @@
                                             variant="tonal">
                                             {{ assignment.work.type || 'Arbeit' }}
                                         </v-chip>
-                                        <strong class="text-body-2">{{ assignment.work.title || assignment.label }}</strong>
+                                        <button v-if="v4Layout" type="button" class="course-table-date-work-link"
+                                            @click="startEditingDateWork(assignment.work)">
+                                            {{ assignment.work.title || assignment.label }}
+                                        </button>
+                                        <strong v-else class="text-body-2">{{ assignment.work.title || assignment.label }}</strong>
                                         <WorkSimulationBadge :work="assignment.work" />
                                         <span v-if="assessmentActivity(assignment.work)" class="text-caption text-info">{{ assessmentLabel(assignment.work) }}</span>
                                         <WorkCompletionToggle :work="assignment.work" :date="workDialog.courseDate?.date || ''" :now="deadlineNow" icon-only
@@ -1731,10 +1749,13 @@
                     <v-spacer />
                     <v-btn
                         color="primary"
-                        variant="flat"
+                        :variant="v4Layout ? 'text' : 'flat'"
                         :disabled="workSaving || workDeleting || workExerciseBusy"
                         @click="closeWorkDialog">
                         Schließen
+                    </v-btn>
+                    <v-btn v-if="v4Layout" color="primary" variant="tonal" @click="startCreatingDateWork">
+                        Arbeit hinzufügen
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -1954,8 +1975,11 @@
             <v-card>
                 <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center ga-2">
                     <v-icon size="20">mdi-format-list-bulleted</v-icon>
-                    {{ entryDialog.earlyWarnings ? 'Frühwarnungen' : entryDialog.standaloneEntry ? 'Eintrag' : entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
-                    <v-chip v-if="!entryCreationStudent" size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
+                    <template v-if="entryDialog.undatedCreation">Neuer Eintrag</template>
+                    <template v-else>
+                        {{ entryDialog.earlyWarnings ? 'Frühwarnungen' : entryDialog.standaloneEntry ? 'Eintrag' : entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
+                        <v-chip v-if="!entryCreationStudent" size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
+                    </template>
                 </v-card-title>
                 <v-divider />
                 <v-card-text class="d-flex flex-column ga-3">
@@ -2022,7 +2046,7 @@
                         <div>{{ Number(entryDialog.standaloneEntry.entry.semester) === 3 ? 'Gesamtjahr' : `Semester ${entryDialog.standaloneEntry.entry.semester}` }}</div>
                         <div>Bewertung: {{ entryDialog.standaloneEntry.entry.value }}</div>
                     </section>
-                    <section v-else-if="!entryCreationStudent || entryDialog.standaloneEntry">
+                    <section v-else-if="!entryDialog.undatedCreation && (!entryCreationStudent || entryDialog.standaloneEntry)">
                         <div v-if="!entryDialog.withoutColumn" class="text-caption font-weight-bold text-medium-emphasis mb-2">Vorhandene Einträge</div>
                         <div v-if="cellEntries.length" class="course-table-cell-entry-list" data-testid="course-table-cell-entry-list">
                             <div
@@ -2578,9 +2602,11 @@
 
                     <v-divider v-if="!entryCreationStudent && !entryDialog.withoutColumn && !entryForm.id" />
 
-                    <section v-if="(!entryDialog.withoutColumn || (entryDialog.earlyWarnings && canAddStudentWarning(entryDialog.student)))
+                    <section v-if="(!entryDialog.withoutColumn || entryDialog.undatedCreation
+                        || (entryDialog.earlyWarnings && canAddStudentWarning(entryDialog.student)))
                         && !entryForm.id && !entryDialog.standaloneEntry">
-                        <div v-if="!entryCreationStudent && !entryDialog.earlyWarnings" class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
+                        <div v-if="!entryCreationStudent && !entryDialog.earlyWarnings && !entryDialog.undatedCreation"
+                            class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
                         <v-btn
                             v-if="!entryFormOpen && !selectedCellEntryUid"
                             data-testid="course-table-cell-add-entry"
@@ -2600,7 +2626,7 @@
                         </v-alert>
 
                         <div v-if="entryFormOpen" class="course-table-cell-entry-form" data-testid="course-table-cell-entry-form">
-                            <div class="text-subtitle-2 font-weight-bold mb-3">
+                            <div v-if="!entryDialog.undatedCreation" class="text-subtitle-2 font-weight-bold mb-3">
                                 {{ entryDialog.earlyWarnings ? 'Frühwarnung anlegen' : 'Neuen Eintrag anlegen' }}
                             </div>
                             <v-text-field
@@ -2683,7 +2709,8 @@
                                 :disabled="entrySaving" />
 
                             <div class="d-flex justify-end ga-2">
-                                <v-btn variant="text" :disabled="entrySaving" @click="entryCreationStudent ? closeEntryDialog() : cancelNewCellEntry()">Abbrechen</v-btn>
+                                <v-btn variant="text" :disabled="entrySaving"
+                                    @click="entryCreationStudent || entryDialog.undatedCreation ? closeEntryDialog() : cancelNewCellEntry()">Abbrechen</v-btn>
                                 <v-btn
                                     color="success"
                                     variant="flat"
@@ -2754,7 +2781,9 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
-        <CourseStudentNotes ref="studentNotes" :course="selected_course" />
+        <CourseStudentNotes ref="studentNotes" :course="selected_course"
+            :allow-undated-entry="v4Layout && tableView === 'entries' && !entryTransfer"
+            @create-undated-entry="openUndatedEntryCreation" />
         <WorkQueueProgress v-for="work in backgroundAssessmentWorks" :key="work.id" :work="work"
             :user-id="config?.user?.id" monitor-only />
     </template>
@@ -2762,13 +2791,14 @@
 
 <script>
 import { comparePersonNames } from '@/helpers/personNames'
-import { defineAsyncComponent } from 'vue'
+import { defineAsyncComponent, useTemplateRef, watchPostEffect } from 'vue'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import { assessmentDeductionComment, assessmentWrongQuestions } from '@/helpers/assessmentDeductions'
 import { loadCourseGradingReport } from '@/helpers/courseGradingReport'
 import { downloadEvaluation, update as updateCourseWork } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
 import CourseStudentNotes from './CourseStudentNotes.vue'
 import CourseGamesRow from './CourseGamesRow.vue'
+import CourseDateCellAction from './CourseDateCellAction.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
 import { earlyWarningKind, earlyWarningsByStudent } from './earlyWarningStorage'
 import CourseStudentPerformance from './CourseStudentPerformance.vue'
@@ -2850,7 +2880,88 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
+    setup(props) {
+        const scroll = useTemplateRef('courseTableScroll')
+        watchPostEffect((onCleanup) => {
+            const container = scroll.value
+            if (!props.v4Layout || !container || typeof ResizeObserver === 'undefined') return
+
+            const table = container.querySelector('.course-table')
+            const header = table.querySelector('.course-table-title-row')
+            const columns = header.children
+            const labels = columns[0]
+            let lastSnappedOffset = container.scrollLeft
+            let snapTimer
+            let snapHighlight
+            const highlightSnap = () => {
+                if (container.classList.contains('course-table-scroll--dragging')) return
+                const offset = container.scrollLeft
+                if (Math.abs(offset - lastSnappedOffset) < 1) return
+
+                const edge = labels.getBoundingClientRect().right
+                const snapped = Array.from(columns).slice(1)
+                    .some(column => Math.abs(column.getBoundingClientRect().left - edge) < 1)
+                if (!snapped) return
+
+                lastSnappedOffset = offset
+                snapHighlight?.cancel()
+                const restingShadow = getComputedStyle(labels).boxShadow
+                snapHighlight = labels.animate([
+                    { boxShadow: `inset -3px 0 #205576, ${restingShadow}` },
+                    { boxShadow: restingShadow },
+                ], {
+                    duration: 360,
+                    easing: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'steps(1, end)' : 'ease-out',
+                })
+            }
+            const queueSnapHighlight = () => {
+                // Treat a burst of touchpad events as one scroll, even if the browser reports several stops.
+                clearTimeout(snapTimer)
+                snapTimer = setTimeout(highlightSnap, 100)
+            }
+            container.addEventListener('scroll', queueSnapHighlight, { passive: true })
+            container.addEventListener('pointerup', queueSnapHighlight)
+            const updateScrollBounds = () => {
+                const fixedWidth = labels.getBoundingClientRect().width
+                const available = container.clientWidth - fixedWidth
+                const { right, width } = table.getBoundingClientRect()
+                let endGap = 0
+                // Allow the last group of whole dates to align with the fixed column.
+                if (width > container.clientWidth) {
+                    for (let index = columns.length - 1; index > 0; index--) {
+                        const remaining = right - columns[index].getBoundingClientRect().left
+                        if (remaining > available) break
+                        endGap = available - remaining
+                    }
+                }
+                container.style.scrollPaddingLeft = `${fixedWidth}px`
+                table.style.marginRight = `${endGap}px`
+            }
+            // Individual dates can change width without changing the table's total width.
+            const sizes = new ResizeObserver(updateScrollBounds)
+            const observeColumns = () => {
+                sizes.disconnect()
+                sizes.observe(container)
+                for (const column of columns) sizes.observe(column)
+            }
+            const dates = new MutationObserver(observeColumns)
+            dates.observe(header, { childList: true })
+            observeColumns()
+            updateScrollBounds()
+            onCleanup(() => {
+                container.removeEventListener('scroll', queueSnapHighlight)
+                container.removeEventListener('pointerup', queueSnapHighlight)
+                clearTimeout(snapTimer)
+                snapHighlight?.cancel()
+                dates.disconnect()
+                sizes.disconnect()
+                container.style.removeProperty('scroll-padding-left')
+                table.style.removeProperty('margin-right')
+            })
+        })
+    },
+
+    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseDateCellAction, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
     emits: ['update:activeSemester', 'change-view', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -3021,6 +3132,7 @@ export default {
             },
             workDialogFormOpen: false,
             workDialogDirect: false,
+            workDialogTrigger: null,
             workDialogGradingSnapshot: null,
             workDialogGroupDetails: {
                 groupIndex: null,
@@ -3402,9 +3514,12 @@ export default {
             for (const courseDate of this.sortedCourseDates) {
                 if (this.isFreeCourseDate(courseDate)) {
                     const cancelled = courseDate.status.includes('entfaellt')
+                    const reason = String(courseDate.free_reason || '').trim()
+                    const legacyLabel = cancelled ? '-' : ''
                     summaries.set(courseDate, {
                         completionLabel: cancelled ? 'Unterricht entfällt' : 'Unterrichtsfrei',
-                        label: cancelled ? '-' : '',
+                        label: this.v4Layout ? 'Entfallen' : legacyLabel,
+                        accessibleLabel: this.v4Layout ? ['Entfallen', reason].filter(Boolean).join(' – ') : undefined,
                     })
                     continue
                 }
@@ -3575,7 +3690,9 @@ export default {
                     items: definitions
                         .filter((definition) => {
                             if (definition?.category !== category || !definition.short_name) return false
-                            return !this.entryDialog?.earlyWarnings || Boolean(earlyWarningKind({ type: definition.short_name }, this.selected_course))
+                            if (!this.entryDialog?.earlyWarnings && !this.entryDialog?.undatedCreation) return true
+                            const warning = Boolean(earlyWarningKind({ type: definition.short_name }, this.selected_course))
+                            return this.entryDialog.earlyWarnings ? warning : !warning
                         })
                         .map((definition) => ({
                             title: definition.name
@@ -4472,6 +4589,14 @@ export default {
             this.resetCourseWorkEntryDrafts()
             this.loadAssessmentQuestionsForCell?.(student, courseDate)
         },
+        openUndatedEntryCreation(student, trigger) {
+            if (!this.v4Layout || this.tableView !== 'entries' || this.entryTransfer
+                || !this.registeredStudentUserId(student) || this.isStudentCanceled(student)) return
+
+            this.openEntryDialog(student, null, trigger)
+            this.entryDialog.undatedCreation = true
+            this.startNewCellEntry()
+        },
         matchesEntryDialogStudent(entry) {
             return Boolean(entry?.id && this.selected_course?.id && this.registeredEntryStudentId
                 && String(entry.teaching_course_id) === String(this.selected_course.id)
@@ -5067,9 +5192,19 @@ export default {
 
             return this.courseDateScrollKey(this.contentDialog.courseDate) === this.courseDateScrollKey(courseDate)
         },
-        openWorkDialog(courseDate) {
+        openWorkDateCell(courseDate, event) {
+            const trigger = this.v4Layout ? event.currentTarget.querySelector('.course-date-cell-action') : null
+            this.openWorkDialog(courseDate, trigger)
+        },
+        openWorkCard(courseDate, work, event) {
+            if (this.v4Layout) return
+            event.stopPropagation()
+            this.openExistingWorkDialog(courseDate, work)
+        },
+        openWorkDialog(courseDate, trigger = null) {
             this.workDialogDirect = false
-            const shouldStartCreating = this.courseWorksForDate(courseDate).length === 0
+            this.workDialogTrigger = this.v4Layout ? trigger : null
+            const shouldStartCreating = !this.v4Layout && this.courseWorksForDate(courseDate).length === 0
 
             this.cancelDateWorkForm()
             this.workDialog = {
@@ -5106,6 +5241,11 @@ export default {
                 courseDate: null,
                 open: false,
             }
+        },
+        restoreWorkDialogFocus() {
+            if (this.workDialog.open) return
+            this.workDialogTrigger?.focus({ preventScroll: true })
+            this.workDialogTrigger = null
         },
         isWorkDialogCellSelected(courseDate) {
             if (!this.workDialog.open) return false
@@ -7069,10 +7209,14 @@ export default {
             if (!this.canSaveCellEntry || this.entryNotificationLoading) return
 
             this.entrySaving = true
+            let closeUndatedCreation = false
             try {
                 const isCreatingEntry = !this.entryForm.id
                 const dateInput = this.entryDialog.withoutColumn ? this.entryForm.date : this.entryDialog.courseDate?.date
-                const date = this.normalizeDateKey(isCreatingEntry && (this.entryCreationStudent || this.entryDialog?.earlyWarnings) ? this.entryCreationDate : dateInput) || null
+                const requiresDateInput = isCreatingEntry && (this.entryCreationStudent || this.entryDialog.earlyWarnings)
+                const date = this.entryDialog.undatedCreation
+                    ? null
+                    : this.normalizeDateKey(requiresDateInput ? this.entryCreationDate : dateInput) || null
                 const description = String(this.entryForm.description || '').trim() || null
                 const sokratesPdf = this.entryForm.sokratesPdf ? { sokrates_pdf: this.entryForm.sokratesPdf } : {}
                 let response
@@ -7125,6 +7269,11 @@ export default {
 
                 if (!response || (isCreatingEntry && !response.data?.id)) return
 
+                if (isCreatingEntry && this.entryDialog.undatedCreation) {
+                    closeUndatedCreation = true
+                    return
+                }
+
                 if (isCreatingEntry && response.data.type && this.matchesEntryDialogStudent(response.data)) {
                     const entry = courseTableEntry(response.data, 'assessment')
                     const warningFromLesson = this.entryDialog.courseDate && earlyWarningKind(entry, this.selected_course)
@@ -7149,6 +7298,7 @@ export default {
                 }
             } finally {
                 this.entrySaving = false
+                if (closeUndatedCreation) this.closeEntryDialog()
             }
         },
         openDeleteEntryDialog(entry) {
@@ -7504,7 +7654,9 @@ export default {
                 'button, a, input, select, textarea, label, img, [contenteditable]:not([contenteditable="false"]), '
                 + '[draggable="true"], [role="button"]:not(td, th), [role="link"], [role="switch"]',
             )
-            if (control && !control.matches('.course-table-curriculum-cell-button, .course-table-curriculum-label-content')) return
+            if (control && !control.matches(
+                '.course-table-curriculum-cell-button, .course-table-curriculum-label-content, .course-date-cell-action',
+            )) return
 
             this.courseTableDrag = {
                 pointerId: event.pointerId,
@@ -7540,13 +7692,11 @@ export default {
             }
 
             event.preventDefault()
+            if (startingDrag) scrollContainer.classList.add('course-table-scroll--dragging')
             const maximumScrollLeft = scrollContainer.scrollWidth - scrollContainer.clientWidth
             drag.scrollLeft = Math.min(Math.max(0, maximumScrollLeft), Math.max(0, drag.scrollLeft - distanceX))
             scrollContainer.scrollLeft = drag.scrollLeft
             drag.lastX = event.clientX
-
-            // The cursor feedback needs no Vue update of the table on the first move.
-            if (startingDrag) scrollContainer.classList.add('course-table-scroll--dragging')
         },
         finishCourseTableDrag(event) {
             if (this.courseTableDrag?.pointerId === event.pointerId) {
@@ -7561,6 +7711,19 @@ export default {
             this.courseTableDragClickPending = false
             event.preventDefault()
             event.stopPropagation()
+        },
+        revealFocusedCourseDate(event) {
+            if (!this.v4Layout || !event.target.matches(':focus-visible')) return
+
+            const column = event.target.closest('.course-table-date-col, .course-table-work-cell, .course-games-cell')
+            if (!column) return
+
+            const container = event.currentTarget
+            const fixedEdge = container.querySelector('.course-table-student-col').getBoundingClientRect().right
+            const { left, right } = column.getBoundingClientRect()
+            if (left < fixedEdge - 1 || right > container.getBoundingClientRect().right + 1) {
+                column.scrollIntoView({ block: 'nearest', inline: 'center' })
+            }
         },
         async switchCourseDateView(view, courseDate) {
             if (this.viewSwitchDisabled || view === this.tableView) return
@@ -7818,6 +7981,22 @@ export default {
     overflow: auto;
 }
 
+.course-table-panel--v4 .course-table-scroll {
+    display: flex;
+}
+
+.course-table-panel--v4 .course-table-scroll:not(.course-table-scroll--dragging) {
+    scroll-snap-type: x mandatory;
+}
+
+.course-table-panel--v4 .course-table-date-col {
+    scroll-snap-align: none start;
+}
+
+.course-table-panel--v4 .course-table :deep(tr > th:first-child) {
+    box-shadow: 4px 0 6px -4px rgba(30, 58, 90, 0.32);
+}
+
 .course-table-scroll--dragging,
 .course-table-scroll--dragging :deep(*) {
     cursor: grabbing !important;
@@ -7826,6 +8005,8 @@ export default {
 
 .course-table {
     --course-table-free-cell-background: #e8f5e9;
+    --course-table-preview-width-limit: 11rem;
+    --course-table-work-preview-width-limit: 12rem;
 
     border-collapse: separate;
     border-spacing: 0;
@@ -7835,6 +8016,7 @@ export default {
 }
 
 .course-table-panel--v4 .course-table {
+    flex: none;
     min-width: max(100%, 760px);
 }
 
@@ -7932,9 +8114,17 @@ export default {
     position: absolute;
     inset-block-start: 0;
     inset-inline: 0;
-    border-block-end: 1px solid color-mix(in srgb, var(--v4-line, #cbd5e1) 60%, transparent);
-    background: var(--v4-card, #fff);
-    color: var(--v4-muted, #475569);
+    color: #53677e;
+}
+
+.course-table-date-view-switch button,
+.course-table-panel--v4 .course-table-date-trigger {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    padding: 0;
+    color: inherit;
 }
 
 .course-table-date-view-switch button {
@@ -7945,12 +8135,13 @@ export default {
     cursor: pointer;
 }
 
-.course-table-date-view-switch button:hover:not(:disabled) {
-    background: var(--v4-hover, #f8fafc);
+.course-table-date-view-switch button:hover:not(:disabled),
+.course-table-panel--v4 .course-table-date-trigger:hover {
+    background: rgba(15, 50, 90, 0.08);
 }
 
 .course-table-date-view-switch button[aria-pressed='true'] {
-    color: var(--v4-teaching-ink, #205576);
+    color: #205576;
 }
 
 .course-table-date-view-switch button[aria-pressed='true']::after {
@@ -7961,7 +8152,8 @@ export default {
     content: '';
 }
 
-.course-table-date-view-switch button:focus-visible {
+.course-table-date-view-switch button:focus-visible,
+.course-table-panel--v4 .course-table-date-trigger:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: -2px;
 }
@@ -8027,6 +8219,24 @@ export default {
     font-weight: 400;
 }
 
+.course-table-panel--v4 .course-table-date-title {
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.course-table-panel--v4 :is(.course-table-date-hours, .course-table-date-time) {
+    color: #475569;
+    font-size: 0.75rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+
+.course-table-panel--v4 .course-table-date-time {
+    white-space: nowrap;
+}
+
 .course-table-work-label,
 .course-table-work-cell {
     --course-table-work-card-height: 54px;
@@ -8068,7 +8278,8 @@ export default {
 }
 
 .course-table-panel--v4 .course-table-date-col--warning :is(
-    .course-table-date-title, .course-table-date-hours, .course-table-date-time, .course-table-date-attendance-summary
+    .course-table-date-title, .course-table-date-hours, .course-table-date-time, .course-table-date-attendance-summary,
+    .course-table-date-view-switch, .course-table-date-view-switch button
 ) {
     color: inherit;
 }
@@ -8097,7 +8308,25 @@ export default {
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.course-table-work-cell:hover,
+.course-table-date-work-link {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: #205576;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.course-table-date-work-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.course-table-work-cell[role="button"]:hover,
 .course-table-work-cell:focus-visible {
     background: #dbeafe;
     box-shadow: inset 0 0 0 2px #3b82f6;
@@ -8511,6 +8740,16 @@ export default {
     word-break: break-word;
 }
 
+.course-table-panel--v4 .course-table-content-cell-preview {
+    /* Contribute the longest word to the column, then use the space the column actually has. */
+    inline-size: min-content;
+    min-inline-size: 100%;
+    max-inline-size: var(--course-table-preview-width-limit);
+    box-sizing: border-box;
+    word-break: normal;
+    overflow-wrap: break-word;
+}
+
 .course-table-content-cell:hover .course-table-content-cell-icon,
 .course-table-content-cell:focus-visible .course-table-content-cell-icon {
     opacity: 1;
@@ -8648,6 +8887,10 @@ export default {
     width: 100%;
 }
 
+.course-table-panel--v4 .course-table-work-list {
+    max-width: var(--course-table-work-preview-width-limit);
+}
+
 .course-table-work-timelines {
     display: grid;
     grid-auto-rows: var(--course-table-work-card-height);
@@ -8774,6 +9017,21 @@ export default {
     color: #166534;
 }
 
+.course-table-panel--v4 .course-table-work-summary {
+    max-width: var(--course-table-work-preview-width-limit);
+    width: min-content;
+}
+
+.course-table-work-title-width {
+    width: min-content;
+    max-width: calc(var(--course-table-work-preview-width-limit) - 14px);
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    white-space: normal;
+    font-size: 0.7rem;
+}
+
 .course-table-work-summary--initial {
     background: rgb(var(--v-theme-on-surface), 0.035);
     border-color: rgb(var(--v-theme-on-surface), 0.12);
@@ -8839,6 +9097,10 @@ export default {
     font-size: 0.7rem;
     font-weight: 400;
     line-height: 1.25;
+}
+
+.course-table-panel--v4 :is(.course-table-work-summary-title, .course-table-work-summary-next-action) {
+    contain: inline-size;
 }
 
 .course-table-cell-entry-main-grade {
@@ -9004,6 +9266,51 @@ export default {
     padding-inline: 6px;
     letter-spacing: normal;
     text-transform: none;
+}
+
+.course-table-work-card--saved > .course-table-work-header--v4 {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px 12px;
+}
+
+.course-table-work-header--v4 .course-table-work-title {
+    flex: 0 0 100%;
+}
+
+.course-table-work-header--v4 .course-table-work-title-editor {
+    font-size: 1.375rem;
+    line-height: 1.3;
+    hyphens: manual;
+}
+
+.course-table-work-header--v4 .course-table-work-title-editor :deep(.v-btn--icon) {
+    width: 32px;
+    height: 32px;
+    margin-block-start: 0;
+    font-size: 0.875rem;
+}
+
+.course-table-work-card--saved .course-table-work-header--v4 .course-table-work-context {
+    align-self: center;
+    flex: 1 1 240px;
+}
+
+.course-table-work-header--v4 .course-table-work-actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+
+.course-table-work-header--v4 .course-table-work-actions :deep(.v-btn) {
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+
+.course-table-work-header--v4 .course-table-work-actions :deep(.v-btn__prepend .v-icon) {
+    font-size: 1rem;
 }
 
 .course-table-work-delete {
@@ -9192,6 +9499,10 @@ export default {
 
     .course-table-work-actions {
         justify-content: flex-start;
+    }
+
+    .course-table-work-header--v4 .course-table-work-actions {
+        margin-inline-start: 0;
     }
 }
 

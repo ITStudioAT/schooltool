@@ -1,20 +1,21 @@
 <template>
-    <v-dialog v-model="isOpen" persistent max-width="700" scrollable>
+    <v-dialog v-model="isOpen" persistent max-width="700" scrollable @after-leave="restoreFocus">
         <v-card v-if="student">
-            <v-card-title class="d-flex align-center ga-2 flex-wrap">
-                <div class="d-flex flex-column align-start">
-                    <span>{{ student.last_name }}, {{ student.first_name }}</span>
-                    <v-btn v-if="studentEmail" variant="text" size="small" class="text-none px-0"
+            <v-card-title class="student-notes-header">
+                <div class="student-notes-identity">
+                    <h2 class="student-notes-name">{{ student.last_name }}, {{ student.first_name }}</h2>
+                    <v-btn v-if="studentEmail" variant="text" size="small" class="student-notes-email text-none px-0"
                         append-icon="mdi-content-copy" :aria-label="`E-Mail-Adresse kopieren: ${studentEmail}`"
                         data-testid="student-notes-email" @click="copyStudentEmail">{{ studentEmail }}</v-btn>
-                    <span v-if="emailCopyMessage" class="text-caption" role="status">{{ emailCopyMessage }}</span>
+                    <span v-if="emailCopyMessage" class="student-notes-email-status" role="status">{{ emailCopyMessage }}</span>
                 </div>
-                <v-spacer />
                 <v-btn v-if="student.course_student_id" variant="tonal" size="small" height="44"
+                    class="student-notes-files text-none"
                     prepend-icon="mdi-folder-lock-outline" :disabled="saving" @click="openFiles(student)">
                     Zugehörige Dateien
                 </v-btn>
-                <v-btn icon="mdi-close" aria-label="Schließen" variant="text" size="small" :disabled="saving" @click="close" />
+                <v-btn icon="mdi-close" aria-label="Schließen" variant="text" size="small"
+                    class="student-notes-close" :disabled="saving" @click="close" />
             </v-card-title>
             <v-card-text>
                 <div class="d-flex flex-wrap ga-2 mb-4" aria-label="Information zum Studierenden auswählen">
@@ -28,7 +29,7 @@
 
                 <section v-if="section === 'comment'">
                     <h3 class="text-subtitle-1 mb-2">Kommentar zum Studierenden</h3>
-                    <ItsRichTextEditor v-model="comment" :disabled="saving" />
+                    <ItsRichTextEditor v-model="comment" :disabled="saving" class="student-notes-editor" />
                 </section>
                 <section v-if="section === 'special'">
                     <h3 class="text-subtitle-1 mb-2">Besondere Informationen</h3>
@@ -75,12 +76,19 @@
                     </div>
                 </section>
             </v-card-text>
-            <v-card-actions>
-                <v-btn :disabled="saving" variant="text" @click="close">Schließen</v-btn>
-                <v-spacer />
-                <v-btn color="primary" variant="flat" :loading="saving" :disabled="!canSave" @click="save">
-                    {{ section === 'star' ? 'Stern vergeben' : section === 'reminder' ? 'Erinnerung speichern' : 'Speichern' }}
+            <v-card-actions class="student-notes-footer">
+                <v-btn v-if="allowUndatedEntry" variant="tonal" color="primary" prepend-icon="mdi-plus"
+                    :disabled="saving || !student.user_id || Boolean(student.canceled_at || student.deleted_at)"
+                    aria-haspopup="dialog"
+                    @click="$emit('create-undated-entry', student, $event.currentTarget)">
+                    Neuer Eintrag
                 </v-btn>
+                <div class="student-notes-save-actions">
+                    <v-btn :disabled="saving" variant="text" @click="close">Schließen</v-btn>
+                    <v-btn color="primary" variant="flat" :loading="saving" :disabled="!canSave" @click="save">
+                        {{ section === 'star' ? 'Stern vergeben' : section === 'reminder' ? 'Erinnerung speichern' : 'Speichern' }}
+                    </v-btn>
+                </div>
             </v-card-actions>
         </v-card>
     </v-dialog>
@@ -96,6 +104,13 @@ import CourseStudentFiles from './CourseStudentFiles.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 
+export const studentNoteSections = [
+    { value: 'comment', title: 'Kommentar', icon: 'mdi-comment-text-outline' },
+    { value: 'reminder', title: 'Erinnerung', icon: 'mdi-bell-outline' },
+    { value: 'star', title: 'Star', icon: 'mdi-star-outline' },
+    { value: 'special', title: 'Besondere Informationen', icon: 'mdi-information-outline' },
+]
+
 function today() {
     const date = new Date()
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -103,11 +118,13 @@ function today() {
 
 export default {
     components: { CourseStudentFiles, ItsRichTextEditor: defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue')) },
-    props: { course: { type: Object, default: null } },
+    props: { course: { type: Object, default: null }, allowUndatedEntry: Boolean },
+    emits: ['create-undated-entry'],
     data() {
         return {
             isOpen: false,
             selectedStudent: null,
+            openTrigger: null,
             filesStudent: null,
             courseId: null,
             section: 'comment',
@@ -124,12 +141,7 @@ export default {
             starReason: '',
             starDate: '',
             reminder: { description: '', dueDate: '', dueTime: '', emailStudent: false, emailTeacher: true },
-            sections: [
-                { value: 'comment', title: 'Kommentar', icon: 'mdi-comment-text-outline' },
-                { value: 'reminder', title: 'Erinnerung', icon: 'mdi-bell-outline' },
-                { value: 'star', title: 'Star', icon: 'mdi-star-outline' },
-                { value: 'special', title: 'Besondere Informationen', icon: 'mdi-information-outline' },
-            ],
+            sections: studentNoteSections,
         }
     },
     computed: {
@@ -184,9 +196,10 @@ export default {
                 if (version === this.requestVersion) this.emailCopyMessage = 'E-Mail-Adresse konnte nicht kopiert werden.'
             }
         },
-        open(student, section = 'comment') {
+        open(student, section = 'comment', trigger = null) {
             if (this.saving || !this.course?.id || !student) return
             this.reset()
+            this.openTrigger = trigger
             this.courseId = this.course.id
             this.selectedStudent = { ...student }
             this.comment = student.comment || ''
@@ -195,6 +208,11 @@ export default {
             this.reminder = { description: '', dueDate: today(), dueTime: '', emailStudent: false, emailTeacher: true }
             this.isOpen = true
             this.selectSection(section)
+        },
+        restoreFocus() {
+            if (this.isOpen) return
+            this.openTrigger?.focus({ preventScroll: true })
+            this.openTrigger = null
         },
         reset() {
             this.requestVersion++
@@ -331,3 +349,100 @@ export default {
     },
 }
 </script>
+
+<style scoped>
+.student-notes-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'identity files close';
+    gap: 4px 8px;
+    align-items: start;
+    white-space: normal;
+}
+
+.student-notes-identity {
+    grid-area: identity;
+    min-width: 0;
+}
+
+.student-notes-name {
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.student-notes-header :deep(.v-btn) {
+    font-size: 0.875rem;
+    letter-spacing: normal;
+}
+
+.student-notes-header :deep(.v-icon) {
+    font-size: 1.125rem;
+}
+
+.student-notes-header .student-notes-email {
+    max-width: 100%;
+    height: auto;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+
+.student-notes-email-status {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.student-notes-email :deep(.v-btn__content) {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+
+.student-notes-files {
+    grid-area: files;
+    justify-self: start;
+}
+
+.student-notes-close {
+    grid-area: close;
+    width: 44px;
+    height: 44px;
+}
+
+.student-notes-editor :deep(.v-btn-group) {
+    flex-shrink: 0;
+    height: 36px;
+}
+
+.student-notes-editor :deep(.v-btn-group .v-btn) {
+    min-height: 36px;
+}
+
+.student-notes-editor :deep(.v-btn-group .v-btn--icon) {
+    width: 36px;
+    padding: 0;
+}
+
+.student-notes-footer {
+    flex-wrap: wrap;
+}
+
+.student-notes-save-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 4px;
+    margin-inline-start: auto;
+}
+
+@media (max-width: 600px) {
+    .student-notes-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: 'identity close' 'files files';
+    }
+}
+</style>

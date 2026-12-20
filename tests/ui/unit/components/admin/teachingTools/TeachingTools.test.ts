@@ -146,7 +146,7 @@ describe('Teaching tools navigation', () => {
         expect(next.attributes('disabled')).toBeUndefined()
 
         await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
-        await steps.findAll('button')[3].trigger('click')
+        await steps.findAll('button').at(-1)!.trigger('click')
         const filters = lab.get('[aria-label="Abfrage ausprobieren"]').findAll('select')
         await filters[0].setValue('Ton')
         await filters[1].setValue('250')
@@ -1494,7 +1494,7 @@ describe('Teaching tools navigation', () => {
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         expect(lab.get('a[href="/admin/teaching-tools/explanations/databases/workshop"]').text()).toBe('SQL-Werkstatt')
-        expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(4)
+        expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(5)
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
         expect(button('Zurück').attributes()).toHaveProperty('disabled')
@@ -1537,7 +1537,7 @@ describe('Teaching tools navigation', () => {
         expect(lab.get('[role="status"]').text()).toContain('Studio')
         expect(lab.findAll('td.marked-field').map(cell => cell.text())).toEqual(['2', '2'])
         await button('Zum Tabellenentwurf').trigger('click')
-        expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
+        expect(lab.get('h2').text()).toBe('Wie entwirft man eine Tabelle?')
         await button('Zurück').trigger('click')
         await button('Wiederholen').trigger('click')
         expect(button('Gerät 103').attributes('aria-pressed')).toBe('true')
@@ -1608,6 +1608,7 @@ describe('Teaching tools navigation', () => {
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        await button('Zum Geräteverleih').trigger('click')
         expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual(['102', 'AV-0242', 'Handmikrofon'])
         expect(lab.text()).toContain('id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT')
         expect(lab.text()).toContain('vergibt die Datenbank die id automatisch')
@@ -1638,6 +1639,7 @@ describe('Teaching tools navigation', () => {
             '101', 'AV-0241', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
         ])
         await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
+        await button('Weiter').trigger('click')
         expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
         await button('Weiter').trigger('click')
         expect(lab.get('[aria-label="SQL-Abfrage"]').text()).toMatch(/SELECT name, gewicht_g\s+FROM geraet;$/)
@@ -1645,14 +1647,22 @@ describe('Teaching tools navigation', () => {
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Spalten für die Ausgabe wählen')
         await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Was ist eine Abfrage?')
+        await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Datentyp in SQL festlegen')
     })
 
-    it('walks from the device design through the festival design to data types', async () => {
+    it('walks through the design introduction, device design and festival design to data types', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(lab.get('h2').text()).toBe('Wie entwirft man eine Tabelle?')
+        await button('Zum Geräteverleih').trigger('click')
+        expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
+        await button('Zurück').trigger('click')
+        expect(button('Einführung').attributes('aria-pressed')).toBe('true')
+        await button('Zum Geräteverleih').trigger('click')
         await lab.get('[aria-label="Lernschritte"]').findAll('button').at(-1)!.trigger('click')
         await button('Zum Schulkino-Festival').trigger('click')
         expect(button('Schulkino-Festival').attributes('aria-pressed')).toBe('true')
@@ -1694,6 +1704,8 @@ describe('Teaching tools navigation', () => {
         expect(lab.get('h2').text()).toBe('Die eingereichten Filme')
         await button('Geräteverleih').trigger('click')
         expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(lab.get('h2').text()).toBe('Wie entwirft man eine Tabelle?')
     })
 
     it('explains type choices and shows field definitions in MySQL', async () => {
@@ -1702,6 +1714,7 @@ describe('Teaching tools navigation', () => {
         const chapters = lab.get('[aria-label="Lernteile"]').findAll('button')
         expect(chapters.map(chapter => chapter.text())).toEqual([
             '1Grundlagen von Datenbanken', '2Tabellenentwurf', '3Datentypen', '4Selektionsabfragen',
+            '5Beziehungen / Relationen',
         ])
         await chapters[2].trigger('click')
         const options = lab.get('.step-question').findAll('button')
@@ -1738,6 +1751,8 @@ describe('Teaching tools navigation', () => {
         expect(lab.get('.datatype-storage dd').text()).toMatch(/^8 Bytes/)
         expect(next.text()).toBe('Zu den Selektionsabfragen')
         await next.trigger('click')
+        expect(lab.get('h2').text()).toBe('Was ist eine Abfrage?')
+        await next.trigger('click')
         expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name, gewicht_g')
     })
 
@@ -1747,8 +1762,9 @@ describe('Teaching tools navigation', () => {
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
         expect(lab.get('[aria-label="Lernschritte"]').findAll('button').map(step => step.text())).toEqual([
-            '1SELECT', '2FROM', '3WHERE', '4SQL ausprobieren',
+            '1Einführung', '2SELECT', '3FROM', '4WHERE', '5SQL ausprobieren',
         ])
+        await button('Weiter').trigger('click')
         await lab.get('select').setValue('names')
         expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT name')
         expect(lab.find('[aria-label="SQL-Abfrage"]').exists()).toBe(false)
@@ -1783,6 +1799,40 @@ describe('Teaching tools navigation', () => {
         await weight.setValue('0')
         expect(lab.get('pre').text()).not.toContain('WHERE')
         expect(result().findAll('tbody tr')).toHaveLength(5)
+        await button('Zu den Beziehungen').trigger('click')
+        expect(lab.get('h2').text()).toBe('Warum zwei Tabellen?')
+        const [combined, categories, products] = lab.findAll('table')
+        expect(combined.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['Heft', 'Schreibwaren', 'Stifte und Papier'],
+            ['Bleistift', 'Schreibwaren', 'Stifte und Papier'],
+            ['Trinkflasche', 'Unterwegs', 'Zubehör für unterwegs'],
+        ])
+        expect(categories.findAll('tbody tr').map(row => row.get('td').text())).toEqual(['Schreibwaren', 'Unterwegs'])
+        expect(products.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['Heft', 'Schreibwaren'],
+            ['Bleistift', 'Schreibwaren'],
+            ['Trinkflasche', 'Unterwegs'],
+        ])
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Ein leichtes Tongerät finden')
+        await button('Zu den Beziehungen').trigger('click')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Jede Kategorie hat eine ID')
+        expect(lab.findAll('tbody td.marked-axis').map(cell => cell.text())).toEqual(['10', '20'])
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Vom Heft zu seiner Kategorie')
+        expect(lab.findAll('tbody td.marked-field').map(cell => cell.text())).toEqual(['10', '10'])
+        expect(lab.findAll('table')[1].findAll('tbody td').map(cell => cell.text())).toEqual(['101', 'Heft', '10'])
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Die Zuordnung in beide Richtungen lesen')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('1:n-Beziehung')
+        const [categoryTable, productTable] = lab.findAll('table')
+        expect(categoryTable.get('caption').text()).toBe('kategorie · 1-Seite')
+        expect(productTable.get('caption').text()).toBe('produkt · n-Seite')
+        expect(lab.get('[aria-label="1 zu n: Jedes Produkt verweist auf eine Kategorie"]').text()).toBe('1←n')
+        expect(categoryTable.get('tbody td.marked-axis').text()).toBe('10')
+        expect(productTable.findAll('tbody td.marked-axis').map(cell => cell.text())).toEqual(['10', '10'])
         await button('Von vorne beginnen').trigger('click')
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
     })

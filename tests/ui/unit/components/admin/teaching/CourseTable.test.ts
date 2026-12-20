@@ -223,9 +223,11 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(worksRow().text()).toContain('Erste Arbeit')
             expect(cell().text()).toContain('A5')
-            expect(worksRow().find('[aria-label$="neue Arbeit anlegen"]').exists()).toBe(true)
+            expect(worksRow().find('[aria-label$="neue Arbeit anlegen"]').exists()).toBe(!v4Layout)
             expect(gamesRow().text()).toContain('Netzwerke')
-            expect(gamesRow().find('.course-game-add').exists()).toBe(true)
+            expect(gamesRow().find('.course-game-add').exists()).toBe(!v4Layout)
+            expect(worksRow().find('.course-date-cell-action').exists()).toBe(v4Layout)
+            expect(gamesRow().find('.course-date-cell-action').exists()).toBe(v4Layout)
         } finally { wrapper.unmount() }
     })
 
@@ -1939,6 +1941,65 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
+    it('opens the V4 date overview and adds another work for the same date', async () => {
+        const { wrapper, courses, date } = mountCompletionTable(false, true)
+        const nextDate = { id: 2, date: '2026-10-19' }
+        try {
+            courses.selected_course.course_dates = [date, nextDate] as never
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            const cells = wrapper.findAll('.course-table-work-cell')
+            const vm = wrapper.vm as any
+            const openDate = (index: number) => cells[index].get('.course-date-cell-action').trigger('click')
+
+            await cells[0].get('.course-table-work-summary-title').trigger('click')
+            expect(vm.workDialog.courseDate.id).toBe(date.id)
+            expect(wrapper.findAll('.course-table-date-work-item')).toHaveLength(2)
+            expect(vm.workDialogFormOpen).toBe(false)
+            await wrapper.findAll('button').find(button => button.text() === 'Arbeit hinzufügen')!.trigger('click')
+            expect(vm.workDialogForm.date_for_all_groups).toBe(date.date)
+
+            vm.closeWorkDialog()
+            await openDate(1)
+            expect(vm.workDialog.courseDate.id).toBe(nextDate.id)
+            expect(wrapper.findAll('.course-table-date-work-item')).toHaveLength(0)
+            await wrapper.findAll('button').find(button => button.text() === 'Arbeit hinzufügen')!.trigger('click')
+            expect(vm.workDialogForm.date_for_all_groups).toBe(nextDate.date)
+        } finally { wrapper.unmount() }
+    })
+
+    it('saves an entry from the V4 student dialog without assigning a date and hides date-bound warnings', async () => {
+        const { wrapper, courses } = mountCompletionTable(false, true, false, true)
+        const student = { id: 21, user_id: 42, course_student_id: 21, last_name: 'Beispiel' }
+        try {
+            courses.uses_entry_areas_for_grading_schema = true
+            courses.selected_course.students_info = [student] as never
+            courses.selected_course.teaching_entry_area.entry_definitions.push(
+                { category: 'Weitere', short_name: 'FW', name: 'Frühwarnung' } as never,
+            )
+            const store = useCourseStudentEntryStore()
+            vi.mocked(store.store).mockResolvedValue({ data: { id: 101, user_id: 42, teaching_course_id: 18 } } as never)
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            const vm = wrapper.vm as any
+            const trigger = document.createElement('button')
+            wrapper.getComponent({ name: 'CourseStudentNotes' }).vm.$emit('create-undated-entry', student, trigger)
+            await flushPromises()
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            expect(form.text()).toContain('A5')
+            expect(form.text()).not.toContain('Frühwarnung')
+            expect(form.find('input[type="date"]').exists()).toBe(false)
+            vm.selectCellEntryType('A5')
+            vm.entryForm.grade = '4'
+            vm.entryForm.description = 'Beispiel'
+            await vm.saveCellEntry()
+            expect(store.store).toHaveBeenCalledWith(expect.objectContaining({
+                teaching_course_id: 18, user_id: 42, date: null, type: 'A5', description: 'Beispiel',
+            }))
+            expect(vm.entryDialog.open).toBe(false)
+        } finally { wrapper.unmount() }
+    })
+
     it('replaces the dated work workflow with creation progress until the module is linked', async () => {
         clearWorkDropboxStates()
         const get = vi.fn().mockResolvedValue({ data: { connected: true, module_link: null } })
@@ -2474,6 +2535,39 @@ describe('CourseTable hourly cancellation dialog', () => {
             useAdminStore().config = { user: { teaching_show_attendance: false } } as never
             await flushPromises()
             expect(completedDates()).toEqual(expected)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows Entfallen in V4 only for whole cancelled or free dates, including their reason', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        try {
+            courses.selected_course = {
+                id: 18,
+                students_info: [{ id: 10, last_name: 'Test' }],
+                course_dates: [
+                    { id: 1, date: '2026-10-19', hours: [5], attendance_checked: true },
+                    { id: 2, date: '2026-10-20', hours: [5], status: ['entfaellt'], attendance_checked: true },
+                    { id: 3, date: '2026-10-26', hours: [5], status: ['free'], free_reason: 'Ferien' },
+                    { id: 4, date: '2026-10-27', hours: [5, 6], cancelled_hours: [5], attendance_checked: true },
+                    { id: 5, date: '2026-10-28', hours: [5] },
+                ],
+            } as never
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-23T12:00:00Z') })
+            await wrapper.setProps({ v4Layout: true, view: 'entries' })
+            const labels = () => wrapper.findAll('.course-table-date-attendance-summary [aria-hidden="true"]')
+                .map(label => [label.element.closest('th')?.dataset.courseDateKey, label.text()])
+            expect(labels()).toEqual([
+                ['course-date-1', '1/1'], ['course-date-2', 'Entfallen'],
+                ['course-date-3', 'Entfallen'], ['course-date-4', '1/1'],
+            ])
+            expect(wrapper.get('[data-course-date-key="course-date-3"] .course-table-date-attendance-summary')
+                .attributes('title')).toBe('Entfallen – Ferien')
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            await flushPromises()
+            expect(labels()).toEqual([['course-date-2', 'Entfallen'], ['course-date-3', 'Entfallen']])
         } finally {
             wrapper.unmount()
         }
@@ -8166,9 +8260,9 @@ describe('CourseTable', () => {
         expect(source).toContain('<span class="course-table-work-summary-title">')
         expect(source).toContain('{{ work.work.title || work.label }}')
         expect(source).toMatch(/\.course-table-work-summary-title \{[\s\S]*font-weight: 400;/u)
-        expect(source).toContain('@click="openWorkDialog(courseDate)"')
-        expect(source).toContain('@keydown.enter.prevent="openWorkDialog(courseDate)"')
-        expect(source).toContain('<v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720">')
+        expect(source).toContain('@click="openWorkDateCell(courseDate, $event)"')
+        expect(source).toContain('@keydown.enter.self.prevent="openWorkDialog(courseDate)"')
+        expect(source).toContain('<v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720"')
         expect(source).not.toContain('data-testid="course-table-date-create-work"')
         expect(source).not.toContain('course-table-date-edit-work-${assignment.id}')
         expect(source).toContain('course-table-date-delete-work-${assignment.id}')

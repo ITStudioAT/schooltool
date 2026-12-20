@@ -155,7 +155,7 @@
                     </v-card-text>
                     <v-divider />
                     <v-card-text class="pa-0" v-if="!isDayOverviewMode">
-                        <v-list density="compact" class="students-grid">
+                        <v-list density="compact" class="students-grid" :class="{ 'students-grid--v4': v4Layout }">
                             <v-list-item
                                 v-for="student in visibleCourseStudents"
                                 :key="student.id"
@@ -205,11 +205,12 @@
                                                     color="primary"
                                                     :icon="v4Layout ? 'mdi-account-switch' : undefined"
                                                     :prepend-icon="v4Layout ? undefined : 'mdi-account-switch'"
+                                                    :text="v4Layout ? undefined : 'Account öffnen'"
                                                     :aria-label="`Account von ${student.first_name} ${student.last_name} öffnen`"
                                                     :title="student.user_id ? 'Account öffnen' : 'Kein verknüpfter Account vorhanden'"
                                                     :loading="impersonatingStudentId !== null && impersonatingStudentId === student.user_id"
                                                     :disabled="!student.user_id || impersonatingStudentId !== null || hasUnsavedAttendanceChanges || show_bulk_entry"
-                                                    @click.stop="impersonateStudent(student)"><template v-if="!v4Layout">Account öffnen</template></v-btn>
+                                                    @click.stop="impersonateStudent(student)" />
                                                 <CourseStudentIndicators v-if="!hasInactiveAccount(student) && studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
                                                     @select="$refs.studentNotes.open(student, $event)" />
                                                 <v-icon
@@ -291,16 +292,10 @@
                                         :loading="performanceLoading"
                                         :load-failed="performanceLoadFailed">
                                         <template v-if="canCreateEntry(student)" #entry-action>
-                                            <v-btn
-                                                class="student-entry-action"
-                                                size="x-small"
-                                                color="primary"
-                                                prepend-icon="mdi-plus"
-                                                variant="tonal"
-                                                :aria-label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
-                                                @click="openEntryCreation(student, $event)">
-                                                Eintrag hinzufügen
-                                            </v-btn>
+                                            <CourseStudentEntryMenu
+                                                :label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
+                                                :has-membership="Boolean(student.course_student_id)"
+                                                @select="(section, trigger) => openStudentEntryAction(student, section, trigger)" />
                                         </template>
                                     </CourseStudentPerformance>
                                 </div>
@@ -416,6 +411,7 @@ import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import ItsMenuButton from '@/pages/components/ItsMenuButton.vue'
 import CourseStudentNotes from './CourseStudentNotes.vue'
+import CourseStudentEntryMenu from './CourseStudentEntryMenu.vue'
 import CourseStudentGradesDialog from './CourseStudentGradesDialog.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
 import CourseStudentEarlyWarnings from './CourseStudentEarlyWarnings.vue'
@@ -444,7 +440,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentGradesDialog, CourseStudentIndicators, CourseStudentEarlyWarnings, CourseStudentPerformance, CourseTable },
+    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentEntryMenu, CourseStudentGradesDialog, CourseStudentIndicators, CourseStudentEarlyWarnings, CourseStudentPerformance, CourseTable },
 
     props: {
         showPerformances: { type: Boolean, default: true },
@@ -1122,10 +1118,16 @@ export default {
             this.gradeTrigger = null
             this.$nextTick(() => trigger?.focus())
         },
-        openEntryCreation(student, event) {
+        openStudentEntryAction(student, section, trigger) {
+            if (!this.selected_course?.id || !this.canCreateEntry(student)) return
+
+            if (section) this.$refs.studentNotes.open(student, section, trigger)
+            else this.openEntryCreation(student, trigger)
+        },
+        openEntryCreation(student, trigger) {
             this.initialStudentEntry = null
             this.entryCreationStudent = student
-            this.entryCreationTrigger = event.currentTarget
+            this.entryCreationTrigger = trigger
         },
         openPerformanceEntry(student, { source, id }, event) {
             const entries = {
@@ -1140,7 +1142,7 @@ export default {
                 && String(item.teaching_course_id) === String(this.selected_course.id))
             if (!entry) return
 
-            this.openEntryCreation(student, event)
+            this.openEntryCreation(student, event.currentTarget)
             this.initialStudentEntry = { source, entry }
         },
         closeEntryCreation() {
@@ -1932,6 +1934,10 @@ export default {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 680px), 1fr));
     }
+
+    .students-grid--v4 {
+        align-items: start;
+    }
 }
 
 .student-row {
@@ -2073,18 +2079,6 @@ export default {
     flex: 0 1 290px;
     min-width: 0;
     max-width: 100%;
-}
-
-.student-entry-action {
-    height: auto;
-    min-height: var(--v-btn-height);
-    max-width: 100%;
-    margin-inline-start: auto;
-}
-
-.student-entry-action :deep(.v-btn__content) {
-    white-space: normal;
-    overflow-wrap: anywhere;
 }
 
 .student-meta-line {

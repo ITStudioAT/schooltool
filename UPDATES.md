@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.58.15
+
+- In der V4-Unterrichtstabelle öffnen Arbeiten und Spiele eine Terminübersicht mit der passenden Hinzufügen-Aktion. Datumsspalten rasten bündig ein, passen sich längeren Wörtern an und zeigen „Entfallen“ an der Stelle der Anwesenheitszahl.
+- Schülerkarten beginnen pro Zeile auf gleicher Höhe. Unter „Eintrag hinzufügen“ sind der bisherige Eintrag sowie Kommentar, Erinnerung, Star und Besondere Informationen erreichbar.
+- Der Schülerdialog bietet datumsfreie Einträge. Der Arbeitsdialog gibt dem Titel mehr Platz und zeigt seine Aktionen bei Bedarf in einer weiteren Zeile. Für berechtigte Superadmins ist das Kontowechsel-Symbol wieder sichtbar.
+- Die Terminliste für Schüler:innen zeigt beim Öffnen vergangene und heutige Termine.
+- Das Datenbank-Labor erklärt den Tabellenentwurf, Feldnamen und Beziehungen mit zusätzlichen Beispielen.
+
 ## 3.58.14
 
 - Eintragskürzel können bis zu fünf Zeichen lang sein.

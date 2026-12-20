@@ -12,15 +12,15 @@
 
         <nav class="lab-chapters" aria-label="Lernteile">
             <button v-for="(chapter, index) in chapters" :key="chapter.title" type="button"
-                :aria-current="chapterIndex === index ? 'step' : undefined" @click="goToStep(index, 0)">
+                :aria-current="chapterIndex === index ? 'step' : undefined" @click="goToChapter(index)">
                 <span aria-hidden="true">{{ index + 1 }}</span>{{ chapter.title }}
             </button>
         </nav>
 
-        <nav v-if="isDesign" class="design-examples" aria-label="Beispiele für den Tabellenentwurf">
-            <button v-for="(example, index) in designExamples" :key="example.title" type="button" class="toggle"
-                :aria-pressed="designExampleIndex === index" @click="goToDesignExample(index)">
-                {{ example.title }}
+        <nav v-if="isDesign" class="design-examples" aria-label="Abschnitte zum Tabellenentwurf">
+            <button v-for="(section, index) in designSections" :key="section.title" type="button" class="toggle"
+                :aria-pressed="designSectionIndex === index" @click="goToDesignSection(index)">
+                {{ section.title }}
             </button>
             <a v-if="!standalone && pilotAvailable" class="primary pilot-link" :href="databaseLabPilot.url()"
                 target="_blank" rel="noopener noreferrer">phpMyAdmin öffnen (neuer Tab)</a>
@@ -143,6 +143,45 @@
                             </p>
                         </div>
 
+                        <div v-else-if="step.view === 'design-introduction'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Von der Aufgabe zur Tabelle</h3>
+                                <ol class="design-instructions">
+                                    <li v-for="(instruction, index) in step.instructions" :key="instruction">
+                                        {{ instruction }}
+                                        <p v-if="index === step.instructions.length - 1" class="design-instruction-note">
+                                            <strong>4a.</strong> {{ step.autoIncrement }}
+                                        </p>
+                                    </li>
+                                </ol>
+                            </section>
+                            <div class="design-field-notes">
+                                <section class="type-card">
+                                    <h3>Namenskonventionen für Felder</h3>
+                                    <p>
+                                        Beginne klein. Schreibe mehrteilige Namen entweder ganz klein mit Unterstrichen
+                                        (<code>first_name</code>) oder beginne jedes Folgewort mit einem Großbuchstaben
+                                        (camelCase, z. B. <code>firstName</code>). Verwende keine Leerzeichen oder
+                                        Sonderzeichen. Der Unterstrich ist bei der ersten Schreibweise die Ausnahme.
+                                    </p>
+                                    <p>
+                                        Bleib in einer Tabelle und möglichst im ganzen Projekt bei derselben Schreibweise
+                                        und Sprache. Wähle Deutsch oder Englisch. Englisch ist international leichter verständlich.
+                                    </p>
+                                </section>
+                                <section class="type-card">
+                                    <h3>Zusammengesetzte Angaben aufteilen</h3>
+                                    <p>Teile zusammengesetzte Angaben in elementare Felder auf. Speichere jeden Bestandteil in einer eigenen Spalte.</p>
+                                    <dl>
+                                        <div v-for="[label, fields] in step.fieldExamples" :key="label">
+                                            <dt><strong>{{ label }}</strong></dt>
+                                            <dd><span aria-hidden="true">→</span> {{ fields }}</dd>
+                                        </div>
+                                    </dl>
+                                </section>
+                            </div>
+                        </div>
+
                         <div v-else-if="step.view === 'mapping'" class="mapping-stage">
                             <div class="equipment-label">
                                 <p>Inventaretikett</p><strong>{{ exampleDevice.name }}</strong>
@@ -242,6 +281,82 @@
                                 :rows="festivalFilms" :highlight="{ row: 2, column: 'vorfuehrdatum' }" wide />
                         </template>
 
+                        <div v-else-if="step.view === 'shop-table-comparison'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Eine Tabelle</h3>
+                                <DatabaseLabTable class="comparison-table" caption="Produkte mit Kategorie-Angaben"
+                                    :columns="step.combinedColumns" :rows="step.combinedRows" />
+                                <p>Bei Heft und Bleistift stehen derselbe Kategoriename und dieselbe Beschreibung. Für die Umbenennung musst du beide Zeilen ändern.</p>
+                                <p><strong>Eine Zeile vergessen?</strong> Dann steht beim Heft schon <strong>Schreibbedarf</strong>, beim Bleistift aber noch <strong>Schreibwaren</strong>. Der Shop würde dieselbe Kategorie unter zwei Namen führen.</p>
+                            </section>
+                            <section class="type-card">
+                                <h3>Zwei Tabellen</h3>
+                                <DatabaseLabTable class="comparison-table" caption="Kategorien"
+                                    :columns="step.categoryColumns" :rows="step.categories" />
+                                <DatabaseLabTable class="comparison-table" caption="Produkte und ihre Zuordnung"
+                                    :columns="step.productColumns" :rows="step.products" />
+                                <p>Die Produktliste zeigt den zugeordneten Namen aus der Kategorientabelle. Dort hat jede Kategorie genau eine Zeile. Beim Umbenennen änderst du nur diese Zeile.</p>
+                            </section>
+                        </div>
+
+                        <div v-else-if="step.view === 'relation-introduction'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Kategorien im Shop</h3>
+                                <DatabaseLabTable class="comparison-table" caption="Kategorien"
+                                    :columns="step.categoryColumns" :rows="step.categories" :highlight="{ column: 'id' }" />
+                            </section>
+                            <section class="type-card">
+                                <h3>Primärschlüssel</h3>
+                                <p>Die ID <strong>10</strong> kennzeichnet genau die Zeile „Schreibwaren“. Die ID <strong>20</strong> kennzeichnet „Unterwegs“. Die Spalte <code>id</code> ist der Primärschlüssel der Kategorientabelle.</p>
+                            </section>
+                        </div>
+
+                        <div v-else-if="step.view === 'shop-relation'" class="relation-stage">
+                            <DatabaseLabTable :caption="step.cardinality ? 'kategorie · 1-Seite' : 'kategorie'"
+                                :columns="step.categoryColumns" :rows="step.categories" :highlight="step.categoryHighlight" />
+                            <div v-if="step.cardinality" class="relation-arrow relation-cardinality" role="img"
+                                aria-label="1 zu n: Jedes Produkt verweist auf eine Kategorie">
+                                <span aria-hidden="true">1</span>
+                                <strong aria-hidden="true">←</strong>
+                                <span aria-hidden="true">n</span>
+                            </div>
+                            <div v-else class="relation-arrow"><span>verweist auf</span><strong aria-hidden="true">←</strong></div>
+                            <DatabaseLabTable :caption="step.cardinality ? 'produkt · n-Seite' : 'produkt'"
+                                :columns="step.productColumns" :rows="step.products" :highlight="step.productHighlight" />
+                            <div class="relation-legend">
+                                <p><code>kategorie.id</code><span>Primärschlüssel</span></p>
+                                <p><code>produkt.kategorie_id</code><span>Fremdschlüssel</span></p>
+                            </div>
+                            <p v-if="step.cardinality" class="diagram-note">
+                                Wird „Schreibwaren“ umbenannt, verweist die <code>kategorie_id</code> der Produkte weiterhin auf die Kategorie <strong>10</strong>.
+                            </p>
+                            <p v-else class="diagram-note">
+                                Die Produkt-ID <strong>101</strong> kennzeichnet das Heft selbst. Seine Kategorie-ID <strong>10</strong> verweist auf „Schreibwaren“. Deshalb heißt <code>produkt.kategorie_id</code> Fremdschlüssel.
+                            </p>
+                        </div>
+
+                        <div v-else-if="step.view === 'relation-directions'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Zu welcher Kategorie gehört der Bleistift?</h3>
+                                <p>Lies beim Bleistift die <code>kategorie_id</code> <strong>10</strong> ab. Die Kategorie mit der ID 10 heißt „Schreibwaren“.</p>
+                            </section>
+                            <section class="type-card">
+                                <h3>Welche Produkte gehören zu „Schreibwaren“?</h3>
+                                <p>Suche alle Produkte mit <code>kategorie_id</code> <strong>10</strong>. Heft und Bleistift tragen beide diese ID. Die Trinkflasche hat die Kategorie-ID 20 und gehört zu „Unterwegs“.</p>
+                            </section>
+                        </div>
+
+                        <div v-else-if="step.view === 'query-introduction'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Passende Datensätze und gewünschte Spalten</h3>
+                                <p>{{ step.detail }}</p>
+                            </section>
+                            <section class="type-card">
+                                <h3>Beispiel Schulbibliothek</h3>
+                                <p>{{ step.example }}</p>
+                            </section>
+                        </div>
+
                         <template v-else>
                             <pre v-if="isSelecting" class="sql-code" aria-label="SQL-Baustein"><code><b>SELECT</b> {{ selectList }}</code></pre>
                             <pre v-else-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
@@ -293,14 +408,15 @@ import { computed, nextTick, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
-import { chapters, datatypeExamples, deviceColumns, devices, locations } from './databaseLearningLabData'
+import { chapters, datatypeExamples, designIntroduction, deviceColumns, devices, locations } from './databaseLearningLabData'
 import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
 
 defineProps({ pilotAvailable: Boolean, standalone: Boolean })
 
-const designExamples = [
-    { title: 'Geräteverleih', steps: chapters[1].steps },
-    { title: 'Schulkino-Festival', steps: festivalSteps },
+const designSections = [
+    { title: 'Einführung', steps: [designIntroduction] },
+    { title: 'Geräteverleih', nextLabel: 'Zum Geräteverleih', steps: chapters[1].steps },
+    { title: 'Schulkino-Festival', nextLabel: 'Zum Schulkino-Festival', steps: festivalSteps },
 ]
 const festivalPreviewColumns = festivalColumns.filter(column => ['id', 'titel', 'vorfuehrdatum'].includes(column.key))
 
@@ -339,7 +455,7 @@ const tableConcepts = [
 ]
 
 const chapterIndex = ref(0)
-const designExampleIndex = ref(0)
+const designSectionIndex = ref(0)
 const stepIndex = ref(0)
 const animationRun = ref(0)
 const stepHeading = ref(null)
@@ -357,14 +473,13 @@ const datatypeExampleSql = computed(() => {
 })
 
 const isDesign = computed(() => chapterIndex.value === 1)
-const steps = computed(() => isDesign.value ? designExamples[designExampleIndex.value].steps : chapters[chapterIndex.value].steps)
+const steps = computed(() => isDesign.value ? designSections[designSectionIndex.value].steps : chapters[chapterIndex.value].steps)
 const step = computed(() => steps.value[stepIndex.value])
 const nextChapter = computed(() => chapters[chapterIndex.value + 1])
-const nextDesignExample = computed(() => isDesign.value ? designExamples[designExampleIndex.value + 1] : undefined)
+const nextDesignSection = computed(() => isDesign.value ? designSections[designSectionIndex.value + 1] : undefined)
 const nextLabel = computed(() => {
     if (stepIndex.value < steps.value.length - 1) return 'Weiter'
-    if (nextDesignExample.value) return 'Zum Schulkino-Festival'
-    return nextChapter.value?.nextLabel ?? 'Von vorne beginnen'
+    return nextDesignSection.value?.nextLabel ?? nextChapter.value?.nextLabel ?? 'Von vorne beginnen'
 })
 const selectedAnswer = computed(() => step.value.question?.options[answers.value[step.value.title]])
 const canMoveForward = computed(() => !step.value.question || selectedAnswer.value?.correct === true)
@@ -406,9 +521,13 @@ async function goToStep(chapter, index) {
     stepHeading.value?.focus()
 }
 
-function goToDesignExample(example, index = 0) {
-    designExampleIndex.value = example
+function goToDesignSection(section, index = 0) {
+    designSectionIndex.value = section
     return goToStep(1, index)
+}
+
+function goToChapter(chapter) {
+    return chapter === 1 ? goToDesignSection(0) : goToStep(chapter, 0)
 }
 
 function move(direction) {
@@ -416,19 +535,22 @@ function move(direction) {
 
     const next = stepIndex.value + direction
     if (next < 0) {
-        if (isDesign.value && designExampleIndex.value === 1) return goToDesignExample(0, designExamples[0].steps.length - 1)
+        if (isDesign.value && designSectionIndex.value > 0) {
+            const previousSection = designSectionIndex.value - 1
+            return goToDesignSection(previousSection, designSections[previousSection].steps.length - 1)
+        }
         const previousIndex = chapterIndex.value - 1
         const previous = chapters[previousIndex]
         if (!previous) return
-        if (previousIndex === 1) return goToDesignExample(designExampleIndex.value, designExamples[designExampleIndex.value].steps.length - 1)
+        if (previousIndex === 1) return goToDesignSection(designSectionIndex.value, designSections[designSectionIndex.value].steps.length - 1)
         return goToStep(previousIndex, previous.steps.length - 1)
     }
     if (next < steps.value.length) return goToStep(chapterIndex.value, next)
-    if (nextDesignExample.value) return goToDesignExample(designExampleIndex.value + 1)
-    if (nextChapter.value) return goToStep(chapterIndex.value + 1, 0)
+    if (nextDesignSection.value) return goToDesignSection(designSectionIndex.value + 1)
+    if (nextChapter.value) return goToChapter(chapterIndex.value + 1)
 
     answers.value = {}
-    designExampleIndex.value = 0
+    designSectionIndex.value = 0
     searched.value = false
     relationDevice.value = relationDevices[0]
     category.value = 'Ton'
@@ -467,7 +589,7 @@ function move(direction) {
 .lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
 .lab-header p { padding-top: 5px; color: var(--muted); }
-.lab-chapters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+.lab-chapters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
 .lab-chapters button, .step-nav button {
     display: flex;
     align-items: center;
@@ -604,12 +726,15 @@ function move(direction) {
 .mapping-note { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .relation-arrow { display: grid; justify-items: center; font-size: .77rem; font-weight: 700; }
 .relation-arrow strong { font: 700 1.6rem/1 'Segoe UI', sans-serif; }
+.relation-cardinality { display: flex; align-items: center; gap: 5px; color: var(--accent); }
 .relation-legend, .relation-stage > p { grid-column: 1 / -1; }
 .relation-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; }
 .relation-legend p { display: grid; font-size: .85rem; padding: 4px 8px; border-inline-start: 2px solid #aa731c; background: #fff3d8; }
 .relation-legend span { color: #654d1e; font-size: .79rem; }
 .board-content > .diagram-note { margin-top: 8px; }
 .type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.comparison-table { width: 100%; }
+.comparison-table :deep(table) { table-layout: fixed; }
 .type-grid .key-note { margin-top: 6px; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
 .type-card, .decimal-stage {
     min-width: 0;
@@ -639,7 +764,10 @@ function move(direction) {
 .type-card dl .datatype-storage { display: grid; gap: 2px; margin-top: 8px; }
 .datatype-storage dt { font-weight: 720; }
 .datatype-settings { display: grid; gap: 14px; }
-.datatype-settings ol { display: grid; gap: 8px; padding-inline-start: 1.4rem; }
+.datatype-settings ol, .design-instructions { display: grid; gap: 8px; padding-inline-start: 1.4rem; }
+.design-instructions { color: var(--muted); font-size: .88rem; }
+.design-instructions .design-instruction-note { margin-top: 6px; }
+.design-field-notes { display: grid; align-content: start; gap: 10px; }
 .datatype-example { display: grid; gap: 4px; max-width: 100%; font-weight: 650; }
 .datatype-example select { min-height: 44px; max-width: 100%; padding-inline: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .datatype-settings .sql-code { max-width: 100%; }
@@ -718,6 +846,7 @@ function move(direction) {
     .festival-schema > div { grid-template-columns: minmax(0, 1fr); }
     .relation-arrow, .mapping-arrow { justify-self: center; }
     .relation-arrow strong, .mapping-arrow { transform: rotate(90deg); }
+    .relation-cardinality { flex-direction: column; }
 }
 @container (max-width: 420px) {
     .search-demo :deep(table) { table-layout: fixed; }

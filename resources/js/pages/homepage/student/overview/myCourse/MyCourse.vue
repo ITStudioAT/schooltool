@@ -416,6 +416,9 @@
                                 </header>
 
                                 <div v-if="filteredDates.length" class="dates-range" role="group" aria-label="Zeitraum">
+                                    <button type="button" :aria-pressed="activeDateRange === 'pastAndToday'" @click="dateRange = 'pastAndToday'">
+                                        Vergangen und heute <span>{{ courseDatesByRange.pastAndToday.length }}</span>
+                                    </button>
                                     <button type="button" :aria-pressed="activeDateRange === 'upcoming'" @click="dateRange = 'upcoming'">
                                         Heute und später <span>{{ courseDatesByRange.upcoming.length }}</span>
                                     </button>
@@ -923,15 +926,19 @@ export default {
         courseDatesByRange() {
             const upcoming = []
             const past = []
+            const today = []
             for (const entry of this.filteredDates) {
                 if (this.isDatePast(entry.date)) past.push(entry)
-                else upcoming.push(entry)
+                else {
+                    upcoming.push(entry)
+                    if (this.isDateToday(entry.date)) today.push(entry)
+                }
             }
             past.sort((first, second) => this.normalizeDateKey(second.date).localeCompare(this.normalizeDateKey(first.date)))
-            return { upcoming, past }
+            return { upcoming, past, pastAndToday: [...today, ...past] }
         },
         activeDateRange() {
-            return this.dateRange || (this.courseDatesByRange.upcoming.length ? 'upcoming' : 'past')
+            return this.dateRange || 'pastAndToday'
         },
         visibleCourseDates() {
             return this.courseDatesByRange[this.activeDateRange]
@@ -939,7 +946,9 @@ export default {
         datesEmptyText() {
             if (!this.courseDates.length) return 'Für dieses Fach sind noch keine Termine eingetragen.'
             if (!this.filteredDates.length) return 'Für dieses Semester sind keine Termine eingetragen.'
-            return this.activeDateRange === 'upcoming' ? 'Keine Termine ab heute.' : 'Keine vergangenen Termine.'
+            if (this.activeDateRange === 'upcoming') return 'Keine Termine ab heute.'
+            if (this.activeDateRange === 'past') return 'Keine vergangenen Termine.'
+            return 'Keine Termine bis einschließlich heute.'
         },
 
         sortedEntries() {
