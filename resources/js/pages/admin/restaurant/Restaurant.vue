@@ -1,8 +1,8 @@
 <template>
-    <v-container fluid class="restaurant-page ma-0 w-100 pa-2">
-        <AdminPageHeader v-if="main_action === 'overview'" class="mb-3" location="Restaurant" />
+    <v-container fluid class="restaurant-page ma-0 w-100" :class="v4 ? 'restaurant-page--v4 pa-0' : 'pa-2'">
+        <AdminPageHeader v-if="!v4 && main_action === 'overview'" class="mb-3" location="Restaurant" />
         <AdminSectionHero
-            v-else
+            v-else-if="!v4"
             class="mb-3"
             eyebrow="Intern"
             title="Restaurant"
@@ -12,7 +12,12 @@
             secondary-color="#b45309"
             right-orb-color="#fcd34d" />
 
-        <v-sheet v-if="main_action !== 'settings'" class="restaurant-nav mb-2" :class="{ 'is-locked': isNavigationLocked }">
+        <v-sheet
+            v-if="main_action !== 'settings'"
+            class="restaurant-nav mb-2"
+            :class="{ 'is-locked': isNavigationLocked }"
+            tag="nav"
+            aria-label="Restaurantbereiche">
             <v-btn-toggle
                 :model-value="main_action"
                 mandatory
@@ -61,7 +66,11 @@
 
         <Settings v-if="main_action === 'settings'" class="restaurant-settings pa-0">
             <template #navigation="{ selectedPanel, activatePanel, isPanelNavigationDisabled, disabled }">
-                <v-sheet class="restaurant-nav mb-2" data-testid="restaurant-settings-nav">
+                <v-sheet
+                    class="restaurant-nav mb-2"
+                    data-testid="restaurant-settings-nav"
+                    tag="nav"
+                    aria-label="Restauranteinstellungen">
                     <v-btn-toggle
                         :model-value="selectedPanel"
                         mandatory
@@ -174,6 +183,9 @@ export default {
 
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'action', 'action_2']),
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
         isNavigationLocked() {
             return this.action !== '' || this.action_2 !== ''
         },
@@ -470,6 +482,179 @@ export default {
     margin: 0;
 }
 
+.restaurant-page--v4 {
+    --admin-page-background: transparent;
+    --admin-page-surface: var(--v4-card);
+    --admin-page-border: var(--v4-line);
+    --admin-page-text: var(--v4-ink);
+    --admin-page-muted: var(--v4-muted);
+    --admin-page-shadow: none;
+    min-height: 0;
+    background: transparent;
+    color: var(--v4-ink);
+}
+
+.restaurant-page--v4 .restaurant-content,
+.restaurant-page--v4 .restaurant-settings :deep(> .v-row) {
+    max-width: none;
+}
+
+.restaurant-page--v4 .restaurant-nav {
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.restaurant-page--v4 .restaurant-nav__buttons {
+    flex: 1 1 0;
+    display: flex;
+    gap: 4px;
+}
+
+.restaurant-page--v4 .restaurant-nav__actions {
+    flex: 0 0 auto;
+}
+
+.restaurant-page--v4 .restaurant-nav__button {
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 42px !important;
+    padding: 6px 9px;
+    border: 1px solid transparent !important;
+    border-radius: 7px !important;
+    background: transparent !important;
+    color: var(--v4-muted) !important;
+    font-size: 0.875rem;
+    justify-content: flex-start;
+}
+
+.restaurant-page--v4 .restaurant-nav__button :deep(.v-btn__content) {
+    min-width: 0;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: break-word;
+}
+
+.restaurant-page--v4 .restaurant-nav__button :deep(.v-btn__overlay) {
+    opacity: 0;
+}
+
+.restaurant-page--v4 .restaurant-nav__button:not(:disabled, [aria-pressed='true']):hover {
+    background: var(--v4-hover) !important;
+    color: var(--v4-ink) !important;
+}
+
+.restaurant-page--v4 .restaurant-nav__button[aria-pressed='true'] {
+    border-color: var(--v4-line) !important;
+    background: var(--v4-school-tint) !important;
+    color: var(--v4-school-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-school-ink);
+}
+
+.restaurant-page--v4 .restaurant-nav__actions .restaurant-nav__button {
+    flex: 1 1 auto;
+    border-color: var(--v4-line) !important;
+}
+
+.restaurant-page--v4 .restaurant-nav__button:disabled {
+    color: var(--v4-muted) !important;
+}
+
+.restaurant-page--v4 .restaurant-nav__button:focus-visible {
+    outline: 2px solid var(--v4-emphasis);
+    outline-offset: -3px;
+}
+
+.restaurant-page--v4 .restaurant-nav__button-meta {
+    display: none;
+}
+
+.restaurant-page--v4 :deep(.its-grid-box--overview .its-grid-box__card) {
+    border: 1px solid var(--v4-line);
+    border-radius: 12px !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: none;
+    animation: none;
+}
+
+.restaurant-page.restaurant-page--v4 :deep(.its-grid-box--overview > .its-grid-box__card > .its-grid-box__title) {
+    padding: 10px 12px;
+    border-bottom-color: var(--v4-line);
+    background: var(--v4-school-tint);
+    white-space: normal;
+}
+
+.restaurant-page--v4 :deep(.its-grid-box__title-text),
+.restaurant-page--v4 :deep(.its-grid-box__icon-wrap) {
+    color: var(--v4-school-ink);
+}
+
+.restaurant-page--v4 :deep(.its-grid-box__icon-wrap) {
+    background: var(--v4-card);
+    border-color: var(--v4-line);
+}
+
+.restaurant-page--v4 :deep(.its-grid-box__content-surface) {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+}
+
+.restaurant-page--v4 :deep(.restaurant-overview-stat) {
+    color: var(--v4-ink);
+}
+
+.restaurant-page--v4 :deep(.mp-calendar),
+.restaurant-page--v4 :deep(.mp-side),
+.restaurant-page--v4 :deep(.online-settings) {
+    border: 1px solid var(--v4-line);
+    border-radius: 12px !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: none;
+}
+
+.restaurant-page--v4 :deep(.mp-cal-title),
+.restaurant-page--v4 :deep(.mp-side__title),
+.restaurant-page--v4 :deep(.online-settings__title) {
+    color: var(--v4-ink);
+}
+
+.restaurant-page--v4 :deep(.mp-eyebrow),
+.restaurant-page--v4 :deep(.mp-side__hint),
+.restaurant-page--v4 :deep(.mp-weekday-label),
+.restaurant-page--v4 :deep(.online-settings__eyebrow),
+.restaurant-page--v4 :deep(.online-settings__copy) {
+    color: var(--v4-muted);
+}
+
+.restaurant-page--v4 :deep(.online-settings__panel),
+.restaurant-page--v4 :deep(.online-settings__preview) {
+    border-color: var(--v4-line);
+    border-radius: 10px;
+    background: var(--v4-canvas);
+}
+
+.restaurant-page--v4 :deep(.online-settings__panel-eyebrow),
+.restaurant-page--v4 :deep(.online-settings__preview-copy),
+.restaurant-page--v4 :deep(.online-settings__panel-subhead),
+.restaurant-page--v4 :deep(.online-settings__panel-subhead strong),
+.restaurant-page--v4 :deep(.online-settings__message),
+.restaurant-page--v4 :deep(.online-settings__field--stacked span) {
+    color: var(--v4-muted);
+}
+
+.restaurant-page--v4 :deep(.online-settings__badge),
+.restaurant-page--v4 :deep(.online-settings__panel-status) {
+    background: var(--v4-system-tint);
+    color: var(--v4-system-ink);
+}
+
 @media (max-width: 960px) {
     .restaurant-nav__buttons {
         flex-basis: 100%;
@@ -499,6 +684,18 @@ export default {
     .restaurant-nav__actions {
         width: 100%;
         justify-content: flex-end;
+    }
+}
+
+@media (max-width: 700px) {
+    .restaurant-page--v4 .restaurant-nav__buttons {
+        flex-basis: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .restaurant-page--v4 .restaurant-nav__actions .restaurant-nav__button {
+        flex: 0 1 auto;
     }
 }
 </style>

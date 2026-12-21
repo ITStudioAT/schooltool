@@ -52,6 +52,7 @@
             :tile-dashboard="isTileSurface"
             :preview-title="visibleTilePageTitle"
             :preview-home="visibleTileSurface === 'home'"
+            :tile-color-scheme="useTileNavigation ? tileColorScheme : undefined"
             :preview-role="visibleTileSurface === 'home' && config?.roles?.includes('super_admin') ? 'Superadmin' : ''"
             :preview-rolling="isPreviewNavigation"
             :home-disabled="isMenuInteractionDisabled"
@@ -76,6 +77,8 @@
             :class="{
                 'admin-workspace': isAdminShellVisible,
                 'admin-workspace--tiles': isTileSurface,
+                'admin-workspace--home': isTileMenu,
+                'admin-workspace--restaurant': isRestaurantTileSurface,
                 'admin-workspace--preview-rolling': isPreviewNavigation,
             }"
             :data-admin-color-scheme="useTileNavigation ? tileColorScheme : undefined">
@@ -111,7 +114,7 @@
                         :key="isTileTeachingWorkspace ? 'teaching' : isTileTeachingTools ? 'teaching-tools' : tileSurface"
                         :class="{
                             'admin-v4-surface': isTileSurface,
-                            'admin-v4-surface--page': isCenteredTeachingPage || ['overview', 'profile', 'helpers', 'sepp', 'tutoring', 'aba', 'register-system'].includes(tileSurface),
+                            'admin-v4-surface--page': isCenteredTeachingPage || isRestaurantTileSurface || ['overview', 'profile', 'helpers', 'sepp', 'tutoring', 'aba', 'register-system'].includes(tileSurface),
                             'admin-v4-surface--course': tileSurface === 'teaching-course',
                             'admin-teaching-outlet': !isTileSurface && !isCenteredTeachingPage,
                         }">
@@ -270,6 +273,9 @@ export default {
         },
         isTileSurface() {
             return Boolean(this.tileSurface)
+        },
+        isRestaurantTileSurface() {
+            return this.tileSurface === 'restaurant' || this.tileSurface === 'restaurant-menu-plan'
         },
         isTileTeachingWorkspace() {
             return this.useTileNavigation && this.$route.meta?.teachingWorkspace === true
@@ -560,7 +566,9 @@ export default {
 </script>
 
 <style scoped>
-.admin-workspace--tiles { background-color: var(--v4-canvas) !important; }
+.admin-workspace--tiles,
+.admin-workspace.admin-workspace--restaurant { background-color: var(--v4-canvas) !important; }
+.admin-workspace.admin-workspace--home { background-color: var(--v4-home-canvas) !important; }
 .admin-teaching-outlet { display: contents; }
 .admin-v4-surface--page {
     max-width: 1440px;

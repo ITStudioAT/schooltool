@@ -111,7 +111,7 @@ const layout = [
     {
         title: 'Schulbetrieb',
         color: 'admin-tile-panel--green',
-        destinations: ['/admin/register_system', '/admin/students-timetables', '/admin/materials', '/admin/materials-v2', '/admin/restaurant'],
+        destinations: ['/admin/register_system', '/admin/students-timetables', '/admin/materials-v2', '/admin/restaurant'],
     },
     {
         title: 'Verwaltung und Hilfe',
@@ -208,14 +208,16 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     width: 36px;
     height: 36px;
     place-items: center;
+    border: 0;
     border-radius: 7px;
+    background: transparent;
     color: var(--swatch-ink);
     cursor: pointer;
 }
 
 .admin-tile-navigation__scheme::before {
     position: absolute;
-    inset: 7px;
+    inset: 6px;
     border: 1px solid var(--swatch-border);
     border-radius: 50%;
     background: var(--swatch-surface);
@@ -223,9 +225,9 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
 }
 
 .admin-tile-navigation__scheme[data-swatch="light"] {
-    --swatch-surface: #e4efe7;
-    --swatch-ink: #1f4633;
-    --swatch-border: #92aa9d;
+    --swatch-surface: #1b704b;
+    --swatch-ink: #fff;
+    --swatch-border: #134a33;
 }
 
 .admin-tile-navigation__scheme[data-swatch="navy"] {
@@ -235,9 +237,9 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
 }
 
 .admin-tile-navigation__scheme[data-swatch="sand"] {
-    --swatch-surface: #f4e3cb;
-    --swatch-ink: #543922;
-    --swatch-border: #ac8b6a;
+    --swatch-surface: #c98e47;
+    --swatch-ink: #271609;
+    --swatch-border: #9c632e;
 }
 
 .admin-tile-navigation__scheme[data-swatch="petrol"] {
@@ -279,6 +281,15 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     align-items: start;
     gap: 16px;
     margin-top: 24px;
+}
+
+.admin-tile-navigation__modules .admin-tile-panel--blue { --home-section-accent: #245c93; }
+.admin-tile-navigation__modules .admin-tile-panel--green { --home-section-accent: #216548; }
+.admin-tile-navigation__modules .admin-tile-panel--orange { --home-section-accent: #914b26; }
+
+.admin-tile-navigation__modules .admin-tile-panel__heading {
+    color: #fff;
+    background: color-mix(in srgb, var(--home-section-accent) 78%, var(--v4-home-accent, #1b704b));
 }
 
 .admin-tile-navigation__grid {

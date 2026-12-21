@@ -26,8 +26,6 @@ const Storage = () => import('@/pages/admin/storage/Storage.vue')
 const Teaching = () => import('@/pages/admin/teaching/Teaching.vue')
 const TeachingTools = () => import('@/pages/admin/teachingTools/TeachingTools.vue')
 const NumberSystemLocalProbe = () => import('@/pages/admin/teachingTools/NumberSystemLocalProbe.vue')
-const Materials = () => import('@/pages/admin/materials/Materials.vue')
-const MaterialsSubjectsOverview = () => import('@/pages/admin/materials/MaterialsSubjectsOverview.vue')
 const MaterialsV2 = () => import('@/pages/admin/materialsV2/MaterialsV2.vue')
 const Restaurant = () => import('@/pages/admin/restaurant/Restaurant.vue')
 const MenuPlansEntry = () => import('@/pages/admin/restaurant/components/MenuPlansEntry.vue')
@@ -171,8 +169,6 @@ export const routes = [
     { path: '/admin/teaching-tools/games/number-systems', component: TeachingTools, props: { section: 'games', game: 'number-systems' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/games/networks', component: TeachingTools, props: { section: 'games', game: 'networks' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/games/number-systems/local/:probe', component: NumberSystemLocalProbe, meta: { capability: 'teaching' } },
-    { path: '/admin/materials', component: Materials, meta: { capability: 'materials' } },
-    { path: '/admin/materials/subjects-overview', component: MaterialsSubjectsOverview, meta: { capability: 'materials' } },
     { path: '/admin/materials-v2', component: MaterialsV2, meta: { capability: 'materials_v2' } },
     { path: '/admin/restaurant/:section?', component: Restaurant, meta: { capability: 'restaurant' } },
     { path: '/admin/menu-plans', component: MenuPlansEntry, meta: { capability: 'restaurant' } },

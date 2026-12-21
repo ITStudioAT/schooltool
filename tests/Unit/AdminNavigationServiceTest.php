@@ -303,7 +303,7 @@ describe('dashboardMenu', function () {
         ['user', true, false],
     ]);
 
-    it('places Helpers directly after Materialien 2 and before restaurant', function () {
+    it('places Helpers directly after Materialien and before restaurant', function () {
         $school = School::factory()->create();
         SchoolTool::factory()->create([
             'school_id' => $school->id,
@@ -325,8 +325,8 @@ describe('dashboardMenu', function () {
         $materialsIndex = array_search('Materialien', $titles, true);
 
         expect($materialsIndex)->not->toBeFalse()
-            ->and(array_slice($titles, $materialsIndex, 4))
-            ->toBe(['Materialien', 'Materialien 2', 'Helpers', 'Restaurant']);
+            ->and(array_slice($titles, $materialsIndex, 3))
+            ->toBe(['Materialien', 'Helpers', 'Restaurant']);
     });
 
     it('hides module menu items for user with only admin and super_admin roles', function () {
@@ -513,16 +513,14 @@ describe('dashboardMenu', function () {
         Auth::shouldReceive('user')->andReturn($user);
 
         $result = $this->service->dashboardMenu();
-        $materialsItem = collect($result)->firstWhere('title', 'Materialien');
-        $materialsV2Item = collect($result)->firstWhere('title', 'Materialien 2');
+        $materialsItems = collect($result)->filter(fn (array $item): bool => str_starts_with($item['to'] ?? '', '/admin/materials'));
 
-        expect($materialsItem)
-            ->not->toBeNull()
-            ->and($materialsItem['to'])->toBe('/admin/materials')
-            ->and($materialsItem['is_active'])->toBeTrue()
-            ->and($materialsV2Item)->not->toBeNull()
-            ->and($materialsV2Item['to'])->toBe('/admin/materials-v2')
-            ->and($materialsV2Item['is_active'])->toBeTrue();
+        expect($materialsItems)->toHaveCount(1)
+            ->and($materialsItems->first())->toMatchArray([
+                'title' => 'Materialien',
+                'to' => '/admin/materials-v2',
+                'is_active' => true,
+            ]);
     });
 
     it('adds expired status metadata for materials menu item when Materialientool licence is expired', function () {
@@ -690,7 +688,7 @@ describe('dashboardMenu', function () {
 
         expect($menuByTitle->get('Anmeldetool')['active_paths'])->toBe(['/admin/register_system'])
             ->and($menuByTitle->has('Nachhilfe'))->toBeFalse()
-            ->and($menuByTitle->get('Materialien')['active_paths'])->toBe(['/admin/materials'])
+            ->and($menuByTitle->get('Materialien')['active_paths'])->toBe(['/admin/materials-v2'])
             ->and($menuByTitle->get('SEPP')['active_paths'])->toBe(['/admin/students-timetables'])
             ->and($menuByTitle->get('ABA')['active_paths'])->toBe(['/admin/aba']);
     });
@@ -1283,7 +1281,6 @@ describe('routeCapabilities', function () {
             'super_admin' => false,
             'register_system' => false,
             'teaching' => false,
-            'materials' => false,
             'materials_v2' => false,
             'materials_v2_cloud_copy' => false,
             'groups' => false,
@@ -1331,7 +1328,7 @@ describe('routeCapabilities', function () {
             ->and($capabilities['register_system'])->toBeTrue()
             ->and($capabilities['teaching'])->toBeTrue()
             ->and($capabilities)->not->toHaveKey('tutoring')
-            ->and($capabilities['materials'])->toBeFalse()
+            ->and($capabilities['materials_v2'])->toBeFalse()
             ->and($capabilities['groups'])->toBeFalse()
             ->and($capabilities['restaurant'])->toBeTrue()
             ->and($capabilities['aba'])->toBeFalse();
@@ -1369,7 +1366,7 @@ describe('routeCapabilities', function () {
             ['title' => 'Home', 'to' => '/admin', 'is_active' => true],
         ]);
 
-        expect($capabilities['materials'])->toBeFalse();
+        expect($capabilities['materials_v2'])->toBeFalse();
     });
 
     it('allows home capability for admin login roles such as teaching_admin', function () {
@@ -1408,10 +1405,10 @@ describe('routeCapabilities', function () {
         $user->assignRole(Role::firstOrCreate(['name' => 'materials_admin', 'guard_name' => 'web']));
 
         $capabilities = $this->service->routeCapabilities($user, [
-            ['title' => 'Materialien', 'to' => '/admin/materials', 'is_active' => false],
+            ['title' => 'Materialien', 'to' => '/admin/materials-v2', 'is_active' => false],
         ]);
 
-        expect($capabilities['materials'])->toBeFalse();
+        expect($capabilities['materials_v2'])->toBeFalse();
     });
 
     it('requires the correct role even when the dashboard item is active', function () {
@@ -1419,11 +1416,11 @@ describe('routeCapabilities', function () {
         $user->assignRole(Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']));
 
         $capabilities = $this->service->routeCapabilities($user, [
-            ['title' => 'Materialien', 'to' => '/admin/materials', 'is_active' => true],
+            ['title' => 'Materialien', 'to' => '/admin/materials-v2', 'is_active' => true],
             ['title' => 'Unterricht', 'to' => '/admin/teaching', 'active_paths' => ['/admin/teaching'], 'is_active' => true],
         ]);
 
-        expect($capabilities['materials'])->toBeFalse()
+        expect($capabilities['materials_v2'])->toBeFalse()
             ->and($capabilities['teaching'])->toBeTrue();
     });
 
@@ -1432,12 +1429,12 @@ describe('routeCapabilities', function () {
         $user->assignRole(Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']));
 
         $capabilities = $this->service->routeCapabilities($user, [
-            ['title' => 'Materialien', 'to' => '/admin/materials', 'is_active' => true],
+            ['title' => 'Materialien', 'to' => '/admin/materials-v2', 'is_active' => true],
             ['title' => 'Restaurant', 'to' => '/admin/restaurant', 'is_active' => true],
             ['title' => 'ABA', 'to' => '/admin/aba', 'is_active' => true],
         ]);
 
-        expect($capabilities['materials'])->toBeFalse()
+        expect($capabilities['materials_v2'])->toBeFalse()
             ->and($capabilities['restaurant'])->toBeFalse()
             ->and($capabilities['aba'])->toBeFalse();
     });

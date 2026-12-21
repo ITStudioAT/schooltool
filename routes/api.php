@@ -18,17 +18,12 @@ use App\Http\Controllers\Admin\LicenceController;
 use App\Http\Controllers\Admin\LogController;
 use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
-use App\Http\Controllers\Admin\Materials\MaterialChunkUploadController;
 use App\Http\Controllers\Admin\Materials\MaterialClassificationController;
-use App\Http\Controllers\Admin\Materials\MaterialController;
 use App\Http\Controllers\Admin\Materials\MaterialFileSettingsController;
-use App\Http\Controllers\Admin\Materials\MaterialShareController;
-use App\Http\Controllers\Admin\Materials\MaterialShareLookupController;
+use App\Http\Controllers\Admin\Materials\MaterialSettingsController;
 use App\Http\Controllers\Admin\Materials\MaterialStatusController;
-use App\Http\Controllers\Admin\Materials\MaterialStorageAuditController;
 use App\Http\Controllers\Admin\Materials\MaterialTypeController;
 use App\Http\Controllers\Admin\Materials\MaterialUserSettingsController;
-use App\Http\Controllers\Admin\Materials\MaterialWorkspaceController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2CategoryController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2CloudCopyController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2ItemController;
@@ -936,8 +931,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             Route::get('/admin/teaching/curricula/{curriculum}/materials/config', [CurriculumController::class, 'materialsConfig']);
             Route::get('/admin/teaching/curricula/{curriculum}/materials/cards', [CurriculumController::class, 'materialsIndex']);
             Route::get('/admin/teaching/curricula/{curriculum}/materials/cards/{material_card}', [CurriculumController::class, 'showMaterialCard']);
-            Route::get('/admin/teaching/curricula/{curriculum}/materials/attachments/{material_card_attachment}/preview', [CurriculumController::class, 'previewMaterialAttachment']);
-            Route::get('/admin/teaching/curricula/{curriculum}/materials/attachments/{material_card_attachment}/download', [CurriculumController::class, 'downloadMaterialAttachment']);
+            Route::get('/admin/teaching/curricula/{curriculum}/materials/attachments/{material_card_attachment}/preview', [CurriculumController::class, 'previewMaterialAttachment'])->name('admin.teaching.curricula.materials.attachments.preview');
+            Route::get('/admin/teaching/curricula/{curriculum}/materials/attachments/{material_card_attachment}/download', [CurriculumController::class, 'downloadMaterialAttachment'])->name('admin.teaching.curricula.materials.attachments.download');
             Route::get('/admin/teaching/curricula/{curriculum}/documents', [CurriculumDocumentController::class, 'index']);
             Route::post('/admin/teaching/curricula/{curriculum}/documents/upload', [CurriculumDocumentController::class, 'upload'])
                 ->middleware('throttle:uploads');
@@ -1126,146 +1121,45 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::delete('/admin/materials-v2/attachments/{materialV2Attachment}', [MaterialV2ItemController::class, 'destroyAttachment']);
     });
 
-    Route::get('/admin/materials/storage-audit', [MaterialStorageAuditController::class, 'show'])->middleware(['auth:sanctum']);
-    Route::post('/admin/materials/storage-audit/start', [MaterialStorageAuditController::class, 'startAudit'])->middleware(['auth:sanctum']);
-    Route::get('/admin/materials/storage-audit/operations/{operationId}', [MaterialStorageAuditController::class, 'auditStatus'])->middleware(['auth:sanctum']);
-    Route::post('/admin/materials/storage-audit/purge', [MaterialStorageAuditController::class, 'purge'])->middleware(['auth:sanctum']);
-    Route::post('/admin/materials/storage-audit/sync-local', [MaterialStorageAuditController::class, 'syncLocal'])->middleware(['auth:sanctum']);
-    Route::get('/admin/materials/storage-audit/sync-operations/{operationId}', [MaterialStorageAuditController::class, 'syncStatus'])->middleware(['auth:sanctum']);
-    Route::delete('/admin/materials/storage-audit/database-only-materials', [MaterialStorageAuditController::class, 'destroyDatabaseOnlyMaterials'])->middleware(['auth:sanctum']);
-    Route::delete('/admin/materials/storage-audit/database-only-attachments/{attachmentId}', [MaterialStorageAuditController::class, 'destroyDatabaseOnlyAttachment'])->middleware(['auth:sanctum']);
-    Route::get('/admin/materials/attachments/{material_card_attachment}/word-document.docx', [MaterialController::class, 'openAttachmentInWord'])
-        ->middleware('signed')
-        ->name('admin.materials.attachments.openInWord');
-
-    /* SANCTUM - admin, materials_admin, materials_moderator */
+    // Shared settings for Materials 2 and the existing curriculum materials.
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {
-        Route::get('/admin/materials/config', [MaterialController::class, 'config']);
-        Route::post('/admin/materials/workspaces', [MaterialWorkspaceController::class, 'store']);
-        Route::put('/admin/materials/workspaces/{material_workspace}', [MaterialWorkspaceController::class, 'update']);
-        Route::delete('/admin/materials/workspaces/{material_workspace}', [MaterialWorkspaceController::class, 'destroy']);
-        Route::post('/admin/materials/subjects', [MaterialClassificationController::class, 'storeSubject']);
-        Route::put('/admin/materials/subjects/{material_subject}', [MaterialClassificationController::class, 'updateSubject']);
-        Route::delete('/admin/materials/subjects/{material_subject}', [MaterialClassificationController::class, 'destroySubject']);
-        Route::post('/admin/materials/subjects/{material_subject}/move', [MaterialClassificationController::class, 'moveSubject']);
-        Route::post('/admin/materials/subjects/{material_subject}/convert-to-topic', [MaterialClassificationController::class, 'convertSubjectToTopic']);
-        Route::post('/admin/materials/topics', [MaterialClassificationController::class, 'storeTopic']);
-        Route::put('/admin/materials/topics/{material_topic}', [MaterialClassificationController::class, 'updateTopic']);
-        Route::delete('/admin/materials/topics/{material_topic}', [MaterialClassificationController::class, 'destroyTopic']);
-        Route::post('/admin/materials/topics/{material_topic}/move', [MaterialClassificationController::class, 'moveTopic']);
-        Route::post('/admin/materials/topics/{material_topic}/unlink', [MaterialController::class, 'unlinkTopic']);
-        Route::post('/admin/materials/topics/{material_topic}/move-to-subject', [MaterialClassificationController::class, 'moveTopicToSubject']);
-        Route::post('/admin/materials/topics/{material_topic}/convert-to-subject', [MaterialClassificationController::class, 'convertTopicToSubject']);
-        Route::post('/admin/materials/topics/{material_topic}/convert-to-unit', [MaterialClassificationController::class, 'convertTopicToUnit']);
-        Route::post('/admin/materials/units', [MaterialClassificationController::class, 'storeUnit']);
-        Route::put('/admin/materials/units/{material_unit}', [MaterialClassificationController::class, 'updateUnit']);
-        Route::delete('/admin/materials/units/{material_unit}', [MaterialClassificationController::class, 'destroyUnit']);
-        Route::post('/admin/materials/units/{material_unit}/move', [MaterialClassificationController::class, 'moveUnit']);
-        Route::post('/admin/materials/units/{material_unit}/move-to-topic', [MaterialClassificationController::class, 'moveUnitToTopic']);
-        Route::post('/admin/materials/units/{material_unit}/convert-to-topic', [MaterialClassificationController::class, 'convertUnitToTopic']);
-        Route::post('/admin/materials/units/{material_unit}/unlink', [MaterialController::class, 'unlinkUnit']);
-        Route::put('/admin/materials/user-settings', [MaterialUserSettingsController::class, 'update']);
-        Route::get('/admin/materials/cards', [MaterialController::class, 'index']);
-        Route::post('/admin/materials/cards', [MaterialController::class, 'store']);
-        Route::post('/admin/materials/cards/quick_store', [MaterialController::class, 'quickStore']);
-        Route::get('/admin/materials/cards/deleted-restore-list', [MaterialController::class, 'deletedRestoreList']);
-        Route::get('/admin/materials/deleted-restore-list', [MaterialController::class, 'deletedWorkspaceRestoreList']);
-        Route::get('/admin/materials/cards/last-deleted-restore-info', [MaterialController::class, 'lastDeletedRestoreInfo']);
-        Route::post('/admin/materials/cards/restore-last-deleted', [MaterialController::class, 'restoreLastDeleted']);
-        Route::post('/admin/materials/cards/restore-deleted/{card_id}', [MaterialController::class, 'restoreDeletedById'])->whereNumber('card_id');
-        Route::post('/admin/materials/restore-deleted', [MaterialController::class, 'restoreDeletedWorkspaceItem']);
-        Route::delete('/admin/materials/cards/deleted/{card_id}', [MaterialController::class, 'purgeDeletedById'])->whereNumber('card_id');
-        Route::delete('/admin/materials/deleted', [MaterialController::class, 'purgeDeletedWorkspaceItem']);
-        Route::get('/admin/materials/cards/{material_card}', [MaterialController::class, 'show']);
-        Route::put('/admin/materials/cards/{material_card}', [MaterialController::class, 'update']);
-        Route::post('/admin/materials/cards/{material_card}/unlink', [MaterialController::class, 'unlink']);
-        Route::delete('/admin/materials/cards/{material_card}', [MaterialController::class, 'destroy']);
-        Route::post('/admin/materials/cards/{material_card}/attachments/link', [MaterialController::class, 'storeLinkAttachment']);
-        Route::post('/admin/materials/cards/{material_card}/attachments/image-url', [MaterialController::class, 'storeRemoteImageAttachment']);
-        Route::post('/admin/materials/cards/{material_card}/attachments/file', [MaterialController::class, 'storeFileAttachment']);
-        Route::post('/admin/materials/cards/{material_card}/attachments/file-temp', [MaterialController::class, 'storeTempFileAttachment']);
-        Route::post('/admin/materials/attachments/{material_card_attachment}/file', [MaterialController::class, 'replaceFileAttachment']);
-        Route::patch('/admin/materials/attachments/{material_card_attachment}', [MaterialController::class, 'updateAttachment']);
-        Route::get('/admin/materials/attachments/{material_card_attachment}/text-content', [MaterialController::class, 'textAttachmentContent']);
-        Route::patch('/admin/materials/attachments/{material_card_attachment}/text-content', [MaterialController::class, 'updateTextAttachmentContent']);
-        Route::delete('/admin/materials/attachments/{material_card_attachment}', [MaterialController::class, 'destroyAttachment']);
-        Route::get('/admin/materials/attachments/{material_card_attachment}/preview', [MaterialController::class, 'previewAttachment']);
-        Route::get('/admin/materials/attachments/{material_card_attachment}/download', [MaterialController::class, 'downloadAttachment']);
-        Route::get('/admin/materials/attachments/{material_card_attachment}/download-docx', [MaterialController::class, 'downloadAttachmentDocx']);
-        Route::get('/admin/materials/attachments/{material_card_attachment}/word-desktop-url', [MaterialController::class, 'wordDesktopUrl']);
-        Route::get('/admin/materials/shares', [MaterialShareController::class, 'index']);
-        Route::patch('/admin/materials/shares/{material_share_rule}', [MaterialShareController::class, 'updateRule']);
-        Route::post('/admin/materials/shares/targets', [MaterialShareController::class, 'storeTarget']);
-        Route::patch('/admin/materials/shares/targets/{material_share_target}', [MaterialShareController::class, 'updateTarget']);
-        Route::delete('/admin/materials/shares/targets/{material_share_target}', [MaterialShareController::class, 'destroyTarget']);
-        Route::get('/admin/materials/shares/lookup-users', [MaterialShareLookupController::class, 'users']);
-        Route::get('/admin/materials/shares/lookup-groups', [MaterialShareController::class, 'lookupGroups']);
-        Route::get('/admin/materials/shares/lookup-group-members', [MaterialShareController::class, 'lookupGroupMembers']);
-        Route::get('/admin/materials/shares/lookup-schools', [MaterialShareLookupController::class, 'schools']);
-        Route::post('/admin/materials/shares/external-consent', [MaterialShareLookupController::class, 'issueExternalConsent'])->middleware('throttle:6,1');
-        Route::post('/admin/materials/shares/lookup-external-user', [MaterialShareLookupController::class, 'externalUser'])->middleware('throttle:20,1');
-        Route::get('/admin/materials/shares/inbox-users', [MaterialShareController::class, 'inboxUsers']);
-        Route::get('/admin/materials/shares/inbox/material-attachments', [MaterialShareController::class, 'inboxMaterialAttachments']);
-        Route::get('/admin/materials/shares/inbox/material-detail', [MaterialShareController::class, 'inboxMaterialDetail']);
-        Route::put('/admin/materials/shares/inbox/material-detail', [MaterialShareController::class, 'updateInboxMaterialDetail']);
-        Route::delete('/admin/materials/shares/inbox/material-detail', [MaterialShareController::class, 'destroyInboxMaterialDetail']);
-        Route::post('/admin/materials/shares/inbox/subjects', [MaterialShareController::class, 'storeInboxSubject']);
-        Route::post('/admin/materials/shares/inbox/topics', [MaterialShareController::class, 'storeInboxTopic']);
-        Route::post('/admin/materials/shares/inbox/units', [MaterialShareController::class, 'storeInboxUnit']);
-        Route::post('/admin/materials/shares/inbox/subjects/{material_subject}/move', [MaterialShareController::class, 'moveInboxSubject']);
-        Route::post('/admin/materials/shares/inbox/topics/{material_topic}/move', [MaterialShareController::class, 'moveInboxTopic']);
-        Route::post('/admin/materials/shares/inbox/units/{material_unit}/move', [MaterialShareController::class, 'moveInboxUnit']);
-        Route::post('/admin/materials/shares/inbox/workspaces/{material_share_rule}/insert-tree', [MaterialShareController::class, 'insertInboxWorkspaceTree']);
-        Route::post('/admin/materials/shares/inbox/subjects/{material_subject}/insert-tree', [MaterialShareController::class, 'insertInboxSubjectTree']);
-        Route::post('/admin/materials/shares/inbox/topics/{material_topic}/insert-tree', [MaterialShareController::class, 'insertInboxTopicTree']);
-        Route::post('/admin/materials/shares/inbox/units/{material_unit}/insert-tree', [MaterialShareController::class, 'insertInboxUnitTree']);
-        Route::get('/admin/materials/shares/inbox/import-operations/{operationId}', [MaterialShareController::class, 'inboxInsertOperationStatus']);
-        Route::put('/admin/materials/shares/inbox/subjects/{material_subject}', [MaterialShareController::class, 'updateInboxSubject']);
-        Route::put('/admin/materials/shares/inbox/topics/{material_topic}', [MaterialShareController::class, 'updateInboxTopic']);
-        Route::put('/admin/materials/shares/inbox/units/{material_unit}', [MaterialShareController::class, 'updateInboxUnit']);
-        Route::post('/admin/materials/shares/inbox/subjects/{material_subject}/materials', [MaterialShareController::class, 'storeInboxSubjectMaterial']);
-        Route::post('/admin/materials/shares/inbox/topics/{material_topic}/materials', [MaterialShareController::class, 'storeInboxTopicMaterial']);
-        Route::post('/admin/materials/shares/inbox/units/{material_unit}/materials', [MaterialShareController::class, 'storeInboxUnitMaterial']);
-        Route::delete('/admin/materials/shares/inbox/subjects/{material_subject}', [MaterialShareController::class, 'destroyInboxSubject']);
-        Route::delete('/admin/materials/shares/inbox/topics/{material_topic}', [MaterialShareController::class, 'destroyInboxTopic']);
-        Route::delete('/admin/materials/shares/inbox/units/{material_unit}', [MaterialShareController::class, 'destroyInboxUnit']);
-        Route::get('/admin/materials/shares/inbox/deleted-restore-list', [MaterialShareController::class, 'deletedInboxRestoreList']);
-        Route::post('/admin/materials/shares/inbox/restore-deleted', [MaterialShareController::class, 'restoreDeletedInboxItem']);
-        Route::delete('/admin/materials/shares/inbox/deleted', [MaterialShareController::class, 'purgeDeletedInboxItem']);
-        Route::post('/admin/materials/shares/inbox/material-attachments/link', [MaterialShareController::class, 'storeInboxLinkAttachment']);
-        Route::post('/admin/materials/shares/inbox/material-attachments/image-url', [MaterialShareController::class, 'storeInboxRemoteImageAttachment']);
-        Route::post('/admin/materials/shares/inbox/material-attachments/file', [MaterialShareController::class, 'storeInboxFileAttachment']);
-        Route::post('/admin/materials/shares/inbox/material-attachments/file-temp', [MaterialShareController::class, 'storeInboxTempFileAttachment']);
-        Route::patch('/admin/materials/shares/inbox/material-attachments/{material_card_attachment}', [MaterialShareController::class, 'updateInboxAttachment']);
-        Route::delete('/admin/materials/shares/inbox/material-attachments/{material_card_attachment}', [MaterialShareController::class, 'destroyInboxAttachment']);
-        Route::get('/admin/materials/shares/inbox/material-attachments/{material_card_attachment}/text-content', [MaterialShareController::class, 'inboxTextAttachmentContent']);
-        Route::patch('/admin/materials/shares/inbox/material-attachments/{material_card_attachment}/text-content', [MaterialShareController::class, 'updateInboxTextAttachmentContent']);
-        Route::post('/admin/materials/shares/inbox/archive', [MaterialShareController::class, 'archiveInboxRule']);
-        Route::post('/admin/materials/shares/inbox/unarchive', [MaterialShareController::class, 'unarchiveInboxRule']);
-        Route::post('/admin/materials/shares/inbox/material-original-copy', [MaterialShareController::class, 'copyInboxMaterialAsOriginal']);
-        Route::post('/admin/materials/shares/inbox/material-insert', [MaterialShareController::class, 'insertInboxMaterial']);
-        Route::post('/admin/materials/uploads/chunk', [MaterialChunkUploadController::class, 'upload'])
-            ->middleware('throttle:uploads');
-        Route::patch('/admin/materials/uploads/chunk', [MaterialChunkUploadController::class, 'uploadNext'])
-            ->middleware('throttle:uploads');
-        Route::delete('/admin/materials/uploads/chunk/{upload_id}', [MaterialChunkUploadController::class, 'destroy']);
+        Route::get('/admin/materials-v2/settings/config', [MaterialSettingsController::class, 'config']);
+        Route::post('/admin/materials-v2/settings/subjects', [MaterialClassificationController::class, 'storeSubject']);
+        Route::put('/admin/materials-v2/settings/subjects/{material_subject}', [MaterialClassificationController::class, 'updateSubject']);
+        Route::delete('/admin/materials-v2/settings/subjects/{material_subject}', [MaterialClassificationController::class, 'destroySubject']);
+        Route::post('/admin/materials-v2/settings/subjects/{material_subject}/move', [MaterialClassificationController::class, 'moveSubject']);
+        Route::post('/admin/materials-v2/settings/subjects/{material_subject}/convert-to-topic', [MaterialClassificationController::class, 'convertSubjectToTopic']);
+        Route::post('/admin/materials-v2/settings/topics', [MaterialClassificationController::class, 'storeTopic']);
+        Route::put('/admin/materials-v2/settings/topics/{material_topic}', [MaterialClassificationController::class, 'updateTopic']);
+        Route::delete('/admin/materials-v2/settings/topics/{material_topic}', [MaterialClassificationController::class, 'destroyTopic']);
+        Route::post('/admin/materials-v2/settings/topics/{material_topic}/move', [MaterialClassificationController::class, 'moveTopic']);
+        Route::post('/admin/materials-v2/settings/topics/{material_topic}/move-to-subject', [MaterialClassificationController::class, 'moveTopicToSubject']);
+        Route::post('/admin/materials-v2/settings/topics/{material_topic}/convert-to-subject', [MaterialClassificationController::class, 'convertTopicToSubject']);
+        Route::post('/admin/materials-v2/settings/topics/{material_topic}/convert-to-unit', [MaterialClassificationController::class, 'convertTopicToUnit']);
+        Route::post('/admin/materials-v2/settings/units', [MaterialClassificationController::class, 'storeUnit']);
+        Route::put('/admin/materials-v2/settings/units/{material_unit}', [MaterialClassificationController::class, 'updateUnit']);
+        Route::delete('/admin/materials-v2/settings/units/{material_unit}', [MaterialClassificationController::class, 'destroyUnit']);
+        Route::post('/admin/materials-v2/settings/units/{material_unit}/move', [MaterialClassificationController::class, 'moveUnit']);
+        Route::post('/admin/materials-v2/settings/units/{material_unit}/move-to-topic', [MaterialClassificationController::class, 'moveUnitToTopic']);
+        Route::post('/admin/materials-v2/settings/units/{material_unit}/convert-to-topic', [MaterialClassificationController::class, 'convertUnitToTopic']);
+        Route::put('/admin/materials-v2/settings/user-settings', [MaterialUserSettingsController::class, 'update']);
+        Route::get('/admin/materials-v2/settings/cards', [MaterialSettingsController::class, 'index']);
+        Route::put('/admin/materials-v2/settings/cards/{material_card}', [MaterialSettingsController::class, 'update']);
     });
 
-    /* SANCTUM - admin, materials_admin, materials_moderator */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {
-        Route::get('/admin/materials/types', [MaterialTypeController::class, 'index']);
-        Route::post('/admin/materials/types', [MaterialTypeController::class, 'store']);
-        Route::put('/admin/materials/types/{material_type}', [MaterialTypeController::class, 'update']);
-        Route::delete('/admin/materials/types/{material_type}', [MaterialTypeController::class, 'destroy']);
+        Route::get('/admin/materials-v2/settings/types', [MaterialTypeController::class, 'index']);
+        Route::post('/admin/materials-v2/settings/types', [MaterialTypeController::class, 'store']);
+        Route::put('/admin/materials-v2/settings/types/{material_type}', [MaterialTypeController::class, 'update']);
+        Route::delete('/admin/materials-v2/settings/types/{material_type}', [MaterialTypeController::class, 'destroy']);
     });
 
-    /* SANCTUM - admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_access', 'tool-licensed:Materialientool,auto,scope:admin_access'])->group(function () {
-        Route::get('/admin/materials/statuses', [MaterialStatusController::class, 'index']);
-        Route::post('/admin/materials/statuses', [MaterialStatusController::class, 'store']);
-        Route::put('/admin/materials/statuses/{material_status}', [MaterialStatusController::class, 'update']);
-        Route::delete('/admin/materials/statuses/{material_status}', [MaterialStatusController::class, 'destroy']);
-        Route::put('/admin/materials/file-settings', [MaterialFileSettingsController::class, 'update']);
+        Route::get('/admin/materials-v2/settings/statuses', [MaterialStatusController::class, 'index']);
+        Route::post('/admin/materials-v2/settings/statuses', [MaterialStatusController::class, 'store']);
+        Route::put('/admin/materials-v2/settings/statuses/{material_status}', [MaterialStatusController::class, 'update']);
+        Route::delete('/admin/materials-v2/settings/statuses/{material_status}', [MaterialStatusController::class, 'destroy']);
+        Route::put('/admin/materials-v2/settings/file-settings', [MaterialFileSettingsController::class, 'update']);
     });
 
     /* SANCTUM - schoolyear selectors */

@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\BuildMaterialStorageAuditJob;
 use App\Jobs\CreateTeachingAssessment;
 use App\Jobs\HealthJob;
 use App\Jobs\MaterialsV2\ProcessMaterialV2Item;
@@ -90,7 +89,6 @@ it('segments latency-sensitive, import, material, and maintenance workloads', fu
         ->and((new HealthJob)->queue)->toBe('critical')
         ->and((new ProcessTimetableImportJob(1))->queue)->toBe('imports')
         ->and((new ProcessMaterialV2Item(1))->queue)->toBe('materials')
-        ->and((new BuildMaterialStorageAuditJob(1, 'operation'))->queue)->toBe('maintenance')
         ->and((new StandardEmail([]))->viaQueues())->toBe(['mail' => 'notifications']);
 });
 

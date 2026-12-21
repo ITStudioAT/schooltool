@@ -122,7 +122,8 @@ test('teacher can select a material attachment for curriculum documents and prev
         ->assertJsonPath('meta.selected_attachment_id', null)
         ->assertJsonFragment([
             'id' => $pdfAttachment->id,
-            'preview_url' => "/api/admin/materials/attachments/{$pdfAttachment->id}/preview",
+            'preview_url' => "/api/admin/teaching/curricula/{$this->curriculum->id}/materials/attachments/{$pdfAttachment->id}/preview",
+            'download_url' => "/api/admin/teaching/curricula/{$this->curriculum->id}/materials/attachments/{$pdfAttachment->id}/download",
         ]);
 
     $selectResponse = $this->actingAs($this->teacher, 'sanctum')

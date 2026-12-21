@@ -33,13 +33,21 @@
                     <li v-for="(item, index) in steps" :key="item.view + item.tab">
                         <button type="button" :aria-current="stepIndex === index ? 'step' : undefined"
                             @click="goToStep(chapterIndex, index)">
-                            <span aria-hidden="true">{{ index + 1 }}</span>{{ item.tab }}
+                            <span class="step-nav__number" aria-hidden="true">{{ index + 1 }}</span>
+                            <span class="step-nav__label">{{ item.tab }}</span>
                         </button>
                     </li>
                 </ol>
             </nav>
 
-            <section class="lesson" aria-labelledby="database-lab-step">
+            <div class="lesson-stage">
+            <Transition name="lesson-roll" :css="animatePageChanges"
+                :mode="animatePageChanges ? 'out-in' : undefined"
+                @before-leave="lesson => { lesson.inert = true }"
+                @before-enter="lesson => { lesson.inert = true }"
+                @enter-cancelled="lesson => { lesson.inert = false }"
+                @after-enter="finishLessonEntrance">
+            <section :key="animatePageChanges ? pageKey : undefined" class="lesson" aria-labelledby="database-lab-step">
                 <header class="lesson-header">
                     <h2 id="database-lab-step" ref="stepHeading" tabindex="-1">{{ step.title }}</h2>
                     <p>{{ step.summary }}</p>
@@ -47,7 +55,7 @@
 
                 <div class="lab-board">
                     <div class="board-toolbar">
-                        <p>{{ isQuery ? 'SQL-Labor' : 'Lerntafel' }}</p>
+                        <p>{{ isQuery || step.view === 'shop-join' ? 'SQL-Labor' : 'Lerntafel' }}</p>
                         <button type="button" class="quiet-action" @click="replay">Wiederholen</button>
                     </div>
 
@@ -86,7 +94,16 @@
                         </label>
                     </form>
 
-                    <div :key="animationRun" class="board-content">
+                    <div v-if="step.view === 'shop-join' && step.categories" class="control-bar query-controls">
+                        <label>Kategorie für WHERE
+                            <select v-model="shopCategoryFilter">
+                                <option value="">Alle Kategorien</option>
+                                <option v-for="item in step.categories" :key="item.id" :value="item.name">{{ item.name }}</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div :key="animationRun" class="board-content" :class="{ 'board-content--reveal': boardReveal }">
                         <div v-if="step.view === 'database'" class="search-demo">
                             <div class="search-flow">
                                 <span>Daten erfassen</span><span aria-hidden="true">→</span>
@@ -346,6 +363,44 @@
                             </section>
                         </div>
 
+                        <div v-else-if="step.view === 'join-column-names'" class="type-grid">
+                            <section class="type-card">
+                                <h3>Der Punkt zeigt, aus welcher Tabelle die Spalte kommt</h3>
+                                <p>Bei <code>produkt.name</code> steht links vom Punkt die Tabelle <code>produkt</code> und rechts die Spalte <code>name</code>.</p>
+                                <dl>
+                                    <div><dt><code>produkt.name</code></dt><dd>Name des Produkts, zum Beispiel „Heft“</dd></div>
+                                    <div><dt><code>kategorie.name</code></dt><dd>Name der Kategorie, zum Beispiel „Schreibwaren“</dd></div>
+                                </dl>
+                            </section>
+                            <section class="type-card">
+                                <h3>AS benennt die Spalte im Ergebnis</h3>
+                                <p>Ohne <code>AS</code> würden in der Ausgabe beide Spalten <code>name</code> heißen. Mit <code>AS</code> bekommen sie verständliche Überschriften.</p>
+                                <p><code>produkt.name AS produkt</code> zeigt den Produktnamen unter <strong>produkt</strong> an.</p>
+                                <p><code>kategorie.name AS kategorie</code> zeigt den Kategorienamen unter <strong>kategorie</strong> an. Die Spalten in den Tabellen heißen weiterhin <code>name</code>.</p>
+                            </section>
+                        </div>
+
+                        <template v-else-if="step.view === 'shop-join'">
+                            <ol v-if="!step.categories" class="design-instructions join-instructions">
+                                <li><code>FROM produkt</code> gibt an, aus welcher Tabelle wir starten.</li>
+                                <li><code>JOIN kategorie</code> nimmt die Tabelle <code>kategorie</code> dazu.</li>
+                                <li><code>ON produkt.kategorie_id = kategorie.id</code> prüft, ob die Kategorie-ID des Produkts zur ID der Kategorie passt. Beim Heft gilt <code>10 = 10</code>.</li>
+                                <li><code>SELECT</code> legt fest, welche Spalten im Ergebnis stehen. <code>AS</code> gibt ihnen die Namen <code>produkt</code> und <code>kategorie</code>.</li>
+                            </ol>
+                            <pre class="sql-code" aria-label="SQL-Abfrage mit JOIN"><code><b>SELECT</b> produkt.name AS produkt,
+       kategorie.name AS kategorie
+<b>FROM</b> produkt
+<b>JOIN</b> kategorie
+  <b>ON</b> produkt.kategorie_id = kategorie.id<template v-if="shopJoinCategory">
+<b>WHERE</b> kategorie.name = '{{ shopJoinCategory }}'</template>;</code></pre>
+                            <div class="query-tables">
+                                <DatabaseLabTable caption="Ergebnis der JOIN-Abfrage" :columns="step.columns" :rows="shopJoinResults" />
+                                <p v-if="step.categories && shopJoinCategory === 'Schreibwaren'" class="diagram-note" role="status">
+                                    Gelöst. Heft und Bleistift gehören zu „Schreibwaren“.
+                                </p>
+                            </div>
+                        </template>
+
                         <div v-else-if="step.view === 'query-introduction'" class="type-grid">
                             <section class="type-card">
                                 <h3>Passende Datensätze und gewünschte Spalten</h3>
@@ -399,6 +454,8 @@
                     <button type="button" class="primary" :disabled="!canMoveForward" @click="move(1)">{{ nextLabel }}</button>
                 </footer>
             </section>
+            </Transition>
+            </div>
         </div>
     </article>
 </template>
@@ -411,7 +468,7 @@ import DatabaseLabTable from './DatabaseLabTable.vue'
 import { chapters, datatypeExamples, designIntroduction, deviceColumns, devices, locations } from './databaseLearningLabData'
 import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
 
-defineProps({ pilotAvailable: Boolean, standalone: Boolean })
+const props = defineProps({ animatePageChanges: Boolean, pilotAvailable: Boolean, standalone: Boolean })
 
 const designSections = [
     { title: 'Einführung', steps: [designIntroduction] },
@@ -458,6 +515,7 @@ const chapterIndex = ref(0)
 const designSectionIndex = ref(0)
 const stepIndex = ref(0)
 const animationRun = ref(0)
+const boardReveal = ref(true)
 const stepHeading = ref(null)
 const answers = ref({})
 const searched = ref(false)
@@ -466,6 +524,7 @@ const relationDevice = ref(relationDevices[0])
 const category = ref('Ton')
 const maxWeight = ref(0)
 const projection = ref('details')
+const shopCategoryFilter = ref('')
 const datatypeExample = ref(datatypeExamples[0])
 const datatypeExampleSql = computed(() => {
     const { name, type } = datatypeExample.value
@@ -475,6 +534,7 @@ const datatypeExampleSql = computed(() => {
 const isDesign = computed(() => chapterIndex.value === 1)
 const steps = computed(() => isDesign.value ? designSections[designSectionIndex.value].steps : chapters[chapterIndex.value].steps)
 const step = computed(() => steps.value[stepIndex.value])
+const pageKey = computed(() => `${chapterIndex.value}:${isDesign.value ? designSectionIndex.value : 0}:${stepIndex.value}`)
 const nextChapter = computed(() => chapters[chapterIndex.value + 1])
 const nextDesignSection = computed(() => isDesign.value ? designSections[designSectionIndex.value + 1] : undefined)
 const nextLabel = computed(() => {
@@ -507,8 +567,13 @@ const results = computed(() => devices.filter(device =>
 ))
 const matchIds = computed(() => results.value.map(device => device.id))
 const querySolved = computed(() => category.value === 'Ton' && maxWeight.value === 250 && projection.value === 'names')
+const shopJoinCategory = computed(() => step.value.categories ? shopCategoryFilter.value : '')
+const shopJoinResults = computed(() => shopJoinCategory.value
+    ? step.value.rows.filter(product => product.kategorie === shopJoinCategory.value)
+    : step.value.rows)
 
 function replay() {
+    boardReveal.value = true
     animationRun.value++
 }
 
@@ -516,8 +581,14 @@ async function goToStep(chapter, index) {
     chapterIndex.value = chapter
     stepIndex.value = index
     if (step.value.view === 'structure') concept.value = null
-    replay()
+    boardReveal.value = !props.animatePageChanges
+    animationRun.value++
     await nextTick()
+    if (!stepHeading.value?.closest('[inert]')) stepHeading.value?.focus()
+}
+
+function finishLessonEntrance(lesson) {
+    lesson.inert = false
     stepHeading.value?.focus()
 }
 
@@ -556,6 +627,7 @@ function move(direction) {
     category.value = 'Ton'
     maxWeight.value = 0
     projection.value = 'details'
+    shopCategoryFilter.value = ''
     datatypeExample.value = datatypeExamples[0]
     return goToStep(0, 0)
 }
@@ -589,7 +661,7 @@ function move(direction) {
 .lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
 .lab-header p { padding-top: 5px; color: var(--muted); }
-.lab-chapters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+.lab-chapters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
 .lab-chapters button, .step-nav button {
     display: flex;
     align-items: center;
@@ -602,7 +674,7 @@ function move(direction) {
     background: white;
 }
 .lab-chapters button { border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font-weight: 700; }
-.lab-chapters span, .step-nav button span {
+.lab-chapters span, .step-nav__number {
     display: grid;
     flex: 0 0 23px;
     place-items: center;
@@ -617,12 +689,39 @@ function move(direction) {
 .pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
 .workshop-link { display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
-.lab-layout { display: grid; grid-template-columns: minmax(154px, .24fr) minmax(0, 1fr); align-items: start; gap: 14px; }
-.step-nav { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: white; }
-.step-nav p { padding: 3px 7px 8px; color: var(--muted); font-size: .8rem; font-weight: 700; }
-.step-nav ol { display: grid; gap: 4px; padding: 0; list-style: none; }
-.step-nav button { width: 100%; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; font-size: .85rem; }
-.step-nav button[aria-current] { background: var(--active); border-color: #9dcac5; color: #155654; font-weight: 740; }
+.lab-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.step-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: white;
+}
+.step-nav p { padding: 3px 7px; color: var(--muted); font-size: .8rem; font-weight: 700; }
+.step-nav ol { display: flex; flex: 1 1 26rem; flex-wrap: wrap; gap: 4px 6px; min-width: 0; padding: 0; list-style: none; }
+.step-nav li { flex: none; max-inline-size: 100%; }
+.step-nav button {
+    display: grid;
+    grid-template-columns: 23px auto;
+    inline-size: max-content;
+    max-inline-size: 100%;
+    padding: 5px 7px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: .85rem;
+    font-weight: 650;
+}
+.step-nav__label {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+.step-nav button[aria-current] { background: var(--active); border-color: #9dcac5; color: #155654; }
+.lesson-stage { min-width: 0; overflow: clip; }
 .lesson { min-width: 0; padding: clamp(12px, 2.2vw, 26px); border: 1px solid var(--line); border-radius: 13px; background: white; }
 .lesson-header { padding-bottom: 14px; }
 .lesson-header h2 {
@@ -650,7 +749,24 @@ function move(direction) {
 .board-toolbar .quiet-action:hover { background: #30566c; }
 .board-content { padding: clamp(9px, 2vw, 17px); }
 @media (prefers-reduced-motion: no-preference) {
-    .database-lab .board-content { animation: reveal-board 250ms ease-out both; }
+    .board-content--reveal { animation: reveal-board 250ms ease-out both; }
+}
+.lesson-roll-enter-active,
+.lesson-roll-leave-active {
+    animation: lesson-roll-open var(--lesson-roll-duration) var(--lesson-roll-easing) both;
+}
+.lesson-roll-enter-active {
+    --lesson-roll-duration: calc(500ms / 1.69);
+    --lesson-roll-easing: cubic-bezier(.22, .58, .36, 1);
+}
+.lesson-roll-leave-active {
+    --lesson-roll-duration: calc(450ms / 1.69);
+    --lesson-roll-easing: cubic-bezier(.28, .28, .66, .92);
+    animation-direction: reverse;
+}
+@keyframes lesson-roll-open {
+    from { clip-path: inset(0 0 100% 0); transform: translateY(clamp(-62px, -7vh, -38px)); }
+    to { clip-path: inset(0); transform: translateY(0); }
 }
 @keyframes reveal-board {
     from { opacity: .55; transform: translateY(3px); }
@@ -766,6 +882,7 @@ function move(direction) {
 .datatype-settings { display: grid; gap: 14px; }
 .datatype-settings ol, .design-instructions { display: grid; gap: 8px; padding-inline-start: 1.4rem; }
 .design-instructions { color: var(--muted); font-size: .88rem; }
+.database-lab .join-instructions { margin-bottom: 10px; }
 .design-instructions .design-instruction-note { margin-top: 6px; }
 .design-field-notes { display: grid; align-content: start; gap: 10px; }
 .datatype-example { display: grid; gap: 4px; max-width: 100%; font-weight: 650; }
@@ -855,9 +972,7 @@ function move(direction) {
 }
 @media (max-width: 760px) {
     .lab-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .lab-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-    .step-nav ol { display: flex; flex-wrap: wrap; gap: 4px; }
-    .step-nav button { padding: 4px 6px; }
+    .lab-layout { gap: 10px; }
 }
 @media (max-width: 550px) {
     .lab-chapters { grid-template-columns: minmax(0, 1fr); }

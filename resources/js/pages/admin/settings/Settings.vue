@@ -117,11 +117,6 @@
                         <LicenceSchools v-else-if="licence_models_action === 'schools'" />
                     </div>
 
-                    <div v-else-if="isSuperAdminTab && sub_action === 'storage_audit'" class="settings-storage-audit-wrap">
-                        <StorageAudit />
-                    </div>
-
-
                     <div v-else-if="isSuperAdminTab && sub_action === 'roles'" class="settings-roles-wrap">
                         <Roles />
                     </div>
@@ -174,7 +169,6 @@ const ModuleStatusesCard = defineAsyncComponent(() => import('@/pages/admin/sett
 const AdminTileDesignSetting = defineAsyncComponent(() => import('@/pages/admin/settings/components/AdminTileDesignSetting.vue'))
 const ActiveSchool = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/ActiveSchool.vue'))
 const UserImpersonation = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/UserImpersonation.vue'))
-const StorageAudit = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/StorageAudit.vue'))
 const Groups = defineAsyncComponent(() => import('@/pages/admin/groups/Groups.vue'))
 
 const generalNavigationItems = [
@@ -185,7 +179,7 @@ const generalNavigationItems = [
 export default {
     components: {
         AdminSectionSubNavigation, AdminTilePageHeader, Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log,
-        ModuleStatusesCard, AdminTileDesignSetting, ActiveSchool, UserImpersonation, StorageAudit, Groups,
+        ModuleStatusesCard, AdminTileDesignSetting, ActiveSchool, UserImpersonation, Groups,
     },
 
     mounted() {
@@ -397,7 +391,6 @@ export default {
                 { key: 'school_groups', label: 'Schulgruppen', meta: 'Gruppen', icon: 'mdi-account-multiple-outline' },
                 { key: 'log', label: 'Log', meta: 'System', icon: 'mdi-file-document-outline' },
                 { key: 'licence_models', label: 'Lizenzen Modelle', meta: 'Lizenzverwaltung', icon: 'mdi-card-account-details' },
-                { key: 'storage_audit', label: 'Speicherprüfung', meta: 'R2 & Datenbank', icon: 'mdi-database-search' },
                 { key: 'roles', label: 'Rollen', meta: 'Rechte', icon: 'mdi-badge-account-horizontal-outline' },
                 { key: 'school_switch', label: 'Schule wechseln', meta: 'Aktive Schule', icon: 'mdi-swap-horizontal' },
                 { key: 'user_impersonation', label: 'Benutzer wechseln', meta: 'Übernahme', icon: 'mdi-account-switch' },
@@ -492,14 +485,14 @@ export default {
                 keys = ['schoolyears', 'schools', 'users', 'school_groups', 'log']
                 fallback = 'schoolyears'
                 if (canAccessSuperAdminTab) {
-                    keys.push('general', 'licence_models', 'storage_audit', 'roles', 'school_switch', 'user_impersonation')
+                    keys.push('general', 'licence_models', 'roles', 'school_switch', 'user_impersonation')
                     fallback = 'general'
                 }
             } else if (resolvedTab === 'teaching') {
                 keys = ['teaching_admin']
                 fallback = 'teaching_admin'
             } else {
-                keys = ['general', 'schools', 'licence_models', 'storage_audit', 'roles', 'school_switch', 'user_impersonation']
+                keys = ['general', 'schools', 'licence_models', 'roles', 'school_switch', 'user_impersonation']
                 fallback = 'general'
             }
 

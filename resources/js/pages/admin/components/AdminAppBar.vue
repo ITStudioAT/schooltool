@@ -10,15 +10,16 @@
             'admin-app-bar--preview': previewTitle,
             'admin-app-bar--preview-rolling': previewRolling,
         }"
+        :data-admin-color-scheme="tileColorScheme || undefined"
         :height="$vuetify?.display.xs ? (tileDashboard ? 68 : 104) : (tileDashboard ? 76 : 64)"
         :extended="Boolean(previewTitle)"
         :extension-height="$vuetify?.display.smAndDown ? 108 : 68"
-        :color="tileNavigation && !shellTextColor ? 'white' : shellColor"
-        :style="shellTextColor ? { color: shellTextColor } : undefined">
+        :color="tileColorScheme ? undefined : (tileNavigation && !shellTextColor ? 'white' : shellColor)"
+        :style="!tileColorScheme && shellTextColor ? { color: shellTextColor } : undefined">
         <template #prepend>
             <template v-if="tileNavigation">
                 <div v-if="tileDashboard" class="admin-app-bar__tile-brand">
-                    <div class="admin-app-bar__wordmark" :style="shellTextColor ? { color: shellTextColor } : undefined">
+                    <div class="admin-app-bar__wordmark" :style="!tileColorScheme && shellTextColor ? { color: shellTextColor } : undefined">
                         <img src="/storage/images/schooltool/schooltool-mark.svg" width="32" height="32" alt="" />
                         <span>schooltool<b>.</b></span>
                     </div>
@@ -266,6 +267,7 @@ export default {
         previewTitle: { type: String, default: '' },
         previewRolling: Boolean,
         previewHome: Boolean,
+        tileColorScheme: { type: String, default: '' },
         previewRole: { type: String, default: '' },
         installedVersion: { type: String, default: '' },
         homeDisabled: Boolean,
@@ -303,7 +305,7 @@ export default {
             return this.schoolyearLabel(this.schoolwideActiveSchoolyear)
         },
         yearButtonColor() {
-            if (!this.tileNavigation) return 'white'
+            if (!this.tileNavigation || this.tileColorScheme) return 'white'
 
             return this.shellTextColor || 'primary'
         },
@@ -514,6 +516,11 @@ export default {
 .admin-app-bar__tile-account img { max-width: 220px; height: 64px; object-fit: contain; }
 .admin-app-bar--preview :deep(.v-toolbar__content) { justify-content: space-between; }
 .admin-app-bar--preview :deep(.v-toolbar-title) { display: none; }
+.admin-app-bar--tiles[data-admin-color-scheme] {
+    color: #fff;
+    background: linear-gradient(105deg, var(--v4-hero), var(--v4-home-accent));
+}
+.admin-app-bar--tiles[data-admin-color-scheme] .admin-app-bar__wordmark { color: inherit; }
 .admin-app-bar--preview-rolling :deep(.v-toolbar__content),
 .admin-app-bar--preview-rolling :deep(.v-toolbar__extension) {
     transition: height 180ms cubic-bezier(.35, .15, .65, .85) !important;
@@ -536,6 +543,7 @@ export default {
 }
 .admin-app-bar__preview-home { padding-inline: 8px; }
 .admin-app-bar__preview-title {
+    margin: 0;
     font-size: clamp(1.5rem, 3vw, 2.15rem);
     font-weight: 720;
     line-height: 1.15;

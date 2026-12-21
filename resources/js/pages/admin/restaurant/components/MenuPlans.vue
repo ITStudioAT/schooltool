@@ -45,7 +45,7 @@
                                 class="mp-week"
                                 :data-testid="`menu-week-${weekIndex + 1}`">
                                 <button
-                                    v-for="day in week"
+                                    v-for="(day, dayIndex) in week"
                                     :key="day.iso"
                                     type="button"
                                     class="mp-day"
@@ -90,7 +90,9 @@
                                     </span>
                                     <span v-if="day.weekNumber" class="mp-day__kw">KW {{ day.weekNumber }}</span>
                                     <span class="mp-day__num">{{ day.dayNumber }}</span>
-                                    <span class="mp-day__mon">{{ day.monthShort }}</span>
+                                    <span class="mp-day__mon">
+                                        <span class="mp-day__weekday">{{ weekDayLabels[dayIndex] }} · </span>{{ day.monthShort }}
+                                    </span>
                                     <span
                                         v-if="day.hasPlan"
                                         class="mp-day__booked"
@@ -1175,6 +1177,14 @@ export default {
     text-transform: capitalize;
 }
 
+.mp-day__weekday {
+    display: none;
+}
+
+.restaurant-page--v4 .mp-day__mon {
+    color: #64748b;
+}
+
 .mp-day__booked {
     display: inline-flex;
     align-items: center;
@@ -1568,6 +1578,8 @@ export default {
 @media (max-width: 960px) {
     .mp-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .mp-weekday-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .restaurant-page--v4 .mp-weekday-row { display: none; }
+    .restaurant-page--v4 .mp-day__weekday { display: inline; }
 }
 
 @media (max-width: 600px) {

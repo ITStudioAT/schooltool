@@ -1,7 +1,7 @@
 <template>
     <div
         class="mpe-page"
-        :class="{ 'mpe-page--busy': isNavigatingBack }"
+        :class="{ 'mpe-page--busy': isNavigatingBack, 'mpe-page--v4': v4 }"
         :aria-busy="isNavigatingBack ? 'true' : 'false'">
         <div
             v-if="isNavigatingBack"
@@ -13,8 +13,9 @@
                 <div class="mpe-overlay__text">Ansicht wird geladen ...</div>
             </div>
         </div>
-        <v-container fluid class="ma-0 w-100 pa-2">
+        <v-container fluid class="ma-0 w-100" :class="v4 ? 'pa-0' : 'pa-2'">
             <AdminSectionHero
+                v-if="!v4"
                 class="mb-3"
                 eyebrow="Restaurant"
                 title="Menüpläne"
@@ -66,7 +67,7 @@
                                         {{ deletePlanButtonLabel }}
                                     </v-btn>
                                     <v-btn
-                                        color="white"
+                                        :color="v4 ? undefined : 'white'"
                                         rounded="xl"
                                         variant="tonal"
                                         prepend-icon="mdi-arrow-left"
@@ -1599,6 +1600,9 @@ export default {
 
     computed: {
         ...mapState(useAdminStore, ['config']),
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
         ...mapState(useFoodStore, ['foods']),
         ...mapState(useFreeDayStore, ['freeDaysByDate']),
         ...mapState(useRestaurantStore, ['categories', 'ingredientIcons', 'allergenOptions', 'onlineSettings']),
@@ -3544,6 +3548,93 @@ export default {
     position: relative;
     min-height: 100vh;
     background: linear-gradient(160deg, #fafaf8 0%, #f5ede0 100%);
+}
+
+.mpe-page--v4 {
+    --admin-page-background: transparent;
+    --admin-page-surface: var(--v4-card);
+    --admin-page-border: var(--v4-line);
+    --admin-page-text: var(--v4-ink);
+    --admin-page-muted: var(--v4-muted);
+    --admin-page-shadow: none;
+    min-height: 0;
+    background: transparent;
+}
+
+.mpe-page--v4 .mpe-stage {
+    border-color: var(--v4-line);
+    border-radius: 12px !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: none;
+}
+
+.mpe-page--v4 .mpe-header {
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 14px 16px;
+    border: 1px solid var(--v4-line);
+    border-radius: 10px;
+    background: var(--v4-school-tint);
+    color: var(--v4-school-ink);
+}
+
+.mpe-page--v4 .mpe-header__title {
+    font-size: clamp(1.25rem, 2vw, 1.65rem);
+}
+
+.mpe-page--v4 .mpe-header__right {
+    max-width: 100%;
+}
+
+.mpe-page--v4 .mpe-header__actions {
+    flex-wrap: wrap;
+}
+
+.mpe-page--v4 .mpe-header__eyebrow,
+.mpe-page--v4 .mpe-header__range,
+.mpe-page--v4 .mpe-header__hint,
+.mpe-page--v4 .mpe-badge span {
+    color: var(--v4-school-ink);
+}
+
+.mpe-page--v4 .mpe-badge {
+    min-width: 0;
+    padding: 6px 12px;
+    border-color: var(--v4-line);
+    border-radius: 8px;
+    background: var(--v4-card);
+    color: var(--v4-school-ink);
+}
+
+.mpe-page--v4 .mpe-badge strong {
+    font-size: 1.25rem;
+}
+
+.mpe-page--v4 .mpe-schedule-preview,
+.mpe-page--v4 .mpe-schedule-card,
+.mpe-page--v4 .mpe-stat {
+    border-color: var(--v4-line);
+    border-radius: 10px;
+    background: var(--v4-canvas);
+}
+
+.mpe-page--v4 .mpe-schedule-card__title,
+.mpe-page--v4 .mpe-schedule-preview__title,
+.mpe-page--v4 .mpe-stat__value {
+    color: var(--v4-ink);
+}
+
+.mpe-page--v4 .mpe-schedule-actions__hint,
+.mpe-page--v4 .mpe-schedule-preview__eyebrow,
+.mpe-page--v4 .mpe-stat .mpe-stat__label,
+.mpe-page--v4 .mpe-stat .mpe-stat__icon {
+    color: var(--v4-muted);
+}
+
+.mpe-page--v4 .mpe-stat--free .mpe-stat__label,
+.mpe-page--v4 .mpe-stat--free .mpe-stat__icon {
+    color: var(--v4-school-ink);
 }
 
 .mpe-page--busy {

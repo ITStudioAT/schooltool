@@ -77,6 +77,34 @@ function renderAppBar(overrides = {}) {
 }
 
 describe('AdminAppBar', () => {
+    it('uses the V4 palette on the shared header for Home and subpages', async () => {
+        const { rerender } = renderAppBar({
+            tileNavigation: true,
+            tileDashboard: true,
+            previewTitle: 'Home',
+            previewHome: true,
+            tileColorScheme: 'plum',
+            shellColor: '#1976d2',
+            shellTextColor: '#fff',
+        })
+
+        const header = screen.getByRole('banner')
+        expect(header).toHaveAttribute('data-admin-color-scheme', 'plum')
+        expect(header).not.toHaveAttribute('data-color')
+
+        await rerender({ previewTitle: 'Unterricht', previewHome: false })
+        expect(header).toHaveAttribute('data-admin-color-scheme', 'plum')
+        expect(screen.getByRole('heading', { name: 'Unterricht' })).toBeVisible()
+
+        await rerender({ previewTitle: '', tileDashboard: false, tileColorScheme: 'petrol' })
+        expect(header).toHaveAttribute('data-admin-color-scheme', 'petrol')
+        expect(header).not.toHaveAttribute('data-color')
+
+        await rerender({ tileNavigation: false, tileColorScheme: '' })
+        expect(header).not.toHaveAttribute('data-admin-color-scheme')
+        expect(header).toHaveAttribute('data-color', '#1976d2')
+    })
+
     it('offers the same admin design switch in both header layouts', async () => {
         const { emitted, rerender } = renderAppBar({ canSwitchAdminDesign: true })
         const control = () => screen.getByRole('switch', { name: 'Admin-Ansicht Version 4' })

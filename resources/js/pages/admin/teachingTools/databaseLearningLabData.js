@@ -84,6 +84,20 @@ const categoryName = { key: 'kategorie', heading: 'Kategorie' }
 const categoryDescription = { key: 'beschreibung', heading: 'Beschreibung' }
 const shopCategoryColumns = [{ key: 'id' }, { key: 'name' }]
 const categoryReference = { key: 'kategorie_id' }
+const shopCategoryLookup = {
+    view: 'shop-relation',
+    categoryColumns: shopCategoryColumns,
+    categories: shopCategories,
+    categoryHighlight: { row: shopCategories[0].id, column: 'id' },
+    productColumns: [{ key: 'id' }, productName, categoryReference],
+    products: [shopProducts[0]],
+    productHighlight: { row: shopProducts[0].id, column: categoryReference.key },
+}
+const shopJoin = {
+    view: 'shop-join',
+    columns: [{ key: 'name', heading: 'produkt' }, { key: 'kategorie' }],
+    rows: shopProductsWithCategoryDetails,
+}
 
 export const chapters = [
     { title: 'Grundlagen von Datenbanken', steps: [
@@ -262,14 +276,8 @@ export const chapters = [
             categoryColumns: shopCategoryColumns,
             categories: shopCategories,
         },
-        { view: 'shop-relation', title: 'Vom Heft zu seiner Kategorie', tab: 'Kategorie zuordnen',
+        { ...shopCategoryLookup, title: 'Vom Heft zu seiner Kategorie', tab: 'Kategorie zuordnen',
             summary: 'Beim Heft steht in der Spalte kategorie_id der Wert 10. Suche die 10 in der Spalte id der Kategorientabelle. Dort steht „Schreibwaren“.',
-            categoryColumns: shopCategoryColumns,
-            categories: shopCategories,
-            categoryHighlight: { row: shopCategories[0].id, column: 'id' },
-            productColumns: [{ key: 'id' }, productName, categoryReference],
-            products: [shopProducts[0]],
-            productHighlight: { row: shopProducts[0].id, column: categoryReference.key },
         },
         { view: 'relation-directions', title: 'Die Zuordnung in beide Richtungen lesen', tab: 'Beide Richtungen',
             summary: 'Die gleiche Zuordnung beantwortet zwei Fragen.',
@@ -283,6 +291,21 @@ export const chapters = [
             productColumns: [productName, categoryReference],
             products: shopProducts.filter(product => product.kategorie_id === shopCategories[0].id),
             productHighlight: { column: categoryReference.key },
+        },
+    ] },
+    { title: 'JOIN', nextLabel: 'Zum JOIN', steps: [
+        { ...shopCategoryLookup, title: 'Wie heißt die Kategorie zum Heft?', tab: 'Von Hand zuordnen',
+            summary: 'Wir wollen für jedes Produkt den Namen seiner Kategorie anzeigen. Verfolge beim Heft die markierte 10 von der Produkttabelle zur passenden Zeile in der Kategorientabelle.',
+        },
+        { view: 'join-column-names', title: 'Welche Spalte ist gemeint?', tab: 'Spaltennamen und AS',
+            summary: 'Beide Tabellen haben eine Namensspalte. In der Abfrage geben wir deshalb an, aus welcher Tabelle der Name kommen soll.',
+        },
+        { ...shopJoin, title: 'Zwei Tabellen mit JOIN verbinden', tab: 'JOIN und ON',
+            summary: 'Wir verbinden die Produktzeile des Hefts mit der Kategoriezeile „Schreibwaren“. So können beide Namen in derselben Ergebniszeile stehen.',
+        },
+        { ...shopJoin, title: 'Nur Schreibwaren anzeigen', tab: 'Übung mit WHERE',
+            summary: 'ON verbindet die passenden Produkt- und Kategoriezeilen. WHERE schränkt danach das Ergebnis ein. Wähle „Schreibwaren“ und prüfe, ob nur Heft und Bleistift angezeigt werden.',
+            categories: shopCategories,
         },
     ] },
 ]

@@ -40,6 +40,7 @@
             <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <KeepAlive>
                 <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
+                    :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
                     :pilot-available="admin.config?.database_lab_pilot_available === true" />
             </KeepAlive>
             <template v-if="inDatabaseWorkshop">

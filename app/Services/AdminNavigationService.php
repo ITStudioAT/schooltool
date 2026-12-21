@@ -123,18 +123,11 @@ class AdminNavigationService
             if ($materialsLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('materials', $user->selectedSchool)) {
                 $menu[] = [
                     'title' => 'Materialien',
-                    'icon' => 'mdi-folder-multiple-outline',
-                    'to' => '/admin/materials',
-                    'active_paths' => ['/admin/materials'],
-                    'is_active' => ($materialsLicenceStatus === 'active'),
-                ] + $this->dashboardStatusMeta($materialsLicenceStatus, $materialsModuleStatus, 'Materialien');
-                $menu[] = [
-                    'title' => 'Materialien 2',
                     'icon' => 'mdi-text-box-search-outline',
                     'to' => '/admin/materials-v2',
                     'active_paths' => ['/admin/materials-v2'],
                     'is_active' => ($materialsLicenceStatus === 'active'),
-                ] + $this->dashboardStatusMeta($materialsLicenceStatus, $materialsModuleStatus, 'Materialien 2');
+                ] + $this->dashboardStatusMeta($materialsLicenceStatus, $materialsModuleStatus, 'Materialien');
             }
         }
 
@@ -223,7 +216,6 @@ class AdminNavigationService
             'super_admin' => false,
             'register_system' => false,
             'teaching' => false,
-            'materials' => false,
             'materials_v2' => false,
             'materials_v2_cloud_copy' => false,
             'groups' => false,
@@ -251,7 +243,6 @@ class AdminNavigationService
         $capabilities['super_admin'] = $user->hasAnyRole(['admin', 'super_admin']);
         $capabilities['register_system'] = $this->menuRouteCapability($user, $menuByPath, '/admin/register_system', self::REGISTER_DASHBOARD_ROLES);
         $capabilities['teaching'] = $this->menuRouteCapability($user, $menuByPath, '/admin/teaching', self::TEACHING_DASHBOARD_ROLES);
-        $capabilities['materials'] = $this->menuRouteCapability($user, $menuByPath, '/admin/materials', self::MATERIALS_DASHBOARD_ROLES);
         $capabilities['materials_v2'] = $this->menuRouteCapability($user, $menuByPath, '/admin/materials-v2', self::MATERIALS_DASHBOARD_ROLES);
         $capabilities['materials_v2_cloud_copy'] = $capabilities['materials_v2'] && app(MaterialV2CloudCopy::class)->availableFor($user);
         $capabilities['groups'] = $user->hasRole('super_admin');

@@ -10,7 +10,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-it('renders the admin spa on hard reload for authorized materials users', function () {
+it('serves the current material administration and rejects the retired URLs', function () {
     $school = School::factory()->create();
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $school->id,
@@ -46,13 +46,20 @@ it('renders the admin spa on hard reload for authorized materials users', functi
 
     $this->actingAs($user)
         ->get('/admin/materials')
-        ->assertSuccessful()
-        ->assertViewIs('spa::admin');
+        ->assertNotFound();
+
+    $this->get('/admin/materials/subjects-overview')->assertNotFound();
+    $this->getJson('/api/admin/materials/config')->assertNotFound();
+    $this->postJson('/api/admin/materials/cards')->assertNotFound();
+    $this->getJson('/api/admin/materials/shares')->assertNotFound();
+    $this->getJson('/api/admin/materials/storage-audit')->assertNotFound();
 
     $this->actingAs($user)
         ->get('/admin/materials-v2')
         ->assertSuccessful()
         ->assertViewIs('spa::admin');
+
+    $this->getJson('/api/admin/materials-v2/settings/config')->assertSuccessful();
 });
 
 it('does not expose the document ai diagnostic route', function () {

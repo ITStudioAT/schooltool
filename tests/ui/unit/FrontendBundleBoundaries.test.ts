@@ -176,43 +176,10 @@ describe('frontend bundle boundaries', () => {
         expect(source).not.toContain("import CurriculaPrint from './CurriculaPrint.vue'")
     })
 
-    it('lazy loads inactive materials screens and heavy dialogs', () => {
-        const pageSource = readSource('resources/js/pages/admin/materials/Materials.vue')
-        const overviewSource = readSource(
-            'resources/js/pages/admin/materials/components/views/MaterialsOverviewView.vue',
-        )
+    it('loads material settings only when opened', () => {
+        const pageSource = readSource('resources/js/pages/admin/materialsV2/MaterialsV2.vue')
 
-        for (const view of [
-            'MaterialsFreigabeView',
-            'MaterialsOverviewView',
-            'MaterialsNewView',
-            'MaterialsPermissionsView',
-        ]) {
-            expect(pageSource).toContain(`const ${view} = defineAsyncComponent(() => import(`)
-        }
-
-        expect(overviewSource).not.toContain('vue-filepond')
-        expect(overviewSource).toContain(
-            "const MaterialsCreateInlineForm = defineAsyncComponent(() => import('../forms/MaterialsCreateInlineForm.vue'))",
-        )
-        expect(overviewSource).toContain(
-            "const MaterialDetailDialog = defineAsyncComponent(() => import('../overview/dialogs/MaterialDetailDialog.vue'))",
-        )
-        expect(overviewSource).toContain('<MaterialDetailDialog\n        v-if="detailDialogOpen"')
-
-        for (const component of [
-            'MaterialsOverviewAlphaList',
-            'MaterialsOverviewGrid',
-            'MaterialsOverviewList',
-            'MaterialsSubjectsContentsTree',
-        ]) {
-            expect(overviewSource).toContain(
-                `const ${component} = defineAsyncComponent(() => import('../overview/${component}.vue'))`,
-            )
-            expect(overviewSource).not.toContain(
-                `import ${component} from '../overview/${component}.vue'`,
-            )
-        }
+        expect(pageSource).toContain("const MaterialsSettingsView = defineAsyncComponent(() => import('./components/MaterialsSettingsView.vue'))")
     })
 
     it('loads curriculum PDF features and the PDF worker on demand', () => {
@@ -246,7 +213,6 @@ describe('frontend bundle boundaries', () => {
 
     it('loads the rich text editor separately from feature bundles', () => {
         const editorConsumers = [
-            'resources/js/pages/admin/materials/components/forms/MaterialsCreateInlineForm.vue',
             'resources/js/pages/admin/restaurant/components/Settings.vue',
             'resources/js/pages/admin/restaurant/components/Sepa.vue',
             'resources/js/pages/admin/teaching/overview/components/CourseDates.vue',

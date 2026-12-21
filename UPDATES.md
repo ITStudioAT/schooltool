@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.58.18
+
+- Die fünf V4-Farbschemata sind im gesamten Kopfbereich deutlicher sichtbar. Die Startseite und die Navigation erhalten kräftigere Farbakzente.
+- Die Restaurantverwaltung verwendet das V4-Design in der Übersicht, auf den Unterseiten, in den Einstellungen und im Menüplan-Editor.
+- Die Materialverwaltung ist unter „Materialien“ erreichbar und übernimmt die Einstellungen aus der bisherigen Verwaltung. In der Terminansicht zeigen To-dos ihre Priorität und ihren Erledigt-Status deutlicher.
+- Im Datenbank-Labor sitzt das Schritte-Menü über der Erklärung. Kapitel und Schritte können in V4 animiert wechseln. Zusätzliche JOIN-Beispiele zeigen, wie sich Produkt- und Kategorietabellen verbinden lassen.
+
 ## 3.58.17
 
 - Der Stundenplan in der Unterrichtsübersicht nutzt auch ohne V4 die gesamte verfügbare Breite. So passen alle Wochentage ohne horizontales Scrollen auf ausreichend breite Bildschirme.

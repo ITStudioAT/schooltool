@@ -680,11 +680,12 @@
                 <h2 id="materials-v2-todos-heading" class="materials-v2-reminder-heading">To-dos</h2>
                 <v-skeleton-loader v-if="loading && !todos.length" type="heading" aria-hidden="true" />
                 <p v-else-if="!todos.length" class="materials-v2-reminder-empty">Keine To-dos gefunden.</p>
-                <ul v-else class="materials-v2-todo-list" :style="{ '--materials-v2-area-color': todoAppearance.color }">
+                <ul v-else class="materials-v2-todo-list">
                     <li
                         v-for="todo in todos"
                         :key="todo.id"
                         class="materials-v2-todo"
+                        :data-priority="todo.todo_priority"
                         :class="{ 'materials-v2-todo--completed': todo.todo_completed_at }">
                         <label class="materials-v2-todo-checkbox">
                             <input
@@ -696,7 +697,8 @@
                         </label>
                         <div class="materials-v2-todo-copy">
                             <button type="button" class="materials-v2-todo-title" @click="openEditDialog(todo)">
-                                {{ todo.title }}
+                                <span>{{ todo.title }}</span>
+                                <v-icon icon="mdi-chevron-right" size="18" aria-hidden="true" />
                             </button>
                             <div class="materials-v2-todo-actions">
                                 <MaterialsV2TodoPriority
@@ -709,7 +711,9 @@
                                 <span v-else class="materials-v2-todo-meta">
                                     Priorität {{ todoPriorityLabel(todo.todo_priority) }}
                                 </span>
-                                <span v-if="todo.todo_completed_at || todo.can_edit === false" class="materials-v2-todo-meta">
+                                <span v-if="todo.todo_completed_at || todo.can_edit === false"
+                                    class="materials-v2-todo-meta materials-v2-todo-status">
+                                    <v-icon v-if="todo.todo_completed_at" icon="mdi-check" size="14" aria-hidden="true" />
                                     {{ todo.todo_completed_at ? 'Erledigt' : 'Offen' }}
                                     <span v-if="todo.can_edit === false"> · {{ sourceSchoolName(todo.school_id) }}</span>
                                 </span>
@@ -1629,7 +1633,7 @@
                 <v-card-title>Material löschen?</v-card-title>
                 <v-card-text>
                     <strong>{{ deleteDialog.item?.title }}</strong>
-                    wird aus Materialien 2 entfernt. Die bestehende Materialien-Version bleibt davon unberührt.
+                    wird aus der Materialverwaltung entfernt.
                 </v-card-text>
                 <v-card-actions class="px-6 pb-5">
                     <v-spacer />
@@ -1706,7 +1710,7 @@ const notification = useNotificationStore()
 const route = useRoute()
 const router = useRouter()
 const administrationLocked = ref(false)
-const MaterialsSettingsView = defineAsyncComponent(() => import('@/pages/admin/materials/components/views/MaterialsSettingsView.vue'))
+const MaterialsSettingsView = defineAsyncComponent(() => import('./components/MaterialsSettingsView.vue'))
 const Groups = defineAsyncComponent(() => import('@/pages/admin/groups/Groups.vue'))
 const MaterialCloudCopy = defineAsyncComponent(() => import('./components/MaterialCloudCopy.vue'))
 const canCopyFromCloudways = computed(() => adminStore.config?.capabilities?.materials_v2_cloud_copy === true)
@@ -4399,21 +4403,39 @@ function notify(message, type = 'success') {
 
 .materials-v2-todo-list {
     display: grid;
-    gap: 0.4rem;
+    gap: 0.65rem;
     padding: 0;
     list-style: none;
 }
 
 .materials-v2-todo {
+    --todo-accent: #35658d;
+    --todo-wash: #e8f2fb;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: 44px minmax(0, 1fr);
     align-items: start;
-    column-gap: 0.35rem;
-    padding: 0.45rem 0.6rem 0.45rem 0.25rem;
-    border: 1px solid rgba(var(--v-theme-on-surface), 0.13);
-    border-inline-start: 4px solid var(--materials-v2-area-color);
-    border-radius: 0.55rem;
-    background: rgb(var(--v-theme-surface));
+    column-gap: 0.4rem;
+    padding: 0.55rem 0.8rem 0.75rem 0.35rem;
+    border: 1px solid color-mix(in srgb, var(--todo-accent) 24%, #fff);
+    border-inline-start: 4px solid var(--todo-accent);
+    border-radius: 0.75rem;
+    background: linear-gradient(110deg, var(--todo-wash), #fff 76%);
+    color: #172d3b;
+}
+
+.materials-v2-todo[data-priority='high'] {
+    --todo-accent: #9a570c;
+    --todo-wash: #fff1d9;
+}
+
+.materials-v2-todo[data-priority='very_high'] {
+    --todo-accent: #ad3c43;
+    --todo-wash: #fdebed;
+}
+
+.materials-v2-todo.materials-v2-todo--completed {
+    --todo-accent: #39745b;
+    --todo-wash: #ebf5ee;
 }
 
 .materials-v2-todo-checkbox {
@@ -4424,26 +4446,55 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-todo-checkbox input {
-    width: 1.15rem;
-    height: 1.15rem;
-    accent-color: rgb(var(--v-theme-primary));
+    margin: 0;
+    width: 1.35rem;
+    height: 1.35rem;
+    accent-color: var(--todo-accent);
+    cursor: pointer;
+}
+
+.materials-v2-todo-checkbox input:disabled {
+    cursor: default;
 }
 
 .materials-v2-todo-title {
-    min-height: 38px;
-    max-width: 100%;
-    padding-block: 0.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.3rem 0.25rem 0.3rem 0;
+    border: 0;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: inherit;
     text-align: start;
-    font-weight: 650;
-    line-height: 1.25;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.35;
     overflow-wrap: anywhere;
+    cursor: pointer;
 }
 
-.materials-v2-todo-title:hover {
+.materials-v2-todo-title .v-icon {
+    flex-shrink: 0;
+    color: var(--todo-accent);
+}
+
+.materials-v2-todo-title:hover > span {
     text-decoration: underline;
 }
 
-.materials-v2-todo--completed .materials-v2-todo-title {
+.materials-v2-todo-title:focus-visible,
+.materials-v2-todo-checkbox input:focus-visible {
+    outline: 2px solid var(--todo-accent);
+    outline-offset: 2px;
+}
+
+.materials-v2-todo--completed .materials-v2-todo-title > span {
+    color: #415f50;
     text-decoration: line-through;
 }
 
@@ -4457,6 +4508,14 @@ function notify(message, type = 'success') {
 .materials-v2-todo-meta {
     font-size: 0.75rem;
     overflow-wrap: anywhere;
+}
+
+.materials-v2-todo-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--todo-accent);
+    font-weight: 650;
 }
 
 .materials-v2-area-column {

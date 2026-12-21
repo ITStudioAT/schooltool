@@ -175,7 +175,7 @@ describe('Admin app navigation', () => {
             (AdminNavigationDrawer as any).methods.isMenuItemActive.call(
                 {
                 $route: {
-                    path: '/admin/materials',
+                    path: '/admin/materials-v2',
                 },
                 normalizeAdminPath(path: string) {
                     return path.replace(/\/+$/, '')
@@ -363,7 +363,7 @@ describe('Admin app navigation', () => {
 
     it('switches to a hopper account from the dashboard menu', async () => {
         const switchHopperAccount = vi.fn().mockResolvedValue(true)
-        const nextConfig = { capabilities: { materials: true } }
+        const nextConfig = { capabilities: { materials_v2: true } }
         const loadConfig = vi.fn().mockResolvedValue(nextConfig)
         const nextTick = vi.fn().mockResolvedValue(undefined)
         const redirectToPostHopTarget = vi.fn()
@@ -372,7 +372,7 @@ describe('Admin app navigation', () => {
             {
                 schoolStore: { switchHopperAccount },
                 adminStore: { loadConfig },
-                $route: { fullPath: '/admin/materials?tab=cards' },
+                $route: { fullPath: '/admin/materials-v2?tab=cards' },
                 $nextTick: nextTick,
                 isMenuInteractionDisabled: false,
                 redirectToPostHopTarget,
@@ -383,7 +383,7 @@ describe('Admin app navigation', () => {
         expect(switchHopperAccount).toHaveBeenCalledWith(42)
         expect(loadConfig).toHaveBeenCalledWith({ navigationOnly: true })
         expect(nextTick).not.toHaveBeenCalled()
-        expect(redirectToPostHopTarget).toHaveBeenCalledWith('/admin/materials?tab=cards', nextConfig)
+        expect(redirectToPostHopTarget).toHaveBeenCalledWith('/admin/materials-v2?tab=cards', nextConfig)
     })
 
     it('keeps the current route after hopping when the new account still has access', () => {
@@ -410,17 +410,17 @@ describe('Admin app navigation', () => {
         const result = (AdminApp as any).methods.resolvePostHopTarget.call(
             {
                 $router: {
-                    resolve: vi.fn().mockReturnValue({ path: '/admin/materials' }),
+                    resolve: vi.fn().mockReturnValue({ path: '/admin/materials-v2' }),
                 },
                 adminStore: {
                     config: {
                         capabilities: {
-                            materials: false,
+                            materials_v2: false,
                         },
                     },
                 },
             },
-            '/admin/materials?tab=overview',
+            '/admin/materials-v2?tab=overview',
         )
 
         expect(result).toBe('/admin')

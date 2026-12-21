@@ -235,14 +235,6 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         'tool-licensed:Lehrertool,auth,scope:tool_web_access',
     ])->name('admin.teaching-tools');
 
-    Route::get('/admin/materials/{any?}', function () {
-        return view('spa::admin');
-    })->where('any', '.*')->middleware([
-        'auth:sanctum',
-        'web-allowed:scope:materials_access',
-        'tool-licensed:Materialientool,auth,scope:materials_access',
-    ]);
-
     Route::get('/admin/materials-v2/{any?}', function () {
         return view('spa::admin');
     })->where('any', '.*')->middleware([
@@ -294,7 +286,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
 
     Route::get('/admin/{any?}', function () {
         return view('spa::admin');
-    })->where('any', '.*')->middleware([
+    })->where('any', '(?!materials(?:/|$)).*')->middleware([
         'auth:sanctum',
         'web-allowed:scope:admin_shell_access',
     ]);

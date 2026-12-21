@@ -18,6 +18,8 @@ const moduleSurfaceTitles = {
     aba: 'ABA',
     games: 'Spiele',
     'register-system': 'Anmeldetool',
+    restaurant: 'Restaurant',
+    'restaurant-menu-plan': 'Restaurant · Menüplan',
 }
 
 export function resolveAdminTileSurface(route, showTeachingPreview) {
@@ -36,6 +38,8 @@ export function resolveAdminTileSurface(route, showTeachingPreview) {
     }
     if (path === '/admin/nachhilfe') return 'tutoring'
     if (path === '/admin/register_system' || path === '/admin/register_system/details') return 'register-system'
+    if (path === '/admin/restaurant' || path.startsWith('/admin/restaurant/')) return 'restaurant'
+    if (path === '/admin/menu-plans') return 'restaurant-menu-plan'
     if (path === '/admin/aba' || path.startsWith('/admin/aba/details/')) return 'aba'
     if (path === '/admin/spiele' || path.startsWith('/admin/spiele/')) return 'games'
     if (path === '/admin/students-timetables' || path.startsWith('/admin/students-timetables/')) return 'sepp'
