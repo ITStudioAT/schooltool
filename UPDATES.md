@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.20
+
+- Die aktivierte Admin-Ansicht V4 steht ausschließlich Superadmins zur Verfügung. Andere Konten erhalten die klassische Admin-Ansicht.
+
 ## 3.58.19
 
 - Aktualisiert die JMESPath-Bibliothek auf die sicherheitsbereinigte Version 2.9.4. Dieser Patch enthält auch die Änderungen aus 3.58.18.

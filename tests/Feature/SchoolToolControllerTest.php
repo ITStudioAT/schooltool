@@ -296,23 +296,20 @@ describe('saveModuleStatuses', function () {
         $this->getJson($loadUrl)->assertOk()->assertJsonPath('version_four_features.sepp', false);
         expect($this->schoolTool->fresh()->version_four_features['sepp'])->toBeFalse();
 
-        $v4 = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
+        $v4 = $this->actingAs($this->superAdmin)->getJson('/api/admin/config')->assertOk()
             ->assertJsonPath('admin_tile_navigation_enabled', true)
             ->assertJsonPath('capabilities.students_timetables', true)
             ->assertJsonPath('students_timetables.admin_version', 'v3');
         expect(collect($v4->json('menu'))->firstWhere('to', '/admin/students-timetables')['visible_in_v4'])->toBeFalse();
-        $this->getJson('/api/admin/students-timetables')->assertOk();
-
-        $payload['data']['version_four_features'] = ['admin_design' => false];
-        $this->actingAs($superAdmin)->postJson($saveUrl, $payload)->assertOk();
         $classic = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
             ->assertJsonPath('admin_tile_navigation_enabled', false)
             ->assertJsonPath('capabilities.students_timetables', true);
         expect(collect($classic->json('menu'))->firstWhere('to', '/admin/students-timetables')['is_active'])->toBeTrue();
+        $this->getJson('/api/admin/students-timetables')->assertOk();
 
         $payload['data']['version_four_features'] = ['admin_design' => true, 'sepp' => true];
         $this->actingAs($superAdmin)->postJson($saveUrl, $payload)->assertOk()->assertJsonPath('version_four_features.sepp', true);
-        $enabled = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
+        $enabled = $this->actingAs($this->superAdmin)->getJson('/api/admin/config')->assertOk()
             ->assertJsonPath('admin_tile_navigation_enabled', true);
         expect(collect($enabled->json('menu'))->firstWhere('to', '/admin/students-timetables')['visible_in_v4'])->toBeTrue();
     });

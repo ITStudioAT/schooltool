@@ -68,14 +68,10 @@ async function toggleDesign() {
         const id = schoolToolStore.data?.id
         if (!id) return
 
-        const saved = await schoolToolStore.saveModuleStatuses({
+        await schoolToolStore.saveModuleStatuses({
             id,
             version_four_features: { admin_design: nextEnabled },
         })
-        const savedSetting = schoolToolStore.data?.version_four_features?.admin_design
-        if (saved && adminStore.config && typeof savedSetting === 'boolean') {
-            adminStore.config.admin_tile_navigation_enabled = savedSetting
-        }
     } finally {
         saving.value = false
     }

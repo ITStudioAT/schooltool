@@ -75,11 +75,11 @@ test('returns 403 when an ordinary admin tries to change superadmin visibility',
     $this->getJson('/api/admin/school_tools/load_config')->assertOk()->assertJsonMissingPath('version_four_features');
 })->with(['homepage', 'admin_design']);
 
-test('stores the admin layout independently and applies it across schools without changing navigation access', function () {
+test('applies the enabled admin layout only to super admins without changing navigation access', function (string $role) {
     [$superAdmin, $globalTool] = versionFourFeatureFixture(features: ['homepage' => false]);
-    [$admin, $otherTool] = versionFourFeatureFixture('admin');
+    [$viewer, $otherTool] = versionFourFeatureFixture($role);
 
-    $initial = $this->actingAs($admin)->getJson('/api/admin/config')
+    $initial = $this->actingAs($viewer)->getJson('/api/admin/config')
         ->assertOk()->assertJsonPath('admin_tile_navigation_enabled', false);
 
     foreach ([true, false] as $enabled) {
@@ -91,14 +91,16 @@ test('stores the admin layout independently and applies it across schools withou
             ->assertJsonPath('version_four_features.homepage', false)
             ->assertJsonPath('version_four_visible', false);
 
-        $this->actingAs($admin)->getJson('/api/admin/config')->assertOk()
-            ->assertJsonPath('admin_tile_navigation_enabled', $enabled)
+        $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('admin_tile_navigation_enabled', $enabled);
+
+        $this->actingAs($viewer)->getJson('/api/admin/config')->assertOk()
+            ->assertJsonPath('admin_tile_navigation_enabled', false)
             ->assertJsonPath('menu', $initial->json('menu'))
             ->assertJsonPath('capabilities', $initial->json('capabilities'));
     }
 
     expect($otherTool->fresh()->version_four_features)->toBe([]);
-});
+})->with(['admin', 'teacher']);
 
 test('the tutoring switch controls the dashboard menu and direct page access', function () {
     [$superAdmin, $tool, $year] = versionFourFeatureFixture();

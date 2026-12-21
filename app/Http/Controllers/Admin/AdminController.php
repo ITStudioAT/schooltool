@@ -155,7 +155,9 @@ class AdminController extends Controller
             ])) : null,
             'menu' => $menu,
             'capabilities' => $capabilities,
-            'admin_tile_navigation_enabled' => $capabilities['home'] && $moduleStatuses->versionFourFeatures()['admin_design'],
+            'admin_tile_navigation_enabled' => $capabilities['home']
+                && ! $isImpersonating
+                && $moduleStatuses->canAccessVersionFourFeature($user, 'admin_design'),
             'helpers_features' => [
                 'elections' => $moduleStatuses->canAccessVersionFourFeature($user, 'elections'),
                 'matura' => $moduleStatuses->canAccessVersionFourFeature($user, 'matura'),
