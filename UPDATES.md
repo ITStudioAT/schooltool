@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.23
+
+- Unterricht und Zusatzdienste aus dem zugeschalteten Hopp-Konto haben einen geraden Farbstreifen am linken Kartenrand. Dieser Patch enthält die Änderungen aus 3.58.22.
+
 ## 3.58.22
 
 - In der V4-Unterrichtsübersicht lässt sich der eigene Stundenplan des Abendgymnasiums einblenden. Die Auswahl wird pro Benutzerkonto gespeichert. Unterricht und Zusatzdienste beider Schulen stehen mit Schulkennzeichnung auf derselben Zeitachse.

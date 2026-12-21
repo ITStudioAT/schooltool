@@ -1688,7 +1688,9 @@ export default {
     opacity: 1;
 }
 
-:deep(.timetable-linked-school) {
+.timetable-grid-table :deep(.timetable-linked-school) {
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
     box-shadow: inset 2px 0 rgb(var(--v-theme-primary));
 }
 
