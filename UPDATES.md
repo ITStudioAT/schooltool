@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.24
+
+- In der V4-Unterrichtsübersicht lassen sich mehrere verknüpfte Hopp-Schulen gleichzeitig einblenden. Die Auswahl wird pro Konto im Browser gespeichert. Ein Klick auf eine Unterrichtsstunde wechselt zur zugehörigen Schule und öffnet den Kurs auch dann, wenn der Kontowechsel eine Anmeldung erfordert.
+- Die Curricula-Übersicht in V4 zeigt Titel und Status in kompakten Karten. Bearbeiten und Löschen stehen im Kartenmenü. Die Themenübersicht nutzt auf breiten Flächen zwei Spalten.
+- Themen und Einheiten lassen sich über Ziehgriffe umordnen. Einheitenkarten zeigen Anhangszahl und Leistungsfeststellung. Gespeicherte Notizen sind per Hover und Tastaturfokus auf der Notizenschaltfläche sichtbar.
+
 ## 3.58.23
 
 - Unterricht und Zusatzdienste aus dem zugeschalteten Hopp-Konto haben einen geraden Farbstreifen am linken Kartenrand. Dieser Patch enthält die Änderungen aus 3.58.22.

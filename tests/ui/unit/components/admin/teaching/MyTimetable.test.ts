@@ -1,19 +1,29 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import axios from 'axios'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, mapWritableState, setActivePinia } from 'pinia'
+import { http, HttpResponse } from 'msw'
 import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import MyTimetable from '@/pages/admin/teaching/overview/components/MyTimetable.vue'
 import Teaching from '@/pages/admin/teaching/Teaching.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
+import { index as personalTimetableIndex } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTimetableController'
+import { index as hopperAccountsIndex } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
+import { server } from '../../../../msw/server'
 
 vi.mock('@/pages/admin/teaching/overview/components/PersonalAppointments.vue', () => ({ default: { template: '<div />', methods: { open: vi.fn() } } }))
+
+beforeEach(() => {
+    server.use(http.get(`*${hopperAccountsIndex.url()}`, () => HttpResponse.json({ data: [] })))
+})
 
 afterEach(() => {
     vi.useRealTimers()
@@ -92,6 +102,94 @@ describe('MyTimetable automatic week selection', () => {
         })
         return { courseStore, route, mountTimetable }
     }
+
+    it('shows linked schools only in V4 and opens a course in its linked account', async () => {
+        const { courseStore, mountTimetable } = prepareTimetable('2026-03-04T12:00:00Z')
+        useAdminStore().config.selected_school = { id: 2, long_name: 'Abendgymnasium Salzburg', short_name: 'BFB' } as any
+        courseStore.timetable_view_mode = 'table'
+        const holidays = vi.spyOn(useHolidayStore(), 'indexMine').mockResolvedValue(true)
+        const switchAccount = vi.spyOn(useSchoolStore(), 'switchHopperAccount').mockResolvedValue(true)
+        const accounts = [
+            { school_id: 1, school_label: 'Christian-Doppler-Gymnasium Salzburg' },
+            { school_id: 2, school_label: 'Abendgymnasium Salzburg' },
+            { school_id: 3, school_label: 'Weitere Schule' },
+            { school_id: 4, school_label: 'Schule ohne Unterrichtszugriff' },
+        ]
+        const get = vi.spyOn(axios, 'get').mockImplementation(async (url, options) => {
+            if (url === hopperAccountsIndex.url()) return { data: { data: accounts } }
+            if (url !== personalTimetableIndex.url()) throw new Error(`Unexpected request: ${url}`)
+            const [schoolId] = options?.params?.school_ids
+            expect(options?.params).toEqual({ range: 'schoolyear_overview', school_scope: 'selected', school_ids: [schoolId] })
+            if (schoolId === 4) {
+                throw { response: { status: 422, data: { errors: { school_ids: ['Kein Zugriff auf das Lehrertool.'] } } } }
+            }
+            return { data: { data: [{
+                school_id: schoolId,
+                user_id: 50 + schoolId,
+                school_name: schoolId === 1 ? 'CD-Gym' : 'Weitere Schule',
+                hours: [{ hour: 1, from: '08:00', until: '08:50' }],
+                courses: [{
+                    id: schoolId,
+                    title: schoolId === 1 ? 'Informatik am CD-Gym' : 'Physik an der weiteren Schule',
+                    course_dates: [{ date: '2026-03-06', hours: [1], status: [] }],
+                }],
+                appointments: schoolId === 1 ? [{
+                    id: 42, kind: 'special_assignment', title: 'Sondertermin am CD-Gym',
+                    date: '2026-03-06', starts_at: '09:00', ends_at: '09:50',
+                }] : [],
+            }] } }
+        })
+        let wrapper = mountTimetable()
+        const choices = () => wrapper.get('[aria-label="Verknüpfte Schulen"]').findAll('label')
+        const checkbox = (text: string) => choices().find((label) => label.text().includes(text))!.get('input')
+
+        try {
+            await flushPromises()
+            expect(wrapper.find('[aria-label="Verknüpfte Schulen"]').exists()).toBe(false)
+            expect(get.mock.calls.map(([url]) => url)).not.toContain(hopperAccountsIndex.url())
+            wrapper.unmount()
+            wrapper = mountTimetable(true)
+            await flushPromises()
+            await wrapper.setData({ range: 'week' })
+            expect(choices().map((label) => label.text())).toEqual([
+                'Christian-Doppler-Gymnasium Salzburg einblenden',
+                'Weitere Schule einblenden',
+                'Schule ohne Unterrichtszugriff einblenden',
+            ])
+            expect(get.mock.calls.map(([url]) => url)).not.toContain(personalTimetableIndex.url())
+            await checkbox('Christian-Doppler').setValue(true)
+            await checkbox('Weitere Schule').setValue(true)
+            await checkbox('Schule ohne Unterrichtszugriff').setValue(true)
+            await flushPromises()
+            expect(wrapper.text()).toContain('Informatik am CD-Gym')
+            expect(wrapper.text()).toContain('08:00–08:50')
+            expect(wrapper.text()).toContain('Sondertermin am CD-Gym')
+            expect(wrapper.text()).toContain('Physik an der weiteren Schule')
+            expect(wrapper.text()).toContain('Kein Zugriff auf das Lehrertool.')
+            await wrapper.get('button[aria-label="Informatik am CD-Gym öffnen · Christian-Doppler-Gymnasium Salzburg"]').trigger('click')
+            expect(switchAccount).toHaveBeenCalledExactlyOnceWith(51, { courseId: 1, schoolId: 1 })
+            expect(courseStore.selected_course_id).toBeNull()
+            await checkbox('Christian-Doppler').setValue(false)
+            expect(wrapper.text()).not.toContain('Informatik am CD-Gym')
+            expect(wrapper.text()).not.toContain('Sondertermin am CD-Gym')
+            expect(wrapper.text()).toContain('Physik an der weiteren Schule')
+
+            wrapper.unmount()
+            wrapper = mountTimetable(true)
+            await flushPromises()
+            await wrapper.setData({ range: 'week' })
+            expect((checkbox('Christian-Doppler').element as HTMLInputElement).checked).toBe(false)
+            expect((checkbox('Weitere Schule').element as HTMLInputElement).checked).toBe(true)
+            expect(wrapper.text()).toContain('Physik an der weiteren Schule')
+        } finally {
+            wrapper.unmount()
+            get.mockRestore()
+            switchAccount.mockRestore()
+            holidays.mockRestore()
+            localStorage.clear()
+            sessionStorage.clear()
+        }
+    })
 
     it('distinguishes recorded school holidays from other free days regardless of lessons and personal appointments', async () => {
         const { mountTimetable } = prepareTimetable('2026-03-04T12:00:00Z')

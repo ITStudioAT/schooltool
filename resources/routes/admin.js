@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { consumeHopperTeachingCourse } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import {
     networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
@@ -250,6 +251,14 @@ router.beforeEach(async (to, from, next) => {
     if (config.is_auth !== true) {
         next('/admin/login')
         return
+    }
+
+    if (isAdminHomeRoute(to)) {
+        const destination = consumeHopperTeachingCourse(config)
+        if (destination && config.capabilities?.teaching === true) {
+            next(destination)
+            return
+        }
     }
 
     if (config.capabilities?.[routeAccess.capability] === true) {

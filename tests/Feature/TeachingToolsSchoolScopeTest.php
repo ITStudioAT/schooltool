@@ -234,6 +234,7 @@ test('the linked school overview includes the selected account’s own teaching 
     linkTeachingToolsSchools($active, $linked, $anotherLinked, $unlicensed);
     $this->actingAs($active)->getJson($path($linked))->assertOk()
         ->assertJsonPath('data.*.school_id', [$linked->school_id])
+        ->assertJsonPath('data.*.user_id', [$linked->id])
         ->assertJsonPath('data.0.courses', [])
         ->assertJsonCount(count(TeachingPersonalAppointment::KINDS), 'data.0.appointments')
         ->assertJsonFragment(['title' => 'Eigene Sprechstunde', 'kind' => 'consultation', 'starts_at' => '18:45', 'repeat_until' => '2026-09-29'])

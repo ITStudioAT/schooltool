@@ -57,9 +57,14 @@ function mountCurriculaOverview(store = buildStore()) {
                     'v-dialog': { template: '<div><slot /></div>' },
                     'v-icon': { template: '<i><slot /></i>' },
                     'v-list': { template: '<div><slot /></div>' },
-                    'v-list-item': { template: '<div class="v-list-item" @click="$emit(\'click\', $event)"><slot name="prepend" /><slot /><slot name="append" /></div>' },
+                    'v-list-item': {
+                        props: ['title'],
+                        emits: ['click'],
+                        template: '<div class="v-list-item" @click="$emit(\'click\', $event)"><slot name="prepend" />{{ title }}<slot /><slot name="append" /></div>',
+                    },
                     'v-list-item-subtitle': { template: '<div><slot /></div>' },
                     'v-list-item-title': { template: '<div><slot /></div>' },
+                    'v-menu': { template: '<div><slot name="activator" :props="{}" /><slot /></div>' },
                     'v-pagination': { template: '<div />' },
                     'v-progress-circular': { template: '<div />' },
                     'v-sheet': { template: '<div><slot /></div>' },
@@ -168,7 +173,7 @@ describe('Teaching curricula overview actions', () => {
             fs.readFile('resources/js/pages/admin/teaching/curricula/CurriculaOverview.vue', 'utf8')
         )
 
-        expect(source).toContain('<div class="curricula-overview__item-actions" @click.stop>')
+        expect(source).toContain('<div v-else class="curricula-overview__item-actions" @click.stop>')
         expect(source).toContain('<v-dialog v-model="dialogOpen" max-width="560" persistent>')
     })
 
@@ -187,5 +192,37 @@ describe('Teaching curricula overview actions', () => {
             'In Arbeit',
             'Fertig',
         ])
+    })
+
+    it('opens a V4 curriculum from its row and keeps its edit and delete actions in the menu', async () => {
+        const { wrapper, store } = mountCurriculaOverview()
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            expect(wrapper.findAll('h2').map(heading => heading.text())).toEqual(['Eigene Curricula'])
+            expect(wrapper.get('.curricula-overview__heading-count').text()).toBe('1')
+            const card = wrapper.get('.curricula-overview__own-items > .curricula-overview__item')
+            expect(card.text()).toContain('Deutsch')
+            expect(card.text()).toContain('Lehrplan')
+            expect(card.text()).toContain('In Arbeit')
+            expect(card.find('.curricula-overview__item-actions').exists()).toBe(false)
+
+            await card.get('[aria-label="Aktionen für Deutsch"]').trigger('click')
+            expect(wrapper.emitted('select')).toBeUndefined()
+            const edit = card.findAll('.v-list-item').find(action => action.text() === 'Bearbeiten')!
+            await edit.trigger('click')
+            expect((wrapper.vm as any).editing).toEqual(store.curricula[0])
+            expect(wrapper.emitted('select')).toBeUndefined()
+
+            const remove = card.findAll('.v-list-item').find(action => action.text() === 'Löschen')!
+            await remove.trigger('click')
+            expect((wrapper.vm as any).deleteTarget).toEqual(store.curricula[0])
+            expect(store.destroy).not.toHaveBeenCalled()
+            expect(wrapper.emitted('select')).toBeUndefined()
+
+            await card.trigger('click')
+            expect(wrapper.emitted('select')).toEqual([[store.curricula[0]]])
+        } finally {
+            wrapper.unmount()
+        }
     })
 })

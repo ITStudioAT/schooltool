@@ -1,9 +1,46 @@
 import { mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { describe, expect, it, vi } from 'vitest'
+import { rememberHopperTeachingCourse } from '@/helpers/hopperLogin'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 import router, { resolveAdminRouteAccess, routes } from '../../../../resources/routes/admin.js'
 
 describe('admin routes', () => {
+    it('opens the pending Hopp course on the initial navigation after login', async () => {
+        setActivePinia(createPinia())
+        const store = useAdminStore()
+        const config = {
+            is_auth: true,
+            user: { id: 37 },
+            selected_school: { id: 17 },
+            capabilities: { home: true, teaching: true },
+        }
+        let finishConfigRequest!: () => void
+        const loadConfig = vi.spyOn(store, 'loadConfig').mockImplementation(() => new Promise(resolve => {
+            finishConfigRequest = () => {
+                store.config = config as any
+                resolve(config)
+            }
+        }))
+        rememberHopperTeachingCourse(37, { schoolId: 17, courseId: 18 })
+
+        try {
+            const navigation = router.push('/admin')
+            await vi.waitFor(() => expect(loadConfig).toHaveBeenCalledOnce())
+            expect(router.currentRoute.value.path).toBe('/')
+            finishConfigRequest()
+            await navigation
+            expect(router.currentRoute.value.path).toBe('/admin/teaching')
+            expect(router.currentRoute.value.query).toEqual({ panel: 'table', course: '18' })
+
+            await router.push('/admin')
+            expect(router.currentRoute.value.path).toBe('/admin')
+        } finally {
+            loadConfig.mockRestore()
+            window.sessionStorage.clear()
+        }
+    })
+
     it.each([
         ['/admin/teaching-tools/tests', { section: 'tests' }],
         ['/admin/teaching-tools/tests/networks', { section: 'tests', testPage: 'networks' }],

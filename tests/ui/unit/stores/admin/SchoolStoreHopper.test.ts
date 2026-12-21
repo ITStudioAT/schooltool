@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { consumeHopperLoginHint } from '@/helpers/hopperLogin'
+import { consumeHopperLoginHint, consumeHopperTeachingCourse } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
@@ -62,6 +62,29 @@ it('retains the existing success flow for completed links and fast switches', as
     expect(useNotificationStore().message).toBe('Konto gewechselt.')
     expect(window.location.assign).not.toHaveBeenCalled()
     expect(consumeHopperLoginHint()).toBeNull()
+})
+
+it('opens the selected course after a completed switch', async () => {
+    const post = vi.fn().mockResolvedValue({ status: 204 })
+    vi.stubGlobal('axios', { post })
+
+    expect(await useSchoolStore().switchHopperAccount(37, { schoolId: 17, courseId: 18 })).toBe(true)
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/hopper_accounts/switch', { target_user_id: 37 })
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/admin/teaching?panel=table&course=18')
+})
+
+it.each([
+    { id: 37, schoolId: 17, destination: '/admin/teaching?panel=table&course=18' },
+    { id: 38, schoolId: 17, destination: null },
+    { id: 37, schoolId: 19, destination: null },
+])('resumes the course only for the authenticated target ($id, $schoolId)', async ({ id, schoolId, destination }) => {
+    vi.stubGlobal('axios', { post: vi.fn().mockResolvedValue({ status: 202, data: reauthentication }) })
+
+    expect(await useSchoolStore().switchHopperAccount(37, { schoolId: 17, courseId: 18 })).toBe(false)
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/admin/login')
+    const config = { user: { id }, selected_school: { id: schoolId } }
+    expect(consumeHopperTeachingCourse(config)).toBe(destination)
+    expect(consumeHopperTeachingCourse(config)).toBeNull()
 })
 
 it('discards hints attached to a foreign redirect and opens the local login', async () => {

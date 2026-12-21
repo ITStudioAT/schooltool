@@ -1,19 +1,23 @@
 <template>
     <div class="curricula-overview" :class="{ 'curricula-overview--v4': v4Layout }">
         <v-sheet rounded="xl" class="curricula-overview__toolbar pa-3 mb-3">
+            <div v-if="v4Layout" class="curricula-overview__heading">
+                <h2>Eigene Curricula</h2>
+                <span v-if="meta.total > 0" class="curricula-overview__heading-count">{{ meta.total }}</span>
+            </div>
             <div class="curricula-overview__toolbar-inner">
                 <v-btn
-                    color="success"
+                    :color="v4Layout ? 'primary' : 'success'"
                     variant="flat"
-                    rounded="0"
+                    :rounded="v4Layout ? 'lg' : '0'"
                     prepend-icon="mdi-plus"
                     @click="openCreateDialog">
                     Neues Curriculum
                 </v-btn>
                 <v-btn
-                    color="primary"
-                    variant="flat"
-                    rounded="0"
+                    :color="v4Layout ? undefined : 'primary'"
+                    :variant="v4Layout ? 'outlined' : 'flat'"
+                    :rounded="v4Layout ? 'lg' : '0'"
                     prepend-icon="mdi-import"
                     class="curricula-overview__import-button"
                     @click="openImportDialog">
@@ -24,11 +28,11 @@
 
         <v-row class="ma-0">
             <v-col cols="12" :md="v4Layout ? undefined : '6'" class="pa-0 pb-3" :class="{ 'pr-md-2': !v4Layout }">
-                <v-sheet rounded="xl" class="curricula-overview__list pa-4 h-100">
-                    <div class="curricula-overview__section-header d-flex align-center justify-space-between ga-3 mb-3">
+                <v-sheet rounded="xl" class="curricula-overview__list curricula-overview__own-list pa-4 h-100">
+                    <div v-if="!v4Layout" class="curricula-overview__section-header d-flex align-center justify-space-between ga-3 mb-3">
                         <div>
                             <div class="text-subtitle-1 font-weight-bold">Eigene Curricula</div>
-                            <div v-if="!v4Layout" class="text-caption curricula-overview__muted">Deine persönlichen Curricula für den Unterricht.</div>
+                            <div class="text-caption curricula-overview__muted">Deine persönlichen Curricula für den Unterricht.</div>
                         </div>
                     </div>
 
@@ -41,7 +45,7 @@
                         <div class="text-body-2 font-weight-medium">Noch keine Curricula vorhanden.</div>
                         <div class="text-caption">Lege ein erstes Curriculum an.</div>
                     </div>
-                    <v-list v-else bg-color="transparent" density="compact" class="curricula-overview__items py-0">
+                    <v-list v-else bg-color="transparent" density="compact" class="curricula-overview__items curricula-overview__own-items py-0">
                         <v-list-item
                             v-for="curriculum in curricula"
                             :key="curriculum.id"
@@ -66,11 +70,35 @@
                                     </v-chip>
                                 </div>
                             </v-list-item-title>
-                            <v-list-item-subtitle class="text-caption">
-                                <span v-if="curriculum.description">{{ curriculum.description }}</span>
+                            <v-list-item-subtitle v-if="curriculum.description" class="text-caption">
+                                {{ curriculum.description }}
                             </v-list-item-subtitle>
                             <template #append>
-                                <div class="curricula-overview__item-actions" @click.stop>
+                                <v-menu v-if="v4Layout" location="bottom end">
+                                    <template #activator="{ props: menuProps }">
+                                        <v-btn
+                                            v-bind="menuProps"
+                                            icon="mdi-dots-horizontal"
+                                            variant="text"
+                                            rounded="lg"
+                                            size="small"
+                                            class="curricula-overview__menu-button"
+                                            :aria-label="`Aktionen für ${curriculum.title}`"
+                                            @click.stop />
+                                    </template>
+                                    <v-list density="compact">
+                                        <v-list-item
+                                            prepend-icon="mdi-pencil-outline"
+                                            title="Bearbeiten"
+                                            @click.stop="openEditDialog(curriculum)" />
+                                        <v-list-item
+                                            prepend-icon="mdi-delete-outline"
+                                            title="Löschen"
+                                            base-color="error"
+                                            @click.stop="askDelete(curriculum)" />
+                                    </v-list>
+                                </v-menu>
+                                <div v-else class="curricula-overview__item-actions" @click.stop>
                                     <v-btn
                                         icon="mdi-pencil-outline"
                                         rounded="0"
@@ -102,8 +130,8 @@
                             @update:modelValue="changePage" />
                     </div>
 
-                    <div v-if="meta.total > 0" class="curricula-overview__total text-caption text-center mt-2">
-                        {{ meta.total }} Curriculum{{ meta.total === 1 ? '' : 'a' }} insgesamt
+                    <div v-if="!v4Layout && meta.total > 0" class="curricula-overview__total text-caption text-center mt-2">
+                        {{ meta.total }} {{ meta.total === 1 ? 'Curriculum' : 'Curricula' }} insgesamt
                     </div>
                 </v-sheet>
             </v-col>
@@ -836,7 +864,8 @@ export default {
 .curricula-overview__import-entry { display: contents; }
 
 .curricula-overview--v4 {
-    max-width: none;
+    max-width: 74rem;
+    margin-inline: auto;
 }
 
 .curricula-overview--v4 :is(.curricula-overview__toolbar, .curricula-overview__list) {
@@ -852,6 +881,51 @@ export default {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
     gap: 10px;
     align-items: stretch;
+}
+
+.curricula-overview--v4 .curricula-overview__toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    padding-block: 8px !important;
+}
+
+.curricula-overview__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.curricula-overview__heading h2 {
+    font-size: 1.3rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.curricula-overview__heading-count {
+    min-width: 1.65rem;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+    text-align: center;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.curricula-overview--v4 .curricula-overview__import-button {
+    color: var(--v4-teaching-ink);
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+}
+
+.curricula-overview--v4 .curricula-overview__own-list { padding-block-start: 0 !important; }
+.curricula-overview--v4 .curricula-overview__own-items {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+    gap: 8px 12px;
 }
 
 .curricula-overview--v4 .curricula-overview__import-entry {
@@ -913,6 +987,32 @@ export default {
     justify-self: end;
 }
 
+.curricula-overview--v4 .curricula-overview__own-items > .curricula-overview__item {
+    grid-template-areas: 'prepend content append' !important;
+    grid-template-columns: auto minmax(0, 1fr) auto !important;
+    align-items: center;
+    min-height: 64px;
+    border-radius: 11px;
+}
+
+.curricula-overview--v4 .curricula-overview__own-items .curricula-overview__item-title > span:first-child {
+    font-size: 1rem;
+    font-weight: 650;
+}
+
+.curricula-overview--v4 .curricula-overview__own-items :deep(.v-list-item__prepend) {
+    align-self: center;
+    margin-inline-end: 10px;
+}
+
+.curricula-overview--v4 .curricula-overview__own-items :deep(.v-list-item__append) {
+    width: auto;
+    margin-inline-start: 6px;
+    padding: 0;
+}
+
+.curricula-overview--v4 .curricula-overview__menu-button { color: var(--v4-muted); }
+
 @media (max-width: 599px) {
     .curricula-overview--v4 .curricula-overview__items { grid-template-columns: minmax(0, 1fr); }
 }
@@ -923,6 +1023,13 @@ export default {
         min-height: 44px;
         width: 100%;
     }
+
+    .curricula-overview--v4 .curricula-overview__toolbar-inner {
+        justify-content: flex-start;
+        gap: 6px;
+    }
+
+    .curricula-overview--v4 .curricula-overview__toolbar-inner :deep(.v-btn) { width: auto; }
 
     .curricula-overview__section-header {
         align-items: stretch !important;

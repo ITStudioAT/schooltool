@@ -60,15 +60,18 @@
                         color="primary"
                         prepend-icon="mdi-calendar-plus"
                         @click="$refs.personalAppointments.open()">Termin hinzufügen</v-btn>
-                    <label v-if="eveningSchoolContext" class="timetable-evening-toggle">
-                        <input :checked="showEveningSchool" :disabled="savingEveningSchoolPreference" type="checkbox" @change="saveEveningSchoolPreference">
-                        Abendgymnasium einblenden
-                    </label>
+                    <div v-if="linkedSchools.length" class="timetable-linked-school-options" role="group" aria-label="Verknüpfte Schulen">
+                        <label v-for="school in linkedSchools" :key="school.id" class="timetable-linked-school-toggle">
+                            <input :checked="school.show" type="checkbox" @change="toggleLinkedSchool(school, $event.target.checked)">
+                            {{ school.label }} einblenden
+                        </label>
+                    </div>
                 </div>
 
                 <div v-if="appointmentLoadError" class="text-caption text-warning" role="status">{{ appointmentLoadError }}</div>
-                <div v-if="showEveningSchool && eveningSchoolContext && eveningSchoolMessage" role="status" class="text-body-2 text-medium-emphasis">
-                    {{ eveningSchoolMessage }}
+                <div v-if="linkedSchoolListError" role="status" class="text-body-2 text-medium-emphasis">{{ linkedSchoolListError }}</div>
+                <div v-for="school in linkedSchoolsWithMessages" :key="school.id" role="status" class="text-body-2 text-medium-emphasis">
+                    {{ school.label }} · {{ school.message }}
                 </div>
                 <!-- List View -->
                 <v-card v-if="activeViewMode === 'list'" variant="outlined" class="mt-2">
@@ -181,20 +184,24 @@
                                                         :school="entry.appointment.linkedSchool || activeSchoolLabel" :read-only="Boolean(entry.appointment.linkedSchool)"
                                                         :class="{ 'timetable-linked-school': entry.appointment.linkedSchool }"
                                                         @edit="$refs.personalAppointments.open($event)" />
-                                                    <article v-else-if="entry.evening" class="timetable-grid-item timetable-evening-lesson timetable-linked-school"
-                                                        :class="{ 'timetable-item--free': entry.cancelled, 'timetable-item--exam': entry.exam }">
-                                                        <div class="timetable-card-labels">
-                                                            <span class="timetable-school-label" :title="EVENING_SCHOOL_NAME">{{ entry.school }}</span>
+                                                    <button v-else-if="entry.linkedSchool" type="button" class="timetable-grid-item timetable-linked-lesson timetable-linked-school"
+                                                        :class="{ 'timetable-item--free': entry.cancelled, 'timetable-item--exam': entry.exam }"
+                                                        :aria-label="`${entry.title} öffnen · ${entry.schoolTitle}`"
+                                                        :title="`Zu ${entry.schoolTitle} wechseln und Kurs öffnen`"
+                                                        :disabled="switchingLinkedCourse || action !== '' || !entry.userId"
+                                                        @click="openLinkedCourse(entry)">
+                                                        <span class="timetable-card-labels">
+                                                            <span class="timetable-school-label" :title="entry.schoolTitle">{{ entry.school }}</span>
                                                             <span v-if="entry.cancelled" class="timetable-cancelled-label">Entfallen</span>
-                                                        </div>
-                                                        <div class="timetable-card-header">
-                                                            <div class="timetable-card-heading">
-                                                                <div class="timetable-grid-course">{{ entry.title }}</div>
-                                                            </div>
-                                                        </div>
+                                                        </span>
+                                                        <span class="timetable-card-header">
+                                                            <span class="timetable-card-heading">
+                                                                <span class="timetable-grid-course">{{ entry.title }}</span>
+                                                            </span>
+                                                        </span>
                                                         <span class="timetable-grid-class">{{ entry.time ? `${entry.time.from}–${entry.time.until}` : `${entry.hours[0]}. Std.` }}</span>
                                                         <span v-if="entry.exam && !entry.cancelled">Prüfung</span>
-                                                    </article>
+                                                    </button>
                                                     <TimetableLessonCard v-else :item="entry.item" :cancelled="hasFreeStatus(entry.item, entry.hours[0])"
                                                         :curriculum-enabled="config?.user?.teaching_curricula_enabled !== false"
                                                         :time-label="entry.time ? `${entry.time.from}–${entry.time.until}` : `${entry.hours[0]}. Std.`"
@@ -299,11 +306,11 @@ import { index as personalTimetableIndex } from '@/actions/App/Http/Controllers/
 import { index as hopperAccountsIndex } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
 import { mapState, mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
-import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalAppointments from './PersonalAppointments.vue'
@@ -412,7 +419,7 @@ export default {
 
     beforeUnmount() {
         clearInterval(this.nowTimer)
-        this.eveningSchoolRequest?.abort()
+        this.clearLinkedSchools()
         this.timetableDisposed = true
         window.removeEventListener('scroll', this.persistTimetableView, true)
         window.removeEventListener('pagehide', this.persistTimetableView)
@@ -420,7 +427,6 @@ export default {
 
     data() {
         return {
-            EVENING_SCHOOL_NAME,
             RANGE_TODAY,
             RANGE_WEEK,
             RANGE_NEXT_WEEK,
@@ -437,10 +443,10 @@ export default {
             nowTimer: null,
             appointmentDefinitions: [],
             appointmentLoadError: '',
-            savingEveningSchoolPreference: false,
-            eveningSchoolRequest: null,
-            eveningSchoolSchedule: [],
-            eveningSchoolMessage: '',
+            linkedSchoolsRequest: null,
+            linkedSchoolListError: '',
+            linkedSchools: [],
+            switchingLinkedCourse: false,
         }
     },
 
@@ -450,23 +456,25 @@ export default {
             if (school?.short_name === 'BFB' || school?.long_name === EVENING_SCHOOL_NAME) return 'Abendgymnasium'
             return school?.short_name || school?.long_name
         },
-        eveningSchoolContext() {
-            const school = this.config?.selected_school
+        linkedSchoolPreferenceScope() {
+            const schoolId = this.config?.selected_school?.id
             const userId = this.config?.user?.id
-            if (!this.v4Timetable || !school?.id || !userId || school.long_name === EVENING_SCHOOL_NAME || school.short_name === 'BFB') return ''
-            return `${userId}:${school.id}:${this.config?.selected_schoolyear?.id ?? ''}`
+            return userId && schoolId ? `${userId}:${schoolId}` : ''
         },
-        showEveningSchool() {
-            return Boolean(this.eveningSchoolContext) && this.config?.user?.teaching_show_evening_school === true
+        linkedSchoolContext() {
+            if (!this.v4Timetable || !this.linkedSchoolPreferenceScope) return ''
+            return `${this.linkedSchoolPreferenceScope}:${this.config?.selected_schoolyear?.id ?? ''}`
         },
-        selectedEveningSchoolContext() {
-            return this.showEveningSchool ? this.eveningSchoolContext : ''
+        linkedSchoolsWithMessages() {
+            return this.linkedSchools.filter((school) => school.show && school.message)
         },
-        eveningLessonsByDay() {
+        linkedSchoolSchedules() {
+            return this.linkedSchools.flatMap((school) => school.show ? school.schedules : [])
+        },
+        linkedLessonsByDay() {
             const days = new Map()
-            if (!this.showEveningSchool || !this.eveningSchoolContext) return days
 
-            for (const schedule of this.eveningSchoolSchedule) {
+            for (const schedule of this.linkedSchoolSchedules) {
                 const periods = new Map(schedule.hours.map((period) => [Number(period.hour), period]))
                 const holidayDates = new Set(schedule.holiday_dates || [])
                 for (const course of schedule.courses) {
@@ -488,10 +496,14 @@ export default {
                         const blocks = timetableLessonBlocks(group.hours, (hour) => periods.get(hour), () => groupKey)
                         for (const block of blocks) {
                             lessons.push({
-                                key: `evening-${schedule.school_id}-${course.id}-${groupKey}-${block.hours[0]}`,
+                                key: `linked-${schedule.school_id}-${course.id}-${groupKey}-${block.hours[0]}`,
                                 title: course.title,
+                                courseId: Number(course.id),
+                                schoolId: Number(schedule.school_id),
+                                userId: Number(schedule.user_id),
                                 school: schedule.schoolLabel,
-                                evening: true,
+                                schoolTitle: schedule.schoolTitle,
+                                linkedSchool: true,
                                 time: block.time,
                                 hours: block.hours,
                                 cancelled: group.cancelled,
@@ -506,7 +518,7 @@ export default {
         },
         combinedTimetable() {
             if (!this.v4Timetable || (!this.linkedAppointmentOccurrences.length
-                && !this.tableWeekDays.some((day) => this.eveningLessonsByDay.has(this.normalizeDateToString(day))))) return null
+                && !this.tableWeekDays.some((day) => this.linkedLessonsByDay.has(this.normalizeDateToString(day))))) return null
 
             const days = this.tableWeekDays.map((day) => {
                 const date = this.normalizeDateToString(day)
@@ -515,7 +527,7 @@ export default {
                     label: `${this.formatDayOfWeek(day)} ${this.formatDayDate(day)}`,
                     free: this.isFreeCalendarDay(day),
                     holiday: this.isRecordedHoliday(day) && this.isFreeCalendarDay(day),
-                    entries: [...(this.eveningLessonsByDay.get(date) || [])],
+                    entries: [...(this.linkedLessonsByDay.get(date) || [])],
                 }
             })
             const entriesByDay = new Map(days.map((day) => [day.date, day.entries]))
@@ -533,11 +545,11 @@ export default {
             }
             return timetableTimeGrid(days)
         },
-        eveningSchoolDates() {
-            return [...this.eveningLessonsByDay.keys()].sort().map((date) => ({
+        linkedLessonDates() {
+            return [...this.linkedLessonsByDay.keys()].sort().map((date) => ({
                 date,
                 dateObj: parseLocalDate(date),
-                hasTeaching: this.eveningLessonsByDay.get(date).some((lesson) => !lesson.cancelled),
+                hasTeaching: this.linkedLessonsByDay.get(date).some((lesson) => !lesson.cancelled),
             }))
         },
         personalAppointmentOccurrences() {
@@ -552,8 +564,7 @@ export default {
                 .map((item) => ({ date: item.date, cancelled: this.hasFreeStatus(item) })))
         },
         linkedAppointmentDefinitions() {
-            if (!this.showEveningSchool) return []
-            return this.eveningSchoolSchedule.flatMap((schedule) => {
+            return this.linkedSchoolSchedules.flatMap((schedule) => {
                 const lessons = schedule.courses.flatMap((course) => course.course_dates)
                     .filter((date) => courseDateHours(date).length)
                     .map((date) => ({ date: date.date, cancelled: !activeCourseDateHours(date).length }))
@@ -691,8 +702,8 @@ export default {
         highlightedTeachingDate() {
             const today = parseLocalDate(this.viennaNow.date)
             const active = this.timetableItems.find((item) => !this.hasFreeStatus(item) && item.dateObj >= today)?.date
-            const evening = this.eveningSchoolDates?.find((item) => item.hasTeaching && item.dateObj >= today)?.date
-            return evening && (!active || evening < active) ? evening : active || null
+            const linked = this.linkedLessonDates?.find((item) => item.hasTeaching && item.dateObj >= today)?.date
+            return linked && (!active || linked < active) ? linked : active || null
         },
         schoolHolidayDates() {
             return new Set((this.my_holidays || []).filter((holiday) => holiday.scope === 'school')
@@ -789,7 +800,7 @@ export default {
                 if (!this.semesterMeta.sem2Start) return false
                 return this.selectedSemesterNumber > 1
             }
-            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.eveningSchoolDates || [])].sort((left, right) => left.dateObj - right.dateObj)
+            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.linkedLessonDates || [])].sort((left, right) => left.dateObj - right.dateObj)
             if (!items.length) return false
             const [from] = this.currentRangeBounds()
             if (!from) return false
@@ -802,7 +813,7 @@ export default {
                 if (!this.semesterMeta.sem2Start) return false
                 return this.selectedSemesterNumber < 2
             }
-            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.eveningSchoolDates || [])].sort((left, right) => left.dateObj - right.dateObj)
+            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.linkedLessonDates || [])].sort((left, right) => left.dateObj - right.dateObj)
             if (!items.length) return false
             const [, until] = this.currentRangeBounds()
             if (!until) return false
@@ -825,7 +836,7 @@ export default {
             while (cur <= until) {
                 const dayOfWeek = cur.getDay()
                 const date = this.normalizeDateToString(cur)
-                if ((dayOfWeek >= 1 && dayOfWeek <= 5) || this.eveningLessonsByDay?.has(date)
+                if ((dayOfWeek >= 1 && dayOfWeek <= 5) || this.linkedLessonsByDay?.has(date)
                     || this.linkedAppointmentOccurrences?.some((appointment) => appointment.occurrenceDate === date)
                     || (this.personalAppointmentOccurrences || []).some((appointment) => appointment.occurrenceDate === date)) {
                     days.push(new Date(cur))
@@ -879,10 +890,10 @@ export default {
     },
 
     watch: {
-        selectedEveningSchoolContext: {
+        linkedSchoolContext: {
             handler(context) {
-                this.clearEveningSchool()
-                if (context) this.loadEveningSchool()
+                this.clearLinkedSchools()
+                if (context) this.loadLinkedSchools()
             },
             immediate: true,
             flush: 'sync',
@@ -899,55 +910,91 @@ export default {
     },
 
     methods: {
-        async saveEveningSchoolPreference(event) {
-            const checkbox = event.target
-            this.savingEveningSchoolPreference = true
+        linkedSchoolPreferenceKey(schoolId) {
+            return `teaching:linked-timetable:${this.linkedSchoolPreferenceScope}:${schoolId}`
+        },
+        linkedSchoolPreference(schoolId, label) {
+            let stored = null
             try {
-                const saved = await useTeachingStore().saveSettings({ teaching_show_evening_school: checkbox.checked }, { notifySuccess: false })
-                if (!saved) checkbox.checked = this.showEveningSchool
-            } finally {
-                this.savingEveningSchoolPreference = false
+                stored = localStorage.getItem(this.linkedSchoolPreferenceKey(schoolId))
+            } catch {
+                // Browser storage can be disabled.
+            }
+            return stored === null
+                ? label === EVENING_SCHOOL_NAME && this.config?.user?.teaching_show_evening_school === true
+                : stored === 'true'
+        },
+        toggleLinkedSchool(school, show) {
+            school.show = show
+            try {
+                localStorage.setItem(this.linkedSchoolPreferenceKey(school.id), String(show))
+            } catch {
+                // The selection still applies until the timetable is closed.
+            }
+            if (show) {
+                this.loadLinkedSchoolSchedule(school)
+            } else {
+                school.request?.abort()
+                school.request = null
+                school.schedules = []
+                school.message = ''
             }
         },
-        clearEveningSchool() {
-            this.eveningSchoolRequest?.abort()
-            this.eveningSchoolRequest = null
-            this.eveningSchoolSchedule = []
-            this.eveningSchoolMessage = ''
+        clearLinkedSchools() {
+            this.linkedSchoolsRequest?.abort()
+            this.linkedSchoolsRequest = null
+            for (const school of this.linkedSchools) school.request?.abort()
+            this.linkedSchools = []
+            this.linkedSchoolListError = ''
         },
-        async loadEveningSchool() {
+        async loadLinkedSchools() {
             const request = new AbortController()
-            this.eveningSchoolRequest = request
-            this.eveningSchoolMessage = 'Abendgymnasium wird geladen …'
+            this.linkedSchoolsRequest = request
             try {
                 const { data: accounts } = await axios.get(hopperAccountsIndex.url(), { signal: request.signal })
                 if (request.signal.aborted) return
-                const school = accounts.data.find((account) => account.school_label === EVENING_SCHOOL_NAME
-                    && Number(account.school_id) !== Number(this.config.selected_school.id))
-                if (!school) {
-                    this.eveningSchoolMessage = 'Für das Abendgymnasium ist kein verknüpftes Hopp-Konto verfügbar.'
-                    return
+                const activeSchoolId = Number(this.config.selected_school.id)
+                const schools = new Map()
+                for (const account of accounts.data) {
+                    const id = Number(account.school_id)
+                    if (!id || id === activeSchoolId || schools.has(id)) continue
+                    const label = account.school_label
+                    schools.set(id, { id, label, show: this.linkedSchoolPreference(id, label), schedules: [], message: '', request: null })
                 }
-
+                this.linkedSchools = [...schools.values()]
+                for (const school of this.linkedSchools) {
+                    if (school.show) this.loadLinkedSchoolSchedule(school)
+                }
+            } catch {
+                if (!request.signal.aborted) this.linkedSchoolListError = 'Die verknüpften Hopp-Schulen konnten nicht geladen werden.'
+            } finally {
+                if (this.linkedSchoolsRequest === request) this.linkedSchoolsRequest = null
+            }
+        },
+        async loadLinkedSchoolSchedule(school) {
+            const request = new AbortController()
+            school.request = request
+            school.message = 'Stundenplan wird geladen …'
+            try {
                 const { data: timetable } = await axios.get(personalTimetableIndex.url(), {
                     signal: request.signal,
-                    params: { range: 'schoolyear_overview', school_scope: 'selected', school_ids: [school.school_id] },
+                    params: { range: 'schoolyear_overview', school_scope: 'selected', school_ids: [school.id] },
                 })
                 if (request.signal.aborted) return
-                this.eveningSchoolSchedule = timetable.data.filter((schedule) => Number(schedule.school_id) === Number(school.school_id))
-                    .map((schedule) => ({ ...schedule, schoolLabel: 'Abendgymnasium' }))
-                this.eveningSchoolMessage = this.eveningSchoolSchedule.length ? '' : 'Der Stundenplan des Abendgymnasiums ist für dieses Konto derzeit nicht verfügbar.'
+                school.schedules = timetable.data.filter((schedule) => Number(schedule.school_id) === school.id)
+                    .map((schedule) => ({ ...schedule, schoolLabel: schedule.school_name || school.label, schoolTitle: school.label }))
+                school.message = school.schedules.length ? '' : 'Stundenplan derzeit nicht verfügbar.'
             } catch (error) {
                 if (request.signal.aborted) return
                 if (error.response?.status === 401 || error.response?.data?.code === 'linked_timetable_confirmation_required') {
-                    this.eveningSchoolMessage = 'Die aktuelle Anmeldung konnte nicht bestätigt werden. Bitte melde dich erneut bei Schooltool an.'
+                    school.message = 'Die aktuelle Anmeldung konnte nicht bestätigt werden. Bitte melde dich erneut bei Schooltool an.'
                 } else if (error.response?.status === 422) {
-                    this.eveningSchoolMessage = error.response.data?.errors?.school_ids?.[0] || 'Der Stundenplan des Abendgymnasiums konnte nicht geladen werden.'
+                    school.message = error.response.data?.errors?.school_ids?.[0] || 'Stundenplan konnte nicht geladen werden.'
                 } else {
-                    this.eveningSchoolMessage = 'Der Stundenplan des Abendgymnasiums konnte nicht geladen werden.'
+                    school.message = 'Stundenplan konnte nicht geladen werden.'
                 }
             } finally {
-                if (this.eveningSchoolRequest === request) this.eveningSchoolRequest = null
+                if (school.request === request) school.request = null
             }
         },
         isAllowedRange(range) {
@@ -1121,9 +1168,9 @@ export default {
                 .filter((item) => !this.hasFreeStatus(item))
                 .map((item) => item?.dateObj)
                 .find((date) => date instanceof Date && !isNaN(date.getTime()) && date > currentWeekEnd)
-            const nextEveningCourseDate = this.eveningSchoolDates?.find((item) => item.hasTeaching && item.dateObj > currentWeekEnd)?.dateObj
-            const nextCourseDate = nextEveningCourseDate && (!nextActiveCourseDate || nextEveningCourseDate < nextActiveCourseDate)
-                ? nextEveningCourseDate : nextActiveCourseDate
+            const nextLinkedCourseDate = this.linkedLessonDates?.find((item) => item.hasTeaching && item.dateObj > currentWeekEnd)?.dateObj
+            const nextCourseDate = nextLinkedCourseDate && (!nextActiveCourseDate || nextLinkedCourseDate < nextActiveCourseDate)
+                ? nextLinkedCourseDate : nextActiveCourseDate
 
             const activeAppointments = (this.appointmentDefinitions || []).map((appointment) => ({ ...appointment, cancelledDates: this.cancelledActiveAppointmentDates }))
             const appointments = [...activeAppointments, ...(this.linkedAppointmentDefinitions || [])]
@@ -1198,6 +1245,15 @@ export default {
                 .map((line) => `<p>${line || '<br>'}</p>`)
                 .join('')
         },
+        async openLinkedCourse(lesson) {
+            if (!this.v4Timetable || this.switchingLinkedCourse || this.action !== '' || !lesson.userId) return
+            this.switchingLinkedCourse = true
+            try {
+                await useSchoolStore().switchHopperAccount(lesson.userId, { courseId: lesson.courseId, schoolId: lesson.schoolId })
+            } finally {
+                this.switchingLinkedCourse = false
+            }
+        },
         openCourse(item) {
             const courseId = item?.courseId
             if (!courseId) return
@@ -1263,10 +1319,10 @@ export default {
         },
         isFreeCalendarDay(day) {
             const date = this.normalizeDateToString(day)
-            const hasEveningTeaching = this.eveningLessonsByDay.get(date)?.some((lesson) => !lesson.cancelled)
+            const hasLinkedTeaching = this.linkedLessonsByDay.get(date)?.some((lesson) => !lesson.cancelled)
             const hasLinkedDuty = this.linkedAppointmentOccurrences.some((appointment) => appointment.occurrenceDate === date
                 && !appointment.cancelled && appointment.kind !== 'special_assignment')
-            return !hasEveningTeaching && !hasLinkedDuty && this.isFreeTeachingDay(day)
+            return !hasLinkedTeaching && !hasLinkedDuty && this.isFreeTeachingDay(day)
         },
         isRecordedHoliday(day) {
             return this.recordedHolidayDates.has(this.normalizeDateToString(day))
@@ -1510,9 +1566,13 @@ export default {
 .timetable-v4-controls > .timetable-range-toggle { justify-self: start; max-width: 100%; }
 .timetable-v4-controls > .timetable-date-navigation { justify-self: center; min-width: 0; }
 .timetable-v4-controls > .teaching-v4-action { justify-self: end; }
-.timetable-v4-controls > .timetable-evening-toggle {
+.timetable-linked-school-options {
     grid-column: 1 / -1;
-    justify-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+}
+.timetable-linked-school-toggle {
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -1520,7 +1580,7 @@ export default {
     cursor: pointer;
     font-size: 0.875rem;
 }
-.timetable-evening-toggle input {
+.timetable-linked-school-toggle input {
     width: 16px;
     height: 16px;
     accent-color: rgb(var(--v-theme-primary));
@@ -1681,11 +1741,21 @@ export default {
     vertical-align: top;
 }
 
-.timetable-grid-item.timetable-evening-lesson {
+.timetable-grid-item.timetable-linked-lesson {
     background: rgba(var(--v-theme-primary), 0.13);
-    cursor: default;
+    cursor: pointer;
     font-size: 0.72rem;
     opacity: 1;
+    text-align: start;
+}
+
+.timetable-linked-lesson:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
+}
+
+.timetable-linked-lesson:disabled {
+    cursor: default;
 }
 
 .timetable-grid-table :deep(.timetable-linked-school) {

@@ -140,18 +140,31 @@
                             @click="documentsDialogOpen = true">
                             Anhänge ({{ documents.length }})
                         </v-btn>
-                        <v-btn
-                            ref="notesButton"
-                            size="small"
-                            variant="tonal"
-                            color="primary"
-                            prepend-icon="mdi-note-text-outline"
-                            class="text-none curriculum-detail__notes-button"
-                            aria-haspopup="dialog"
-                            :disabled="isPageActionLocked"
-                            @click="notesDialogOpen = true">
-                            Notizen
-                        </v-btn>
+                        <v-tooltip
+                            :disabled="!canPreviewSavedNotes"
+                            location="bottom"
+                            :max-width="420"
+                            :open-delay="180"
+                            :close-delay="150"
+                            interactive
+                            open-on-focus>
+                            <template #activator="{ props: notesActivatorProps }">
+                                <v-btn
+                                    v-bind="canPreviewSavedNotes ? notesActivatorProps : {}"
+                                    ref="notesButton"
+                                    size="small"
+                                    variant="tonal"
+                                    color="primary"
+                                    prepend-icon="mdi-note-text-outline"
+                                    class="text-none curriculum-detail__notes-button"
+                                    aria-haspopup="dialog"
+                                    :disabled="isPageActionLocked"
+                                    @click="notesDialogOpen = true">
+                                    Notizen
+                                </v-btn>
+                            </template>
+                            <div class="curriculum-detail__notes-preview">{{ savedNotesPreview }}</div>
+                        </v-tooltip>
                         <v-btn
                             v-if="isCurriculumEmpty"
                             size="small"
@@ -268,21 +281,24 @@
                             </div>
                         </div>
 
-                        <div class="curriculum-detail__preview" :class="{ 'curriculum-detail__preview--units': selectedTopic }">
+                        <div class="curriculum-detail__preview"
+                            :class="selectedTopic ? 'curriculum-detail__preview--units' : 'curriculum-detail__preview--topics'">
                             <section v-if="selectedTopic" class="curriculum-detail__unit-section">
-                                <v-btn
-                                    variant="text"
-                                    color="primary"
-                                    size="small"
-                                    prepend-icon="mdi-arrow-left"
-                                    class="text-none curriculum-detail__back-to-topics"
-                                    :disabled="topicSaving || isPageActionLocked"
-                                    @click="backToTopics">
-                                    Zurück zu den Themen
-                                </v-btn>
-                                <h4 ref="openedTopicTitle" tabindex="-1" class="curriculum-detail__unit-section-title">
-                                    {{ selectedTopicIndex + 1 }}. {{ selectedTopic.title }}
-                                </h4>
+                                <div class="curriculum-detail__unit-section-header">
+                                    <v-btn
+                                        variant="text"
+                                        color="primary"
+                                        size="small"
+                                        prepend-icon="mdi-arrow-left"
+                                        class="text-none curriculum-detail__back-to-topics"
+                                        :disabled="topicSaving || isPageActionLocked"
+                                        @click="backToTopics">
+                                        Zurück zu den Themen
+                                    </v-btn>
+                                    <h4 ref="openedTopicTitle" tabindex="-1" class="curriculum-detail__unit-section-title">
+                                        {{ selectedTopicIndex + 1 }}. {{ selectedTopic.title }}
+                                    </h4>
+                                </div>
                                 <div v-if="selectedTopic.units.length" class="curriculum-detail__unit-list">
                                     <div
                                         v-for="(unit, unitIndex) in selectedTopic.units"
@@ -297,9 +313,12 @@
                                         role="button"
                                         tabindex="0"
                                         :aria-pressed="isUnitSelected(selectedTopic.id, unit.id)"
+                                        :aria-keyshortcuts="v4Layout && selectedTopic.units.length > 1 ? 'ArrowUp ArrowDown' : undefined"
                                         @click="toggleSelectedUnit(selectedTopic.id, unit.id)"
                                         @keydown.enter.self.prevent="toggleSelectedUnit(selectedTopic.id, unit.id)"
                                         @keydown.space.self.prevent="toggleSelectedUnit(selectedTopic.id, unit.id)"
+                                        @keydown.up.self="reorderWithKeyboard($event, -1, selectedTopic.id, unit.id)"
+                                        @keydown.down.self="reorderWithKeyboard($event, 1, selectedTopic.id, unit.id)"
                                         @dragover="highlightUnitDropTarget($event, unit.id)"
                                         @dragleave="clearUnitDropTarget($event, unit.id)"
                                         @drop="dropUnit($event, unit.id)">
@@ -310,19 +329,19 @@
                                                         v-if="selectedTopic.units.length > 1"
                                                         class="curriculum-detail__unit-drag-handle"
                                                         :draggable="canReorderUnits"
-                                                        title="Einheit zum Umordnen ziehen"
+                                                        :title="v4Layout ? 'Einheit ziehen oder mit den Pfeiltasten verschieben' : 'Einheit zum Umordnen ziehen'"
                                                         aria-hidden="true"
                                                         @click.stop
                                                         @dragstart.stop="startUnitDrag($event, unit.id)"
                                                         @dragend.stop="unitDrag = null">
-                                                        <v-icon icon="mdi-drag" size="20" />
+                                                        <v-icon v-if="!v4Layout" icon="mdi-drag" size="20" />
                                                     </span>
                                                     <div class="curriculum-detail__unit-title">
                                                         {{ selectedTopicIndex + 1 }}.{{ unitIndex + 1 }} {{ unit.title }}
                                                     </div>
                                                 </div>
                                                 <div
-                                                    v-if="unit.is_exam || unitFileCount(selectedTopic.id, unit.id)"
+                                                    v-if="unit.is_exam || unitFileCount(selectedTopic.id, unit.id) || (v4Layout && unit.materials.length)"
                                                     class="curriculum-detail__unit-meta">
                                                     <span
                                                         v-if="unitFileCount(selectedTopic.id, unit.id) > 0"
@@ -331,6 +350,12 @@
                                                         <v-icon size="13">mdi-paperclip</v-icon>
                                                         <span class="curriculum-detail__unit-file-count-value">{{ unitFileCount(selectedTopic.id, unit.id) }}</span>
                                                         {{ unitFileCount(selectedTopic.id, unit.id) === 1 ? 'Anhang' : 'Anhänge' }}
+                                                    </span>
+                                                    <span
+                                                        v-if="v4Layout && unit.materials.length"
+                                                        class="curriculum-detail__unit-file-count">
+                                                        <v-icon size="13" icon="mdi-book-outline" />
+                                                        {{ unit.materials.length }} {{ unit.materials.length === 1 ? 'Material' : 'Materialien' }}
                                                     </span>
                                                     <v-chip
                                                         v-if="unit.is_exam"
@@ -343,7 +368,7 @@
                                                         Leistungsfeststellung
                                                     </v-chip>
                                                 </div>
-                                                <ul v-if="openedTopicFiles[unit.id]?.length" class="curriculum-detail__unit-file-list" aria-label="Anhänge der Einheit">
+                                                <ul v-if="!v4Layout && openedTopicFiles[unit.id]?.length" class="curriculum-detail__unit-file-list" aria-label="Anhänge der Einheit">
                                                     <li v-for="file in openedTopicFiles[unit.id]" :key="file.id" class="curriculum-detail__unit-file-summary">
                                                         <v-icon :icon="unitFileIcon(file)" size="16" aria-hidden="true" />
                                                         <span class="curriculum-detail__unit-file-summary-copy">
@@ -352,7 +377,8 @@
                                                         </span>
                                                     </li>
                                                 </ul>
-                                                <div v-if="unit.materials.length" class="curriculum-detail__attached-materials curriculum-detail__attached-materials--unit">
+                                                <div v-if="unit.materials.length && (!v4Layout || isUnitSelected(selectedTopic.id, unit.id))"
+                                                    class="curriculum-detail__attached-materials curriculum-detail__attached-materials--unit">
                                                     <div
                                                         v-for="material in unit.materials"
                                                         :key="`unit-${unit.id}-material-${material.id}`"
@@ -386,11 +412,11 @@
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <p v-else-if="!unitFileCount(selectedTopic.id, unit.id)" class="curriculum-detail__unit-no-attachments">
+                                                <p v-else-if="!v4Layout && !unitFileCount(selectedTopic.id, unit.id)" class="curriculum-detail__unit-no-attachments">
                                                     Keine Anhänge oder Materialien
                                                 </p>
                                             </div>
-                                            <div class="curriculum-detail__topic-actions" @click.stop>
+                                            <div v-if="!v4Layout" class="curriculum-detail__topic-actions" @click.stop>
                                                 <v-btn
                                                     icon="mdi-arrow-up"
                                                     variant="text"
@@ -418,13 +444,31 @@
                                 <div
                                     v-for="(topic, topicIndex) in curriculumTopics"
                                     :key="topic.id"
-                                    class="curriculum-detail__topic-item">
+                                    class="curriculum-detail__topic-item"
+                                    :class="{
+                                        'curriculum-detail__topic-item--dragging': topicDrag?.topicId === topic.id,
+                                        'curriculum-detail__topic-item--drop-target': topicDrag?.targetTopicId === topic.id,
+                                    }"
+                                    @dragover="highlightTopicDropTarget($event, topic.id)"
+                                    @dragleave="clearTopicDropTarget($event, topic.id)"
+                                    @drop="dropTopic($event, topic.id)">
+                                    <span
+                                        v-if="v4Layout && curriculumTopics.length > 1"
+                                        class="curriculum-detail__topic-drag-handle"
+                                        :draggable="canReorderTopics"
+                                        title="Thema ziehen oder mit den Pfeiltasten verschieben"
+                                        aria-hidden="true"
+                                        @dragstart.stop="startTopicDrag($event, topic.id)"
+                                        @dragend.stop="topicDrag = null" />
                                     <button
                                         type="button"
                                         class="curriculum-detail__topic-open"
                                         :data-topic-id="topic.id"
+                                        :aria-keyshortcuts="v4Layout && curriculumTopics.length > 1 ? 'ArrowUp ArrowDown' : undefined"
                                         :disabled="topicSaving || isPageActionLocked"
-                                        @click="openTopic(topic.id)">
+                                        @click="openTopic(topic.id)"
+                                        @keydown.up="reorderWithKeyboard($event, -1, topic.id)"
+                                        @keydown.down="reorderWithKeyboard($event, 1, topic.id)">
                                         <span class="curriculum-detail__topic-title-row">
                                             <span class="curriculum-detail__topic-title">{{ topicIndex + 1 }}. {{ topic.title }}</span>
                                             <span class="curriculum-detail__topic-unit-count">
@@ -435,6 +479,7 @@
                                     </button>
                                     <div class="curriculum-detail__topic-actions">
                                         <v-btn
+                                            v-if="!v4Layout"
                                             icon="mdi-arrow-up"
                                             variant="text"
                                             color="secondary"
@@ -443,6 +488,7 @@
                                             title="Nach oben verschieben"
                                             @click="moveTopic(topic.id, -1)" />
                                         <v-btn
+                                            v-if="!v4Layout"
                                             icon="mdi-arrow-down"
                                             variant="text"
                                             color="secondary"
@@ -473,6 +519,7 @@
                                                     :disabled="topicSaving || isPageActionLocked"
                                                     @click="openTopicForm(topic)" />
                                                 <v-list-item
+                                                    v-if="!v4Layout"
                                                     prepend-icon="mdi-plus"
                                                     title="Einheit hinzufügen"
                                                     :disabled="topicSaving || isPageActionLocked"
@@ -493,7 +540,7 @@
                             <div v-else class="curriculum-detail__topic-empty">Noch keine Themen definiert.</div>
                         </div>
 
-                        <div v-if="!selectedTopic" class="curriculum-detail__content-footer">
+                        <div v-if="!v4Layout && !selectedTopic" class="curriculum-detail__content-footer">
                             <v-btn
                                 variant="flat"
                                 color="primary"
@@ -1865,6 +1912,7 @@ export default {
             collapseFullMonths: true,
             manualMonthCollapseStates: {},
             selectedTopicId: null,
+            topicDrag: null,
             unitDrag: null,
             selectedUnitTopicId: null,
             selectedUnitId: null,
@@ -1970,6 +2018,7 @@ export default {
         },
         'curriculum.id'() {
             this.selectedTopicId = null
+            this.topicDrag = null
             this.unitDrag = null
             this.setSelectedUnit(null, null)
             this.manualMonthCollapseStates = {}
@@ -2015,6 +2064,14 @@ export default {
 
         notesDirty() {
             return this.notes.trim() !== (this.curriculum.notes ?? '')
+        },
+
+        savedNotesPreview() {
+            return (this.curriculum.notes ?? '').trim()
+        },
+
+        canPreviewSavedNotes() {
+            return this.v4Layout && this.savedNotesPreview !== '' && !this.notesDialogOpen && !this.isPageActionLocked
         },
 
         curriculumBodyStyle() {
@@ -2192,6 +2249,11 @@ export default {
 
         selectedTopic() {
             return this.curriculumTopics[this.selectedTopicIndex] ?? null
+        },
+
+        canReorderTopics() {
+            return this.v4Layout && !this.selectedTopic && !this.topicSaving
+                && !this.isPageActionLocked && this.curriculumTopics.length > 1
         },
 
         canReorderUnits() {
@@ -4933,6 +4995,7 @@ export default {
         },
 
         openTopic(topicId) {
+            this.topicDrag = null
             this.unitDrag = null
             this.selectedTopicId = topicId
             this.setSelectedUnit(null, null)
@@ -5600,25 +5663,69 @@ export default {
             if (this.topicSaving || this.isPageActionLocked) return
 
             const topicIndex = this.curriculumTopics.findIndex((topic) => topic.id === topicId)
-            const nextTopics = this.moveArrayItem(
-                this.curriculumTopics.map((topic) => this.buildTopicPayload(topic)),
-                topicIndex,
-                direction,
-            )
-
-            if (nextTopics === this.curriculumTopics || topicIndex === -1) {
-                return
-            }
+            const nextTopics = this.moveArrayItem(this.curriculumTopics, topicIndex, direction)
+            if (nextTopics === this.curriculumTopics) return
 
             this.topicSaving = true
 
             try {
                 await this.persistCurriculum({
-                    topics: nextTopics,
+                    topics: nextTopics.map((topic) => this.buildTopicPayload(topic)),
                 }, 'Reihenfolge der Themen konnte nicht gespeichert werden.')
             } finally {
                 this.topicSaving = false
             }
+        },
+
+        async reorderWithKeyboard(event, direction, topicId, unitId = null) {
+            if (!this.v4Layout) return
+
+            event.preventDefault()
+            const control = event.currentTarget
+            if (unitId === null) await this.moveTopic(topicId, direction)
+            else await this.moveUnit(topicId, unitId, direction)
+            control.focus()
+        },
+
+        startTopicDrag(event, topicId) {
+            if (!this.canReorderTopics || !event.dataTransfer) {
+                event.preventDefault()
+                return
+            }
+
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', topicId)
+            const card = event.currentTarget.closest('.curriculum-detail__topic-item')
+            if (card) event.dataTransfer.setDragImage?.(card, 16, 16)
+
+            this.topicDrag = { topicId, targetTopicId: null }
+        },
+
+        highlightTopicDropTarget(event, topicId) {
+            if (!this.canReorderTopics || !this.topicDrag) return
+
+            event.preventDefault()
+            this.topicDrag.targetTopicId = this.topicDrag.topicId === topicId ? null : topicId
+            if (event.dataTransfer) event.dataTransfer.dropEffect = this.topicDrag.targetTopicId ? 'move' : 'none'
+        },
+
+        clearTopicDropTarget(event, topicId) {
+            if (this.topicDrag?.targetTopicId === topicId && !event.currentTarget.contains(event.relatedTarget)) {
+                this.topicDrag.targetTopicId = null
+            }
+        },
+
+        async dropTopic(event, targetTopicId) {
+            const drag = this.topicDrag
+            this.topicDrag = null
+            if (!this.canReorderTopics || !drag) return
+
+            event.preventDefault()
+            const sourceIndex = this.curriculumTopics.findIndex((topic) => topic.id === drag.topicId)
+            const targetIndex = this.curriculumTopics.findIndex((topic) => topic.id === targetTopicId)
+            if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return
+
+            await this.moveTopic(drag.topicId, targetIndex - sourceIndex)
         },
 
         startUnitDrag(event, unitId) {
@@ -7755,10 +7862,12 @@ export default {
     outline-offset: 2px;
 }
 
+.curriculum-detail__topic-item--dragging,
 .curriculum-detail__unit-item--dragging {
     opacity: 0.55;
 }
 
+.curriculum-detail__topic-item--drop-target,
 .curriculum-detail__unit-item--drop-target {
     outline: 2px dashed rgb(var(--v-theme-primary));
     outline-offset: 2px;
@@ -7771,16 +7880,19 @@ export default {
     min-width: 0;
 }
 
+.curriculum-detail__topic-drag-handle,
 .curriculum-detail__unit-drag-handle {
     flex-shrink: 0;
     color: var(--v4-muted, #475569);
     border-radius: 4px;
 }
 
+.curriculum-detail__topic-drag-handle[draggable='true'],
 .curriculum-detail__unit-drag-handle[draggable='true'] {
     cursor: grab;
 }
 
+.curriculum-detail__topic-drag-handle[draggable='true']:hover,
 .curriculum-detail__unit-drag-handle[draggable='true']:hover {
     background: rgba(var(--v-theme-on-surface), 0.08);
 }
@@ -8372,6 +8484,13 @@ export default {
     letter-spacing: normal;
 }
 
+.curriculum-detail__notes-preview {
+    max-height: 40vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
 .curriculum-detail--v4 .curriculum-detail__title {
     color: var(--v4-ink);
     font-weight: 700;
@@ -8431,15 +8550,77 @@ export default {
     border-radius: 0 13px 0 0;
     background: var(--v4-teaching-tint);
 }
-.curriculum-detail--v4 .curriculum-detail__preview,
-.curriculum-detail--v4 .curriculum-detail__content-footer { grid-column: 1 / -1; }
-.curriculum-detail--v4 .curriculum-detail__preview { margin: 0; padding: 12px 16px 0; border: 0; background: transparent; }
-.curriculum-detail--v4 .curriculum-detail__preview--units { padding-bottom: 12px; }
-.curriculum-detail--v4 .curriculum-detail__content-footer { padding: 0 16px 12px; }
+.curriculum-detail--v4 .curriculum-detail__preview {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 12px 16px;
+    border: 0;
+    background: transparent;
+}
+.curriculum-detail--v4 .curriculum-detail__preview--topics { container: curriculum-topics / inline-size; }
+.curriculum-detail--v4 .curriculum-detail__topic-list { max-inline-size: 80rem; }
 .curriculum-detail--v4 .curriculum-detail__topic-item {
     border-color: var(--v4-line);
     border-radius: 10px;
     background: var(--v4-canvas);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-open {
+    border: 0;
+    background: transparent;
+}
+.curriculum-detail--v4 :is(.curriculum-detail__topic-drag-handle, .curriculum-detail__unit-drag-handle) {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 38px;
+    border-radius: 7px;
+    background:
+        linear-gradient(150deg, rgba(255, 255, 255, 0.6), transparent 58%),
+        linear-gradient(120deg, #e8f4ef, #e5eef7 48%, #f0e9f4);
+    box-shadow:
+        inset 0 1px 0 #ffffffa6,
+        inset 0 0 0 1px #526c941a;
+}
+.curriculum-detail--v4 :is(.curriculum-detail__topic-drag-handle, .curriculum-detail__unit-drag-handle)::before {
+    width: 24px;
+    height: 24px;
+    background: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAP0lEQVR42mNwjE5noCVmoKcFeUD8H4rzsCgmSx5ZwX80jG4AWfJ0tYDmQTT0U9FoPhjNB6P5YDQfjOaDkZsPAAYMweterZbYAAAAAElFTkSuQmCC') center / 100% no-repeat;
+    image-rendering: pixelated;
+    content: "";
+    pointer-events: none;
+}
+.curriculum-detail--v4 :is(.curriculum-detail__topic-drag-handle, .curriculum-detail__unit-drag-handle)[draggable='true']:hover {
+    box-shadow:
+        inset 0 1px 0 #ffffffd9,
+        inset 0 0 0 1px #526c9440;
+}
+.curriculum-detail--v4 .curriculum-detail__unit-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+.curriculum-detail--v4 .curriculum-detail__unit-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    max-inline-size: 64rem;
+    align-items: start;
+    margin-top: 0;
+}
+.curriculum-detail--v4 .curriculum-detail__unit-item { min-height: 92px; }
+.curriculum-detail--v4 .curriculum-detail__unit-heading { align-items: center; gap: 8px; }
+.curriculum-detail--v4 .curriculum-detail__unit-item > .curriculum-detail__topic-row { padding: 12px; }
+.curriculum-detail--v4 .curriculum-detail__unit-item--exam > .curriculum-detail__topic-row {
+    background: rgba(254, 226, 226, 0.3);
+    box-shadow: inset 2px 0 #dc2626;
+}
+.curriculum-detail--v4 .curriculum-detail__unit-item--exam.curriculum-detail__unit-item--selected > .curriculum-detail__topic-row {
+    background: var(--v4-teaching-tint);
+}
+.curriculum-detail--v4 .curriculum-detail__unit-exam-chip {
+    border-radius: 999px !important;
+    background: #fee2e2 !important;
+    color: #991b1b !important;
 }
 .curriculum-detail--v4 .curriculum-detail__topic-open:hover:not(:disabled),
 .curriculum-detail--v4 .curriculum-detail__unit-item--selected:not(.curriculum-detail__unit-item--exam) {
@@ -8461,6 +8642,13 @@ export default {
 }
 
 .curriculum-detail--v4 .curriculum-detail__desc { color: var(--v4-muted); }
+
+@container curriculum-topics (min-width: 56rem) {
+    .curriculum-detail--v4 .curriculum-detail__topic-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
 
 @media (min-width: 901px) {
     .curriculum-detail--v4 .curriculum-detail__body { grid-template-rows: auto 1fr; }

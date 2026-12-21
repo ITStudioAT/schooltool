@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import { createTestingPinia } from '@pinia/testing'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createVuetify } from 'vuetify'
+import { VTooltip } from 'vuetify/components/VTooltip'
 import CurriculumDetail from '@/pages/admin/teaching/curricula/CurriculumDetail.vue'
 
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }))
@@ -35,6 +37,7 @@ function buildCurriculum(overrides: Record<string, unknown> = {}) {
 function mountCurriculumDetail(
     curriculumOverrides: Record<string, unknown> = {},
     adminConfigOverrides: Record<string, unknown> = {},
+    renderTooltip = false,
 ) {
     const { selected_schoolyear: selectedSchoolyearOverride, ...configOverrides } = adminConfigOverrides
     const pinia = createTestingPinia({
@@ -55,12 +58,17 @@ function mountCurriculumDetail(
     })
 
     return mount(CurriculumDetail, {
+        attachTo: renderTooltip ? document.body : undefined,
         props: {
             curriculum: buildCurriculum(curriculumOverrides),
         },
         global: {
-            plugins: [pinia],
+            plugins: [pinia, ...(renderTooltip ? [createVuetify()] : [])],
+            components: renderTooltip ? { 'v-tooltip': VTooltip } : {},
             stubs: {
+                ...(renderTooltip
+                    ? { 'v-tooltip': false, VTooltip: false }
+                    : { 'v-tooltip': { template: '<div><slot name="activator" :props="{}" /></div>' } }),
                 CurriculumUnitFilesDialog: {
                     name: 'CurriculumUnitFilesDialog',
                     props: ['modelValue', 'curriculumId', 'topicId', 'unitId', 'unitTitle'],
@@ -448,6 +456,37 @@ describe('CurriculumDetail preview layout', () => {
         expect(loadDocumentsSpy).toHaveBeenCalledTimes(2)
     })
 
+    it('previews only saved V4 notes on hover and keyboard focus', async () => {
+        vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), {
+            width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1,
+        }))
+        const wrapper = mountCurriculumDetail({ notes: '  ' }, {}, true)
+        const preview = () => document.querySelector('.v-overlay--active .curriculum-detail__notes-preview')
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            const button = wrapper.get<HTMLButtonElement>('.curriculum-detail__notes-button')
+            expect(button.attributes('aria-describedby')).toBeUndefined()
+            const notes = 'Nächstes Semester ergänzen.\nDateien aktualisieren.'
+            await wrapper.setProps({ curriculum: buildCurriculum({ notes }) })
+            expect(preview()).toBeNull()
+            await vi.waitFor(() => expect(button.attributes('aria-describedby')).toMatch(/^v-tooltip-/))
+
+            button.element.focus()
+            await vi.waitFor(() => expect(preview()?.textContent).toBe(notes))
+            wrapper.get<HTMLButtonElement>('.curriculum-detail__attachments-button').element.focus()
+            await vi.waitFor(() => expect(preview()).toBeNull())
+
+            await button.trigger('mouseenter')
+            await vi.waitFor(() => expect(preview()?.textContent).toBe(notes))
+            await button.trigger('click')
+            expect(wrapper.get<HTMLTextAreaElement>('textarea.curriculum-detail__notes').element.value).toBe(notes)
+            await vi.waitFor(() => expect(preview()).toBeNull())
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('edits the existing note and saves it without submitting curriculum content', async () => {
         const originalAxios = (globalThis as any).axios
         const patch = vi.fn().mockResolvedValue({ data: { data: { id: 15, notes: 'Nächstes Semester ergänzen.' } } })
@@ -725,7 +764,7 @@ describe('CurriculumDetail preview layout', () => {
         expect(wrapper.find('.curriculum-detail__side-card--unit-actions').exists()).toBe(false)
     })
 
-    it('shows content actions in the topic dropdown menu', async () => {
+    it.each([false, true])('shows the topic actions for V4 %s', async (v4Layout) => {
         const wrapper = mountCurriculumDetail({
             topics: [
                 {
@@ -737,7 +776,7 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
-        await wrapper.vm.$nextTick()
+        await wrapper.setProps({ v4Layout })
 
         const actionMenu = wrapper.find('.curriculum-detail__topic-action-menu')
 
@@ -745,7 +784,92 @@ describe('CurriculumDetail preview layout', () => {
         expect(actionMenu.text()).not.toContain('Material hinzufügen')
         expect(actionMenu.text()).toContain('Bearbeiten')
         expect(actionMenu.text()).toContain('Löschen')
-        expect(actionMenu.text()).toContain('Einheit hinzufügen')
+        expect(actionMenu.text().includes('Einheit hinzufügen')).toBe(!v4Layout)
+        expect(wrapper.find('[title="Nach oben verschieben"]').exists()).toBe(!v4Layout)
+        expect(wrapper.findAll('.curriculum-detail__content-add-btn')).toHaveLength(v4Layout ? 1 : 2)
+
+        await wrapper.get('[data-topic-id="1"]').trigger('click')
+        expect(wrapper.get('.curriculum-detail__content-add-btn').text()).toBe('Einheit')
+    })
+
+    it('saves the reordered V4 topics with their units using drag and drop and the keyboard', async () => {
+        const curriculum = buildCurriculum({
+            topics: [
+                { id: 'topic-a', title: 'Grundlagen', units: [{ id: 'unit-a', title: 'Anmelden' }] },
+                { id: 'topic-b', title: 'Netzwerke', units: [{ id: 'unit-b', title: 'IP-Adressen' }] },
+                { id: 'topic-c', title: 'Dateien', units: [{ id: 'unit-c', title: 'Ordner' }] },
+            ],
+        })
+        const originalAxios = globalThis.axios
+        const put = vi.fn(async (_url, payload) => ({ data: { data: { ...curriculum, ...payload } } }))
+        ;(globalThis as any).axios = { put }
+        const wrapper = mountCurriculumDetail(curriculum)
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            const cards = wrapper.findAll('.curriculum-detail__topic-item')
+            const handle = cards[0].get('[draggable="true"]')
+            const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+
+            await cards[2].trigger('drop', { dataTransfer })
+            expect(put).not.toHaveBeenCalled()
+            await handle.trigger('dragstart', { dataTransfer })
+            await cards[2].trigger('dragover', { dataTransfer })
+            expect(cards[2].classes()).toContain('curriculum-detail__topic-item--drop-target')
+            await handle.trigger('dragend')
+            expect(put).not.toHaveBeenCalled()
+
+            await handle.trigger('dragstart', { dataTransfer })
+            await cards[2].trigger('dragover', { dataTransfer })
+            await cards[2].trigger('drop', { dataTransfer })
+            expect(put).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/curricula/15', expect.objectContaining({
+                topics: [
+                    expect.objectContaining({ id: 'topic-b', units: [expect.objectContaining({ id: 'unit-b' })] }),
+                    expect.objectContaining({ id: 'topic-c', units: [expect.objectContaining({ id: 'unit-c' })] }),
+                    expect.objectContaining({ id: 'topic-a', units: [expect.objectContaining({ id: 'unit-a' })] }),
+                ],
+            }))
+            await wrapper.setProps({ curriculum: wrapper.emitted('updated')?.at(-1)?.[0] as typeof curriculum })
+            expect(wrapper.findAll('.curriculum-detail__topic-title').map((title) => title.text())).toEqual([
+                '1. Netzwerke', '2. Dateien', '3. Grundlagen',
+            ])
+
+            await wrapper.get('[data-topic-id="topic-a"]').trigger('keydown.up')
+            const reordered = put.mock.calls.at(-1)?.[1].topics
+            expect(reordered.map((topic: { id: string }) => topic.id)).toEqual(['topic-b', 'topic-a', 'topic-c'])
+        } finally {
+            wrapper.unmount()
+            globalThis.axios = originalAxios
+        }
+    })
+
+    it('summarizes unit files on V4 cards and shows the file names in the selected unit', async () => {
+        const files = [{ id: 21, name: 'Lernmodul_01_Was_ist_KI.pdf', size_bytes: 4096 }]
+        const wrapper = mountCurriculumDetail({
+            topics: [{
+                id: 'topic-ki',
+                title: 'Künstliche Intelligenz',
+                units: [{ id: 'unit-1', title: 'Funktionsweise', is_exam: true }, { id: 'unit-2', title: 'Praxis' }],
+            }],
+            unit_file_counts: { 'topic-ki': { 'unit-1': 1 } },
+            unit_files: { 'topic-ki': { 'unit-1': files } },
+        })
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await wrapper.get('[data-topic-id="topic-ki"]').trigger('click')
+            const cards = wrapper.get('.curriculum-detail__unit-list')
+            expect(cards.get('.curriculum-detail__unit-file-count').text()).toContain('1 Anhang')
+            expect(cards.text()).toContain('Leistungsfeststellung')
+            expect(cards.text()).not.toContain(files[0].name)
+            expect(cards.text()).not.toContain('Keine Anhänge')
+            expect(cards.find('[title="Nach unten verschieben"]').exists()).toBe(false)
+
+            await cards.get('.curriculum-detail__unit-item').trigger('click')
+            await wrapper.setData({ selectedUnitFiles: files })
+            expect(wrapper.get('.curriculum-detail__side-card--unit-actions').text()).toContain(files[0].name)
+            expect(cards.text()).not.toContain(files[0].name)
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('shows a second panel with unit actions only when a unit is selected', async () => {

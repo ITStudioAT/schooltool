@@ -1,6 +1,39 @@
 const LOGIN_PATH = '/admin/login'
 const STORAGE_KEY = 'schooltool.hopper-login'
 const HINT_LIFETIME = 2 * 60 * 1000
+const COURSE_STORAGE_KEY = 'schooltool.hopper-teaching-course'
+const COURSE_LIFETIME = 10 * 60 * 1000
+
+export function hopperTeachingCourseUrl(courseId) {
+    return Number.isSafeInteger(courseId) && courseId > 0 ? `/admin/teaching?panel=table&course=${courseId}` : null
+}
+
+export function rememberHopperTeachingCourse(userId, { courseId, schoolId }) {
+    try {
+        window.sessionStorage.setItem(COURSE_STORAGE_KEY, JSON.stringify({
+            userId, schoolId, courseId, expiresAt: Date.now() + COURSE_LIFETIME,
+        }))
+    } catch {
+        // The account switch can still continue through login.
+    }
+}
+
+export function consumeHopperTeachingCourse(config) {
+    try {
+        const storage = window.sessionStorage
+        const value = storage.getItem(COURSE_STORAGE_KEY)
+        if (!value) return null
+        storage.removeItem(COURSE_STORAGE_KEY)
+        const target = JSON.parse(value)
+        if (target?.userId === Number(config?.user?.id) && target.schoolId === Number(config?.selected_school?.id)
+            && Number.isSafeInteger(target.expiresAt) && target.expiresAt > Date.now()) {
+            return hopperTeachingCourseUrl(target.courseId)
+        }
+    } catch {
+        // A missing or unreadable course target leaves the normal admin landing page available.
+    }
+    return null
+}
 
 function normalizedLoginHint(hint) {
     const email = typeof hint?.email === 'string' ? hint.email.trim() : ''

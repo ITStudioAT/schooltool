@@ -67,6 +67,7 @@ class PersonalTimetableController extends Controller
 
             return [
                 'school_id' => (int) $account->school_id,
+                ...($schoolyearOverview ? ['user_id' => (int) $account->id] : []),
                 'school_name' => $account->selectedSchool?->short_name ?: $account->selectedSchool?->long_name,
                 'hours' => $courses->isEmpty() ? [] : SchoolHourResource::collection($schoolHours->listForUser($account)),
                 'appointments' => PersonalAppointmentResource::collection($appointments),

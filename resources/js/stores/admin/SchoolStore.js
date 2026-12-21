@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { preview as previewCloudwaysSync, store as storeCloudwaysSync } from '@/actions/App/Http/Controllers/Admin/CloudwaysSchoolSynchronizationController'
-import { schools as listHopperSchools } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
-import { redirectToHopperLogin } from '@/helpers/hopperLogin'
+import { schools as listHopperSchools, switchMethod as switchHopper } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
+import { hopperTeachingCourseUrl, redirectToHopperLogin, rememberHopperTeachingCourse } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
@@ -223,13 +223,15 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async switchHopperAccount(target_user_id) {
+        async switchHopperAccount(target_user_id, teachingCourse = null) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post('/api/admin/hopper_accounts/switch', { target_user_id })
+                const courseUrl = hopperTeachingCourseUrl(teachingCourse?.courseId)
+                const response = await axios.post(switchHopper.url(), { target_user_id })
                 if (response.status === 202) {
+                    if (courseUrl) rememberHopperTeachingCourse(target_user_id, teachingCourse)
                     redirectToHopperLogin(response.data)
                     return false
                 }
@@ -240,6 +242,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
                     type: 'success',
                     timeout: 3000,
                 })
+                if (courseUrl) window.location.assign(courseUrl)
                 return true
             } catch (error) {
                 notification.notify({
