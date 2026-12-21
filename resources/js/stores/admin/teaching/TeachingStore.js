@@ -176,16 +176,20 @@ export const useTeachingStore = defineStore('AdminTeachingStore', {
         async saveSettings(settings, options = {}) {
             const notification = useNotificationStore()
             const homepageStore = useAdminStore()
+            const userId = homepageStore.config?.user?.id
             const notifySuccess = options.notifySuccess !== false
             homepageStore.is_loading++
             try {
                 const response = await axios.post(saveTeachingSettings.url(), settings)
+                await homepageStore.config_request_promise
+                if (homepageStore.config?.user?.id !== userId) return false
                 this.settings = response.data.settings
                 for (const preference of [
                     'teaching_curricula_enabled',
                     'teaching_show_attendance',
                     'teaching_show_works',
                     'teaching_show_games',
+                    'teaching_show_evening_school',
                     'teaching_calculations_enabled',
                 ]) {
                     if (homepageStore.config?.user && typeof this.settings?.[preference] === 'boolean') {

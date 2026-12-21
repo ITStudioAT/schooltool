@@ -98,6 +98,24 @@ test('work and game row settings require a teaching role and boolean values', fu
         ->and($this->teacher->fresh()->teaching_show_games)->toBeTrue();
 });
 
+test('the evening school display preference defaults to off and is saved for the signed-in teacher', function () {
+    $peer = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $peer->assignRole('teacher');
+    $this->actingAs($this->teacher, 'sanctum');
+    $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('user.teaching_show_evening_school', false);
+
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_evening_school' => true, 'user_id' => $peer->id])
+        ->assertOk()->assertJsonPath('settings.teaching_show_evening_school', true);
+    $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('user.teaching_show_evening_school', true);
+
+    $this->actingAs($peer, 'sanctum')->getJson('/api/admin/config')->assertOk()->assertJsonPath('user.teaching_show_evening_school', false);
+    $this->actingAs($this->teacher->fresh(), 'sanctum')->getJson('/api/admin/config')->assertOk()->assertJsonPath('user.teaching_show_evening_school', true);
+
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_evening_school' => false])
+        ->assertOk()->assertJsonPath('settings.teaching_show_evening_school', false);
+    $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('user.teaching_show_evening_school', false);
+});
+
 test('non-teaching accounts cannot change the attendance display', function () {
     $this->teacher->syncRoles(['user']);
 

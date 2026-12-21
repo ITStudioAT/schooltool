@@ -138,7 +138,7 @@ describe('MyTimetable automatic week selection', () => {
         }
     })
 
-    it.each(['table', 'list'])('cancels lessons on one or several own free days and updates them reactively in %s view', async (viewMode) => {
+    it.each(['table', 'list'])('cancels lessons and duties on own free days and updates them reactively in %s view', async (viewMode) => {
         const { courseStore, mountTimetable } = prepareTimetable('2026-03-04T12:00:00Z')
         courseStore.timetable_view_mode = viewMode
         const dates = [
@@ -184,9 +184,9 @@ describe('MyTimetable automatic week selection', () => {
             )
             await nextTick()
             expect(cancelledDates()).toEqual(['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05'])
-            expect(wrapper.findAll('.timetable-cancelled-label')).toHaveLength(4)
-            expect(wrapper.text()).toContain('Bereitschaft')
-            expect(wrapper.text()).toContain('Aufsicht')
+            expect(wrapper.findAll('.timetable-cancelled-label')).toHaveLength(6)
+            const cancelledDuties = wrapper.findAll('.personal-appointment-card.timetable-item--free')
+            expect(cancelledDuties.map((card) => card.find('strong').text())).toEqual(['Bereitschaft', 'Aufsicht'])
             if (viewMode === 'table') {
                 ;['2026-03-02', '2026-03-03', '2026-03-05'].forEach(expectGreenDay)
                 expect(wrapper.findAll('th[title^="Ferien/Feiertag:"]')).toHaveLength(1)
@@ -197,6 +197,7 @@ describe('MyTimetable automatic week selection', () => {
             await nextTick()
             expect(cancelledDates()).toEqual(['2026-03-04', '2026-03-05'])
             expect(wrapper.findAll('.timetable-cancelled-label')).toHaveLength(viewMode === 'table' ? 3 : 2)
+            expect(wrapper.findAll('.personal-appointment-card.timetable-item--free')).toHaveLength(0)
             if (viewMode === 'table') expectGreenDay('2026-03-05')
             expect((courseStore.courses[0] as any).course_dates).toEqual(originalDates)
         } finally {

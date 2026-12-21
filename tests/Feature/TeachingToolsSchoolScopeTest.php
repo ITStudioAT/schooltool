@@ -11,12 +11,15 @@ use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
+use App\Models\TeachingHoliday;
 use App\Models\TeachingPersonalAppointment;
 use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
@@ -108,11 +111,22 @@ test('the personal timetable shows only verified linked teaching accounts with t
     }
 
     $path = '/api/admin/teaching/personal-timetable?school_scope=all&from=2026-09-14&until=2026-09-20';
+    $schoolyearLessons = fn (User $account): string => '/api/admin/teaching/personal-timetable?'.http_build_query([
+        'range' => 'schoolyear_lessons',
+        'school_scope' => 'selected',
+        'school_ids' => [$account->school_id],
+    ]);
+    $unlinkedColleague = User::factory()->create(['school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id]);
+    $colleagueCourse = TeachingCourse::factory()->create([
+        'school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id, 'user_id' => $unlinkedColleague->id,
+    ]);
+    $colleagueCourse->teachingCourseDates()->create(['date' => '2026-09-15', 'hours' => [1], 'status' => []]);
     TeachingPersonalAppointment::factory()->create([
         'user_id' => $linked->id, 'school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id,
         'title' => 'Sprechstunde', 'date' => '2026-09-08', 'repeat_until' => '2026-09-29',
     ]);
     $this->actingAs($active)->getJson($path)->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson($schoolyearLessons($linked))->assertForbidden();
     linkTeachingToolsSchools($active, $linked, $unlicensed);
     $this->getJson($path)->assertOk()
         ->assertJsonCount(2, 'data')
@@ -122,9 +136,118 @@ test('the personal timetable shows only verified linked teaching accounts with t
         ->assertJsonPath('data.1.courses.0.course_dates.0.date', '2026-09-15')
         ->assertJsonPath('data.1.appointments.0.title', 'Sprechstunde')
         ->assertJsonPath('meta.schools_awaiting_confirmation', []);
+    $this->getJson($schoolyearLessons($linked))->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.school_id', $linked->school_id)
+        ->assertJsonPath('data.0.courses.*.title', ['Medien'])
+        ->assertJsonCount(2, 'data.0.courses.0.course_dates')
+        ->assertJsonPath('data.0.hours.0.from', '07:30')
+        ->assertJsonPath('data.0.appointments', []);
+    $this->getJson($schoolyearLessons($unlicensed))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+    $this->getJson($schoolyearLessons($other))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
     $this->travel(3)->minutes();
     $this->getJson($path)->assertOk()->assertJsonCount(1, 'data')
         ->assertJsonPath('meta.schools_awaiting_confirmation', ['Zweite Schule']);
+    $this->getJson($schoolyearLessons($linked))->assertOk()->assertJsonPath('data.0.courses.0.title', 'Medien');
+});
+
+test('the linked timetable accepts the existing admin browser session after normal login', function (bool $useAuthenticator): void {
+    $active = teachingToolsSchoolAccount('Tagesschule');
+    $linked = teachingToolsSchoolAccount('Abendgymnasium');
+    $active->selectedSchool()->update(['is_selectable' => true]);
+    // Keep an enrolled authenticator on the account even when the optional factor is turned off.
+    $secret = enrollTestAuthenticator($active);
+    $active->forceFill(['login_second_factor_enabled' => $useAuthenticator])->save();
+    enrollTestAuthenticator($linked);
+    linkVerifiedHopperAccountsForTests($active, $linked);
+
+    $path = '/api/admin/teaching/personal-timetable?'.http_build_query([
+        'range' => 'schoolyear_lessons', 'school_scope' => 'selected', 'school_ids' => [$linked->school_id],
+    ]);
+    $this->withHeader('Origin', config('app.url'))->getJson($path)->assertUnauthorized();
+    $login = $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'email' => $active->email,
+        'school' => ['id' => $active->school_id],
+        'password' => 'password',
+    ]])->assertOk()->assertJsonPath('step', $useAuthenticator ? 'LOGIN_ENTER_TWO_FACTOR' : 'LOGIN_SUCCESS');
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    if ($useAuthenticator) {
+        $this->getJson($path)->assertUnauthorized();
+        $login = $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+        carryAdminSessionCookie($this, $login);
+        Auth::forgetGuards();
+        Auth::shouldUse('web');
+    }
+
+    $this->travel(3)->minutes();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.0.school_id', $linked->school_id);
+    $this->assertAuthenticatedAs($active, 'web');
+
+    $this->travel(31)->minutes();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson($path)->assertUnauthorized();
+})->with(['password with optional factor disabled' => false, 'authenticator' => true]);
+
+test('the linked school overview includes the selected account’s own teaching duties and free days for its schoolyear', function (): void {
+    $active = teachingToolsSchoolAccount('Tagesschule');
+    $linked = teachingToolsSchoolAccount('Abendgymnasium');
+    $anotherLinked = teachingToolsSchoolAccount('Weitere Hopp-Schule');
+    $unlicensed = teachingToolsSchoolAccount('Ohne Lizenz', licensed: false);
+    $unlinked = teachingToolsSchoolAccount('Nicht verknüpft');
+    $peer = User::factory()->create(['school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id]);
+    $pastYear = Schoolyear::factory()->create(['school_id' => $linked->school_id]);
+    $assignment = fn (User $account, string $title, array $overrides = []): TeachingPersonalAppointment => TeachingPersonalAppointment::factory()->create([
+        'user_id' => $account->id, 'school_id' => $account->school_id, 'schoolyear_id' => $account->schoolyear_id,
+        'kind' => TeachingPersonalAppointment::SPECIAL_ASSIGNMENT, 'title' => $title,
+        'date' => '2026-09-15', 'repeat_until' => '2026-09-29', 'starts_at' => '18:45', 'ends_at' => '19:30',
+        ...$overrides,
+    ]);
+    $assignment($active, 'Aktive Schule');
+    $own = $assignment($linked, 'Eigener Sondereinsatz');
+    $assignment($linked, 'Eigene Sprechstunde', ['kind' => 'consultation']);
+    foreach (array_diff(TeachingPersonalAppointment::KINDS, [TeachingPersonalAppointment::SPECIAL_ASSIGNMENT, 'consultation']) as $kind) {
+        $assignment($linked, $kind, ['kind' => $kind]);
+    }
+    $assignment($linked, 'Unbekannter Typ', ['kind' => 'private']);
+    $assignment($linked, 'Vorjahr', ['schoolyear_id' => $pastYear->id]);
+    $assignment($peer, 'Andere Lehrkraft');
+    $assignment($anotherLinked, 'Weitere Schule');
+    $assignment($unlicensed, 'Ohne Lizenz');
+    $assignment($unlinked, 'Ohne Hopp');
+    foreach ([['school', null, '2026-09-16'], ['teacher', $linked->id, '2026-09-17'], ['teacher', $peer->id, '2026-09-18']] as [$scope, $ownerId, $date]) {
+        TeachingHoliday::query()->create([
+            'school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id,
+            'scope' => $scope, 'user_id' => $ownerId, 'date' => $date, 'reason' => 'Interne Notiz',
+        ]);
+    }
+
+    $path = fn (User $account): string => '/api/admin/teaching/personal-timetable?'.http_build_query([
+        'range' => 'schoolyear_overview', 'school_scope' => 'selected', 'school_ids' => [$account->school_id],
+    ]);
+    $this->getJson($path($linked))->assertUnauthorized();
+    linkTeachingToolsSchools($active, $linked, $anotherLinked, $unlicensed);
+    $this->actingAs($active)->getJson($path($linked))->assertOk()
+        ->assertJsonPath('data.*.school_id', [$linked->school_id])
+        ->assertJsonPath('data.0.courses', [])
+        ->assertJsonCount(count(TeachingPersonalAppointment::KINDS), 'data.0.appointments')
+        ->assertJsonFragment(['title' => 'Eigene Sprechstunde', 'kind' => 'consultation', 'starts_at' => '18:45', 'repeat_until' => '2026-09-29'])
+        ->assertJsonMissing(['title' => 'Unbekannter Typ'])
+        ->assertJsonMissing(['reason' => 'Interne Notiz'])
+        ->assertJsonPath('data.0.holiday_dates', ['2026-09-16', '2026-09-17']);
+    $this->getJson($path($anotherLinked))->assertOk()->assertJsonPath('data.0.appointments.*.title', ['Weitere Schule']);
+    $this->getJson($path($unlicensed))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+    $this->getJson($path($unlinked))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+    $this->getJson('/api/admin/teaching/personal_appointments')->assertOk()->assertJsonPath('data.*.title', ['Aktive Schule']);
+
+    $own->delete();
+    $this->getJson($path($linked))->assertOk()->assertJsonMissing(['title' => 'Eigener Sondereinsatz'])
+        ->assertJsonCount(count(TeachingPersonalAppointment::KINDS) - 1, 'data.0.appointments');
 });
 
 test('the retired simulator redirects teaching users and no longer exposes its own API', function (): void {

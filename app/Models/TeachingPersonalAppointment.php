@@ -12,7 +12,9 @@ class TeachingPersonalAppointment extends Model
     /** @use HasFactory<TeachingPersonalAppointmentFactory> */
     use HasFactory;
 
-    public const KINDS = ['supplier_standby', 'consultation', 'standby', 'lunch_supervision', 'day_care_standby', 'special_assignment', 'break_supervision'];
+    public const SPECIAL_ASSIGNMENT = 'special_assignment';
+
+    public const KINDS = ['supplier_standby', 'consultation', 'standby', 'lunch_supervision', 'day_care_standby', self::SPECIAL_ASSIGNMENT, 'break_supervision'];
 
     protected $fillable = ['school_id', 'schoolyear_id', 'user_id', 'kind', 'title', 'date', 'starts_at', 'ends_at', 'school_hours', 'time_segments', 'repeat_until'];
 

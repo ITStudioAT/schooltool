@@ -4,10 +4,13 @@ namespace App\Services\Teaching;
 
 use App\Models\User;
 use App\Services\AccessScopeService;
+use App\Services\HopperAuthentication;
+use App\Services\ImpersonationSession;
 use App\Services\LicenceService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\UserHopperService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -76,6 +79,34 @@ class TeachingToolsSchoolScope
         }
 
         return $accounts->first();
+    }
+
+    /** @return Collection<int, User> */
+    public function linkedTimetableAccounts(Request $request, User $active, HopperAuthentication $authentication, ImpersonationSession $security): Collection
+    {
+        $authentication->authorizeBrowser($request, $active);
+        $data = $request->validate([
+            'school_scope' => ['required', 'in:selected'],
+            'school_ids' => ['required', 'array', 'list', 'size:1'],
+            'school_ids.0' => ['required', 'integer', 'min:1'],
+        ]);
+        $schoolId = (int) $data['school_ids'][0];
+        $accounts = $this->teachingAccounts($this->hopper->verifiedLinkedAccounts($active))
+            ->where('school_id', $schoolId);
+
+        if ($schoolId === (int) $active->school_id || $accounts->isEmpty()) {
+            throw ValidationException::withMessages(['school_ids' => 'Für diese Schule ist kein bestätigtes Hopp-Konto mit Zugriff auf das Lehrertool verfügbar.']);
+        }
+
+        // Verify the active account with the same session checks as the admin middleware.
+        // The target is verified by the durable Hopp link.
+        if ($accounts->contains(fn (User $account): bool => $account->needsAuthenticatorSession())
+            && ! $security->authorizePrivilegedSession($request->session(), $active)
+            && ! $security->authorizeAdminPasswordSession($request->session(), $active)) {
+            throw new HttpResponseException(response()->json(['code' => 'linked_timetable_confirmation_required'], 403));
+        }
+
+        return $accounts;
     }
 
     public function owner(User $active, int $schoolId, int $ownerId): User

@@ -137,8 +137,21 @@ export function nextPersonalAppointmentDate(appointments, from) {
         const start = Date.parse(`${appointment.date}T00:00:00Z`)
         const end = Date.parse(`${appointment.repeat_until || appointment.date}T00:00:00Z`)
         const next = appointment.repeat_until ? start + Math.max(0, Math.ceil((first - start) / week)) * week : start
-        return next >= first && next <= end ? new Date(next).toISOString().slice(0, 10) : null
+        for (let occurrence = next; occurrence >= first && occurrence <= end; occurrence += week) {
+            const date = new Date(occurrence).toISOString().slice(0, 10)
+            if (!appointment.cancelledDates?.has(date)) return date
+        }
+        return null
     }).filter(Boolean).sort()[0] || null
+}
+
+export function cancelledAppointmentDates(holidayDates, lessons) {
+    const active = new Set()
+    const cancelled = new Set()
+    for (const lesson of lessons) {
+        (lesson.cancelled ? cancelled : active).add(lesson.date)
+    }
+    return new Set([...holidayDates, ...[...cancelled].filter((date) => !active.has(date))])
 }
 
 export function personalAppointmentOccurrences(appointments, from, until) {

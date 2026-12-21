@@ -9,42 +9,60 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseDate;
 use App\Models\TeachingPersonalAppointment;
 use App\Models\User;
+use App\Services\HolidayService;
+use App\Services\HopperAuthentication;
+use App\Services\ImpersonationSession;
 use App\Services\SchoolHourService;
 use App\Services\Teaching\TeachingToolsSchoolScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class PersonalTimetableController extends Controller
 {
-    public function index(Request $request, TeachingToolsSchoolScope $scope, SchoolHourService $schoolHours): JsonResponse
-    {
-        $dates = $request->validate([
-            'from' => ['required', 'date_format:Y-m-d'],
-            'until' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+    public function index(
+        Request $request,
+        TeachingToolsSchoolScope $scope,
+        SchoolHourService $schoolHours,
+        HolidayService $holidays,
+        HopperAuthentication $authentication,
+        ImpersonationSession $security,
+    ): JsonResponse {
+        $range = $request->input('range');
+        $schoolyearOverview = $range === 'schoolyear_overview';
+        $schoolyearRange = $schoolyearOverview || $range === 'schoolyear_lessons';
+        $filters = $request->validate([
+            'range' => ['sometimes', 'in:schoolyear_lessons,schoolyear_overview'],
+            'from' => [Rule::requiredIf(! $schoolyearRange), Rule::prohibitedIf($schoolyearRange), 'date_format:Y-m-d'],
+            'until' => [Rule::requiredIf(! $schoolyearRange), Rule::prohibitedIf($schoolyearRange), 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
-        $accounts = $scope->selected($request, $request->user());
+        $accounts = $schoolyearRange
+            ? $scope->linkedTimetableAccounts($request, $request->user(), $authentication, $security)
+            : $scope->selected($request, $request->user());
         $missingConfirmations = $request->input('school_scope') === 'all'
             ? $scope->schoolsAwaitingConfirmation($request->user(), $accounts)
             : [];
-        $appointmentsAvailable = Schema::hasTable('teaching_personal_appointments');
+        $appointmentsAvailable = ($schoolyearOverview || ! $schoolyearRange) && Schema::hasTable('teaching_personal_appointments');
 
-        return response()->json(['data' => $accounts->map(function (User $account) use ($dates, $schoolHours, $appointmentsAvailable): array {
+        return response()->json(['data' => $accounts->map(function (User $account) use ($filters, $schoolyearOverview, $schoolyearRange, $schoolHours, $holidays, $appointmentsAvailable): array {
+            $courseDateRange = fn ($query) => $query->when(! $schoolyearRange,
+                fn ($query) => $query->whereBetween('date', [$filters['from'], $filters['until']]));
             $courses = TeachingCourse::query()
                 ->where('user_id', $account->id)
                 ->where('school_id', $account->school_id)
                 ->where('schoolyear_id', $account->schoolyear_id)
-                ->whereHas('teachingCourseDates', fn ($query) => $query->whereBetween('date', [$dates['from'], $dates['until']]))
-                ->with(['teachingCourseDates' => fn ($query) => $query
-                    ->select('id', 'teaching_course_id', 'date', 'hours', 'status')
-                    ->whereBetween('date', [$dates['from'], $dates['until']])])
+                ->whereHas('teachingCourseDates', $courseDateRange)
+                ->with(['teachingCourseDates' => fn ($query) => $courseDateRange($query)
+                    ->select('id', 'teaching_course_id', 'date', 'hours', 'status')])
                 ->get(['id', 'title']);
             $appointments = $appointmentsAvailable ? TeachingPersonalAppointment::query()
                 ->whereBelongsTo($account)
                 ->where('school_id', $account->school_id)
                 ->where('schoolyear_id', $account->schoolyear_id)
-                ->where('date', '<=', $dates['until'])
-                ->where(fn ($query) => $query->where('date', '>=', $dates['from'])->orWhere('repeat_until', '>=', $dates['from']))
+                ->when($schoolyearOverview, fn ($query) => $query->whereIn('kind', TeachingPersonalAppointment::KINDS),
+                    fn ($query) => $query->where('date', '<=', $filters['until'])
+                        ->where(fn ($query) => $query->where('date', '>=', $filters['from'])->orWhere('repeat_until', '>=', $filters['from'])))
                 ->get() : collect();
 
             return [
@@ -52,6 +70,8 @@ class PersonalTimetableController extends Controller
                 'school_name' => $account->selectedSchool?->short_name ?: $account->selectedSchool?->long_name,
                 'hours' => $courses->isEmpty() ? [] : SchoolHourResource::collection($schoolHours->listForUser($account)),
                 'appointments' => PersonalAppointmentResource::collection($appointments),
+                ...($schoolyearOverview ? ['holiday_dates' => $holidays->listVisibleForTeacher($account)
+                    ->map(fn ($holiday) => $holiday->date->toDateString())->unique()->values()] : []),
                 'courses' => $courses->map(fn (TeachingCourse $course): array => [
                     'id' => (int) $course->id,
                     'title' => $course->title,
@@ -64,6 +84,7 @@ class PersonalTimetableController extends Controller
                     ]),
                 ]),
             ];
-        })->values(), 'meta' => ['schools_awaiting_confirmation' => $missingConfirmations]]);
+        })->values(), 'meta' => ['schools_awaiting_confirmation' => $missingConfirmations]])
+            ->header('Cache-Control', 'private, no-store');
     }
 }

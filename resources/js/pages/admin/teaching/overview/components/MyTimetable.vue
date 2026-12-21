@@ -60,10 +60,17 @@
                         color="primary"
                         prepend-icon="mdi-calendar-plus"
                         @click="$refs.personalAppointments.open()">Termin hinzufügen</v-btn>
+                    <label v-if="eveningSchoolContext" class="timetable-evening-toggle">
+                        <input :checked="showEveningSchool" :disabled="savingEveningSchoolPreference" type="checkbox" @change="saveEveningSchoolPreference">
+                        Abendgymnasium einblenden
+                    </label>
                 </div>
 
-                <!-- List View -->
                 <div v-if="appointmentLoadError" class="text-caption text-warning" role="status">{{ appointmentLoadError }}</div>
+                <div v-if="showEveningSchool && eveningSchoolContext && eveningSchoolMessage" role="status" class="text-body-2 text-medium-emphasis">
+                    {{ eveningSchoolMessage }}
+                </div>
+                <!-- List View -->
                 <v-card v-if="activeViewMode === 'list'" variant="outlined" class="mt-2">
                     <v-card-title class="text-subtitle-2 d-flex align-center ga-2">
                         <v-icon size="18">mdi-format-list-bulleted</v-icon>
@@ -74,7 +81,7 @@
                     <v-card-text class="pa-0">
                         <v-list density="compact">
                             <v-list-item v-for="appointment in personalAppointmentOccurrences" :key="`appointment-${appointment.id}-${appointment.occurrenceDate}-${appointment.occurrenceHour || 'all'}`" class="pa-2">
-                                <PersonalAppointmentCard :appointment="appointment" show-date @edit="$refs.personalAppointments.open($event)" />
+                                <PersonalAppointmentCard :appointment="appointment" :school="activeSchoolLabel" show-date @edit="$refs.personalAppointments.open($event)" />
                             </v-list-item>
                             <v-list-item v-for="item in filteredItems" :key="item.key" class="cursor-pointer pa-0" @click="openCourse(item)">
                                 <div :class="['timetable-lesson-card d-flex flex-column ga-2 w-100 pa-3', ...getStatusClass(item), { 'timetable-item--upcoming': isUpcomingLesson(item) }]" :style="getDateBackgroundStyle(item)">
@@ -144,11 +151,11 @@
                     <v-divider v-if="!v4Timetable" />
                     <v-card-text :class="v4Timetable ? 'pa-0' : 'pa-1'">
                         <div class="timetable-table-wrapper">
-                            <div class="timetable-grid-width" :style="{ minWidth: `${44 + tableWeekDays.length * 130}px` }">
+                            <div class="timetable-grid-width" :style="{ minWidth: `${combinedTimetable?.minWidth ?? 44 + tableWeekDays.length * 130}px` }">
                             <table v-scale-appointments class="timetable-grid-table" :aria-label="v4Timetable ? 'Stundenplan' : undefined">
                                 <colgroup>
-                                    <col style="width: 44px">
-                                    <col v-for="day in tableWeekDays" :key="normalizeDateToString(day)">
+                                    <col :style="combinedColumnWidth(0) || { width: '44px' }">
+                                    <col v-for="(day, index) in tableWeekDays" :key="normalizeDateToString(day)" :style="combinedColumnWidth(index + 1)">
                                 </colgroup>
                                 <thead>
                                     <tr>
@@ -156,8 +163,8 @@
                                         <th
                                             v-for="day in tableWeekDays"
                                             :key="normalizeDateToString(day)"
-                                            :class="['timetable-day-header-cell', { 'day-today': isDayToday(day), 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }]"
-                                            :title="isSchoolHoliday(day) ? `Ferien/Feiertag: ${formatDayDate(day)}` : isFreeTeachingDay(day) ? `Freier Tag: ${formatDayDate(day)}` : undefined"
+                                            :class="['timetable-day-header-cell', { 'day-today': isDayToday(day), 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeCalendarDay(day), 'day-holiday': isRecordedHoliday(day) && isFreeCalendarDay(day) }]"
+                                            :title="isSchoolHoliday(day) ? `Ferien/Feiertag: ${formatDayDate(day)}` : isFreeCalendarDay(day) ? `Freier Tag: ${formatDayDate(day)}` : undefined"
                                             :aria-label="isHighlightedTeachingDay(day) ? `${isDayToday(day) ? 'Heutiger Unterrichtstag' : 'Nächster Unterrichtstag'}: ${formatDayDate(day)}` : undefined">
                                             <div>{{ formatDayOfWeek(day) }}</div>
                                             <div class="timetable-day-date">{{ formatDayDate(day) }}</div>
@@ -165,13 +172,50 @@
                                         </th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody v-if="combinedTimetable">
+                                    <tr>
+                                        <td :colspan="tableWeekDays.length + 1">
+                                            <TimetableTimeGrid :grid="combinedTimetable">
+                                                <template #entry="{ entry }">
+                                                    <PersonalAppointmentCard v-if="entry.appointment" :appointment="entry.appointment"
+                                                        :school="entry.appointment.linkedSchool || activeSchoolLabel" :read-only="Boolean(entry.appointment.linkedSchool)"
+                                                        :class="{ 'timetable-linked-school': entry.appointment.linkedSchool }"
+                                                        @edit="$refs.personalAppointments.open($event)" />
+                                                    <article v-else-if="entry.evening" class="timetable-grid-item timetable-evening-lesson timetable-linked-school"
+                                                        :class="{ 'timetable-item--free': entry.cancelled, 'timetable-item--exam': entry.exam }">
+                                                        <div class="timetable-card-labels">
+                                                            <span class="timetable-school-label" :title="EVENING_SCHOOL_NAME">{{ entry.school }}</span>
+                                                            <span v-if="entry.cancelled" class="timetable-cancelled-label">Entfallen</span>
+                                                        </div>
+                                                        <div class="timetable-card-header">
+                                                            <div class="timetable-card-heading">
+                                                                <div class="timetable-grid-course">{{ entry.title }}</div>
+                                                            </div>
+                                                        </div>
+                                                        <span class="timetable-grid-class">{{ entry.time ? `${entry.time.from}–${entry.time.until}` : `${entry.hours[0]}. Std.` }}</span>
+                                                        <span v-if="entry.exam && !entry.cancelled">Prüfung</span>
+                                                    </article>
+                                                    <TimetableLessonCard v-else :item="entry.item" :cancelled="hasFreeStatus(entry.item, entry.hours[0])"
+                                                        :curriculum-enabled="config?.user?.teaching_curricula_enabled !== false"
+                                                        :time-label="entry.time ? `${entry.time.from}–${entry.time.until}` : `${entry.hours[0]}. Std.`"
+                                                        :lesson-content="range === RANGE_TODAY && entry.item.content ? contentHtml(entry.item.content) : undefined"
+                                                        :school="activeSchoolLabel"
+                                                        :work-icon-color="entry.item.workScheduled ? scheduledWorkIconColor(entry.item.date) : undefined"
+                                                        :class="[...getStatusClass(entry.item, entry.hours[0]), { 'timetable-item--upcoming': entry.hours.some((hour) => isUpcomingLesson(entry.item, hour)) }]"
+                                                        @open="openCourse" />
+                                                </template>
+                                            </TimetableTimeGrid>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                                <tbody v-else>
                                     <tr v-if="outsideAppointmentPlacements.length">
                                         <td class="timetable-hour-cell"><span class="text-caption">Vor Unterricht</span></td>
                                         <td v-for="day in tableWeekDays" :key="normalizeDateToString(day)" class="timetable-grid-cell timetable-gap-cell" :class="{ 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }">
                                             <div class="personal-appointment-cell">
                                                 <PersonalAppointmentCard v-for="placement in outsideAppointmentsOnDay(day)" :key="`${placement.appointment.id}-${placement.segments[0].starts_at}`"
                                                     class="timetable-duration-card" :data-duration="personalAppointmentDuration(placement.segments)" :data-gap-minutes="placement.gapMinutes"
+                                                    :school="activeSchoolLabel"
                                                     :appointment="{ ...placement.appointment, time_segments: placement.segments }" @edit="$refs.personalAppointments.open(placement.appointment)" />
                                             </div>
                                         </td>
@@ -190,52 +234,23 @@
                                             class="timetable-grid-cell" :class="{ 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }">
                                             <div class="timetable-cell-content">
                                             <div v-if="getTableCellItems(day, hour).length" class="timetable-cell-courses">
-                                            <div
+                                            <TimetableLessonCard
                                                 v-for="item in getTableCellItems(day, hour)"
                                                 :key="item.key"
-                                                :class="['timetable-grid-item', ...getStatusClass(item, hour), { 'timetable-grid-item--block': tableCellSpan(day, hour) > 1, 'timetable-item--upcoming': tableBlockHours(day, hour).some((blockHour) => isUpcomingLesson(item, blockHour)) }]"
+                                                :item="item"
+                                                :cancelled="hasFreeStatus(item, hour)"
+                                                :curriculum-enabled="config?.user?.teaching_curricula_enabled !== false"
+                                                :time-label="tableLessonTimeLabel(day, hour)"
+                                                :work-icon-color="item.workScheduled ? scheduledWorkIconColor(item.date) : undefined"
+                                                :lesson-content="range === RANGE_TODAY && item.content ? contentHtml(item.content) : undefined"
+                                                :class="[...getStatusClass(item, hour), { 'timetable-grid-item--block': tableCellSpan(day, hour) > 1, 'timetable-item--upcoming': tableBlockHours(day, hour).some((blockHour) => isUpcomingLesson(item, blockHour)) }]"
                                                 :style="tableCellSpan(day, hour) > 1 ? { '--timetable-lesson-span': tableCellSpan(day, hour) } : undefined"
-                                                @click="openCourse(item)">
-                                                <div class="timetable-card-header">
-                                                    <div class="timetable-card-heading">
-                                                        <div v-if="hasFreeStatus(item, hour)" class="timetable-cancelled-label">Entfallen</div>
-                                                        <div class="timetable-grid-course">{{ item.courseTitle }}</div>
-                                                    </div>
-                                                    <div v-if="!hasFreeStatus(item, hour)" class="timetable-status-icons">
-                                                    <v-icon class="timetable-attendance-status" size="16"
-                                                        :icon="isAttendanceChecked(item) ? 'mdi-check' : 'mdi-alert-circle-outline'"
-                                                        :color="isAttendanceChecked(item) ? 'success' : 'warning'" role="img" :aria-hidden="false"
-                                                        :aria-label="isAttendanceChecked(item) ? 'Anwesenheit geprüft' : 'Anwesenheit noch nicht geprüft'"
-                                                        :title="isAttendanceChecked(item) ? 'Anwesenheit geprüft' : 'Anwesenheit noch nicht geprüft'" />
-                                                    <v-icon class="timetable-content-status" size="16" icon="mdi-text-box-outline"
-                                                        :color="item.contentEntered ? 'success' : 'warning'" role="img" :aria-hidden="false"
-                                                        :aria-label="item.contentEntered ? 'Unterrichtsstoff eingetragen' : 'Unterrichtsstoff noch nicht eingetragen'"
-                                                        :title="item.contentEntered ? 'Unterrichtsstoff eingetragen' : 'Unterrichtsstoff noch nicht eingetragen'" />
-                                                    <v-icon v-if="config?.user?.teaching_curricula_enabled !== false && item.curriculumAssigned" class="timetable-curriculum-status" size="16"
-                                                        icon="mdi-book-education-outline" color="deep-purple" role="img" :aria-hidden="false"
-                                                        aria-label="Curriculum-Eintrag zugeordnet" title="Curriculum-Eintrag zugeordnet" />
-                                                    <v-icon v-if="item.workScheduled" class="timetable-work-status" size="16"
-                                                        icon="mdi-brain" :color="scheduledWorkIconColor(item.date)" role="img" :aria-hidden="false"
-                                                        aria-label="Arbeit vorgesehen" title="Arbeit vorgesehen" />
-                                                    </div>
-                                                </div>
-                                                <div class="timetable-grid-class">{{ item.classLabel }}</div>
-                                                <div v-if="tableCellSpan(day, hour) > 1" class="timetable-grid-class">
-                                                    {{ hour }}.–{{ Number(hour) + tableCellSpan(day, hour) - 1 }}. Std
-                                                    <template v-if="formatHoursTimeRange(tableBlockHours(day, hour)) !== '-'"> · {{ formatHoursTimeRange(tableBlockHours(day, hour)) }}</template>
-                                                </div>
-                                                <div v-if="range === RANGE_TODAY && item.content" class="timetable-grid-content" v-html="contentHtml(item.content)"></div>
-                                                <div v-if="!hasFreeStatus(item, hour) && item.attendanceCounts" class="timetable-attendance-counts"
-                                                    :aria-label="`${item.attendanceCounts.present} anwesend / ${item.attendanceCounts.absent} abwesend`">
-                                                    <span class="text-success">{{ item.attendanceCounts.present }}</span>
-                                                    <span>/</span>
-                                                    <span class="text-error">{{ item.attendanceCounts.absent }}</span>
-                                                </div>
-                                            </div>
+                                                @open="openCourse" />
                                             </div>
                                             <div v-for="column in tablePersonalAppointmentColumns(day, hour)" :key="column.appointment.id"
                                                 class="timetable-cell-appointments" :style="{ gridTemplateRows: tableBlockSlots(day, hour).map((slot) => slot.gap ? 'minmax(28px, auto)' : 'minmax(min-content, 1fr)').join(' ') }">
                                                 <PersonalAppointmentCard v-for="block in column.blocks" :key="block.start"
+                                                    :school="activeSchoolLabel"
                                                     :class="{ 'timetable-duration-card': tableBlockSlots(day, hour)[block.start - 1]?.gap }"
                                                     :data-duration="tableBlockSlots(day, hour)[block.start - 1]?.gap ? personalAppointmentDuration(block.time_segments) : undefined"
                                                     :data-gap-minutes="block.gapMinutes"
@@ -254,6 +269,7 @@
                                                 <div class="personal-appointment-cell">
                                                     <PersonalAppointmentCard v-for="placement in gapAppointmentsOnDay(day, hour)" :key="`${placement.appointment.id}-${placement.segments[0].starts_at}`"
                                                         class="timetable-duration-card" :data-duration="personalAppointmentDuration(placement.segments)" :data-gap-minutes="placement.gapMinutes"
+                                                        :school="activeSchoolLabel"
                                                         :appointment="{ ...placement.appointment, time_segments: placement.segments }" @edit="$refs.personalAppointments.open(placement.appointment)" />
                                                 </div>
                                             </td>
@@ -275,21 +291,29 @@
 </template>
 
 <script>
+import axios from 'axios'
 import { applicationDate, parseLocalDate, scheduledWorkIconColor } from '@/helpers/date'
 import { teachingWorksVisible } from '@/helpers/workOverview'
-import { cancelledCourseDateHours, activeCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
+import { cancelledCourseDateHours, activeCourseDateHours, courseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
+import { index as personalTimetableIndex } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTimetableController'
+import { index as hopperAccountsIndex } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
 import { mapState, mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
+import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalAppointments from './PersonalAppointments.vue'
 import PersonalAppointmentCard from './PersonalAppointmentCard.vue'
-import { nextPersonalAppointmentDate, personalAppointmentDuration, personalAppointmentHeight, personalAppointmentGridPlacement, personalAppointmentOccurrences, personalAppointmentTimeline } from '@/helpers/teachingPersonalAppointments'
+import TimetableLessonCard from './TimetableLessonCard.vue'
+import TimetableTimeGrid from './TimetableTimeGrid.vue'
+import { cancelledAppointmentDates, nextPersonalAppointmentDate, personalAppointmentDuration, personalAppointmentHeight, personalAppointmentGridPlacement, personalAppointmentOccurrences, personalAppointmentSegments, personalAppointmentTimeline } from '@/helpers/teachingPersonalAppointments'
+import { timetableInterval, timetableLessonBlocks, timetableTimeGrid } from '@/helpers/timetableTimeGrid'
 
+const EVENING_SCHOOL_NAME = 'Abendgymnasium Salzburg'
 const RANGE_TODAY = 'today'
 const RANGE_WEEK = 'week'
 const RANGE_NEXT_WEEK = 'next_week'
@@ -330,7 +354,7 @@ const scaleAppointments = {
 
 export default {
     directives: { scaleAppointments },
-    components: { ItsGridBox, PersonalAppointments, PersonalAppointmentCard },
+    components: { ItsGridBox, PersonalAppointments, PersonalAppointmentCard, TimetableLessonCard, TimetableTimeGrid },
     props: { v4Timetable: Boolean },
 
     beforeMount() {
@@ -388,6 +412,7 @@ export default {
 
     beforeUnmount() {
         clearInterval(this.nowTimer)
+        this.eveningSchoolRequest?.abort()
         this.timetableDisposed = true
         window.removeEventListener('scroll', this.persistTimetableView, true)
         window.removeEventListener('pagehide', this.persistTimetableView)
@@ -395,6 +420,7 @@ export default {
 
     data() {
         return {
+            EVENING_SCHOOL_NAME,
             RANGE_TODAY,
             RANGE_WEEK,
             RANGE_NEXT_WEEK,
@@ -411,17 +437,138 @@ export default {
             nowTimer: null,
             appointmentDefinitions: [],
             appointmentLoadError: '',
+            savingEveningSchoolPreference: false,
+            eveningSchoolRequest: null,
+            eveningSchoolSchedule: [],
+            eveningSchoolMessage: '',
         }
     },
 
     computed: {
+        activeSchoolLabel() {
+            const school = this.config?.selected_school
+            if (school?.short_name === 'BFB' || school?.long_name === EVENING_SCHOOL_NAME) return 'Abendgymnasium'
+            return school?.short_name || school?.long_name
+        },
+        eveningSchoolContext() {
+            const school = this.config?.selected_school
+            const userId = this.config?.user?.id
+            if (!this.v4Timetable || !school?.id || !userId || school.long_name === EVENING_SCHOOL_NAME || school.short_name === 'BFB') return ''
+            return `${userId}:${school.id}:${this.config?.selected_schoolyear?.id ?? ''}`
+        },
+        showEveningSchool() {
+            return Boolean(this.eveningSchoolContext) && this.config?.user?.teaching_show_evening_school === true
+        },
+        selectedEveningSchoolContext() {
+            return this.showEveningSchool ? this.eveningSchoolContext : ''
+        },
+        eveningLessonsByDay() {
+            const days = new Map()
+            if (!this.showEveningSchool || !this.eveningSchoolContext) return days
+
+            for (const schedule of this.eveningSchoolSchedule) {
+                const periods = new Map(schedule.hours.map((period) => [Number(period.hour), period]))
+                const holidayDates = new Set(schedule.holiday_dates || [])
+                for (const course of schedule.courses) {
+                    const groups = new Map()
+                    for (const date of course.course_dates) {
+                        const status = (date.status || []).filter((value) => typeof value === 'string' && !value.startsWith('cancelled_hour:')).sort()
+                        const cancelledHours = new Set(cancelledCourseDateHours(date))
+                        for (const hour of courseDateHours(date)) {
+                            const cancelled = holidayDates.has(date.date) || cancelledHours.has(hour)
+                            const key = JSON.stringify([date.date, status, cancelled])
+                            if (!groups.has(key)) {
+                                groups.set(key, { date: date.date, status, cancelled, hours: [] })
+                            }
+                            groups.get(key).hours.push(hour)
+                        }
+                    }
+                    for (const [groupKey, group] of groups) {
+                        const lessons = days.get(group.date) ?? []
+                        const blocks = timetableLessonBlocks(group.hours, (hour) => periods.get(hour), () => groupKey)
+                        for (const block of blocks) {
+                            lessons.push({
+                                key: `evening-${schedule.school_id}-${course.id}-${groupKey}-${block.hours[0]}`,
+                                title: course.title,
+                                school: schedule.schoolLabel,
+                                evening: true,
+                                time: block.time,
+                                hours: block.hours,
+                                cancelled: group.cancelled,
+                                exam: this.hasExamStatus(group),
+                            })
+                        }
+                        days.set(group.date, lessons)
+                    }
+                }
+            }
+            return days
+        },
+        combinedTimetable() {
+            if (!this.v4Timetable || (!this.linkedAppointmentOccurrences.length
+                && !this.tableWeekDays.some((day) => this.eveningLessonsByDay.has(this.normalizeDateToString(day))))) return null
+
+            const days = this.tableWeekDays.map((day) => {
+                const date = this.normalizeDateToString(day)
+                return {
+                    date,
+                    label: `${this.formatDayOfWeek(day)} ${this.formatDayDate(day)}`,
+                    free: this.isFreeCalendarDay(day),
+                    holiday: this.isRecordedHoliday(day) && this.isFreeCalendarDay(day),
+                    entries: [...(this.eveningLessonsByDay.get(date) || [])],
+                }
+            })
+            const entriesByDay = new Map(days.map((day) => [day.date, day.entries]))
+            for (const item of this.filteredItems) {
+                const entries = entriesByDay.get(item.date)
+                if (!entries) continue
+                const blocks = timetableLessonBlocks(item.hours, (hour) => this.schoolHoursByHour[hour], (hour) => this.getStatusClass(item, hour).join(' '))
+                for (const block of blocks) {
+                    entries.push({ key: `${item.key}-${block.hours[0]}`, item, hours: block.hours, time: block.time })
+                }
+            }
+            for (const appointment of [...this.personalAppointmentOccurrences, ...this.linkedAppointmentOccurrences]) {
+                const entries = entriesByDay.get(appointment.occurrenceDate)
+                if (entries) entries.push(...this.timetableAppointmentEntries(appointment))
+            }
+            return timetableTimeGrid(days)
+        },
+        eveningSchoolDates() {
+            return [...this.eveningLessonsByDay.keys()].sort().map((date) => ({
+                date,
+                dateObj: parseLocalDate(date),
+                hasTeaching: this.eveningLessonsByDay.get(date).some((lesson) => !lesson.cancelled),
+            }))
+        },
         personalAppointmentOccurrences() {
             const [from, until] = this.currentRangeBounds()
             if (!from || !until) return []
             return personalAppointmentOccurrences(this.appointmentDefinitions, this.normalizeDateToString(from), this.normalizeDateToString(until))
+                .map((appointment) => ({ ...appointment, cancelled: this.cancelledActiveAppointmentDates.has(appointment.occurrenceDate) }))
+        },
+        cancelledActiveAppointmentDates() {
+            return cancelledAppointmentDates(this.recordedHolidayDates, this.timetableItems
+                .filter((item) => item.hours.length)
+                .map((item) => ({ date: item.date, cancelled: this.hasFreeStatus(item) })))
+        },
+        linkedAppointmentDefinitions() {
+            if (!this.showEveningSchool) return []
+            return this.eveningSchoolSchedule.flatMap((schedule) => {
+                const lessons = schedule.courses.flatMap((course) => course.course_dates)
+                    .filter((date) => courseDateHours(date).length)
+                    .map((date) => ({ date: date.date, cancelled: !activeCourseDateHours(date).length }))
+                const cancelledDates = cancelledAppointmentDates(schedule.holiday_dates || [], lessons)
+                return (schedule.appointments || []).map((appointment) => ({ ...appointment, linkedSchool: schedule.schoolLabel, cancelledDates }))
+            })
+        },
+        linkedAppointmentOccurrences() {
+            const [from, until] = this.currentRangeBounds()
+            if (!from || !until) return []
+            return personalAppointmentOccurrences(this.linkedAppointmentDefinitions, this.normalizeDateToString(from), this.normalizeDateToString(until))
+                .map((appointment) => ({ ...appointment, cancelled: appointment.cancelledDates.has(appointment.occurrenceDate) }))
         },
         appointmentBoundaryItems() {
-            return this.appointmentDefinitions.flatMap((appointment) => [
+            return [...this.appointmentDefinitions, ...this.linkedAppointmentDefinitions].flatMap((appointment) => [
                 { dateObj: parseLocalDate(appointment.date) },
                 { dateObj: parseLocalDate(appointment.repeat_until || appointment.date) },
             ])
@@ -543,7 +690,9 @@ export default {
         },
         highlightedTeachingDate() {
             const today = parseLocalDate(this.viennaNow.date)
-            return this.timetableItems.find((item) => !this.hasFreeStatus(item) && item.dateObj >= today)?.date || null
+            const active = this.timetableItems.find((item) => !this.hasFreeStatus(item) && item.dateObj >= today)?.date
+            const evening = this.eveningSchoolDates?.find((item) => item.hasTeaching && item.dateObj >= today)?.date
+            return evening && (!active || evening < active) ? evening : active || null
         },
         schoolHolidayDates() {
             return new Set((this.my_holidays || []).filter((holiday) => holiday.scope === 'school')
@@ -568,7 +717,7 @@ export default {
         occupiedTeachingDates() {
             return new Set([
                 ...this.timetableItems.filter((item) => !this.hasFreeStatus(item)).map((item) => item.date),
-                ...this.personalAppointmentOccurrences.filter((appointment) => appointment.kind !== 'special_assignment')
+                ...this.personalAppointmentOccurrences.filter((appointment) => !appointment.cancelled && appointment.kind !== 'special_assignment')
                     .map((appointment) => appointment.occurrenceDate),
             ])
         },
@@ -640,7 +789,7 @@ export default {
                 if (!this.semesterMeta.sem2Start) return false
                 return this.selectedSemesterNumber > 1
             }
-            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || [])].sort((left, right) => left.dateObj - right.dateObj)
+            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.eveningSchoolDates || [])].sort((left, right) => left.dateObj - right.dateObj)
             if (!items.length) return false
             const [from] = this.currentRangeBounds()
             if (!from) return false
@@ -653,7 +802,7 @@ export default {
                 if (!this.semesterMeta.sem2Start) return false
                 return this.selectedSemesterNumber < 2
             }
-            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || [])].sort((left, right) => left.dateObj - right.dateObj)
+            const items = [...this.timetableItems, ...(this.appointmentBoundaryItems || []), ...(this.eveningSchoolDates || [])].sort((left, right) => left.dateObj - right.dateObj)
             if (!items.length) return false
             const [, until] = this.currentRangeBounds()
             if (!until) return false
@@ -675,7 +824,10 @@ export default {
             const cur = new Date(from)
             while (cur <= until) {
                 const dayOfWeek = cur.getDay()
-                if ((dayOfWeek >= 1 && dayOfWeek <= 5) || (this.personalAppointmentOccurrences || []).some((appointment) => appointment.occurrenceDate === this.normalizeDateToString(cur))) {
+                const date = this.normalizeDateToString(cur)
+                if ((dayOfWeek >= 1 && dayOfWeek <= 5) || this.eveningLessonsByDay?.has(date)
+                    || this.linkedAppointmentOccurrences?.some((appointment) => appointment.occurrenceDate === date)
+                    || (this.personalAppointmentOccurrences || []).some((appointment) => appointment.occurrenceDate === date)) {
                     days.push(new Date(cur))
                 }
                 cur.setDate(cur.getDate() + 1)
@@ -727,6 +879,14 @@ export default {
     },
 
     watch: {
+        selectedEveningSchoolContext: {
+            handler(context) {
+                this.clearEveningSchool()
+                if (context) this.loadEveningSchool()
+            },
+            immediate: true,
+            flush: 'sync',
+        },
         v4Timetable(enabled) {
             if (!enabled || this.isAllowedRange(this.range)) return
             this.range = this.defaultRange()
@@ -739,6 +899,57 @@ export default {
     },
 
     methods: {
+        async saveEveningSchoolPreference(event) {
+            const checkbox = event.target
+            this.savingEveningSchoolPreference = true
+            try {
+                const saved = await useTeachingStore().saveSettings({ teaching_show_evening_school: checkbox.checked }, { notifySuccess: false })
+                if (!saved) checkbox.checked = this.showEveningSchool
+            } finally {
+                this.savingEveningSchoolPreference = false
+            }
+        },
+        clearEveningSchool() {
+            this.eveningSchoolRequest?.abort()
+            this.eveningSchoolRequest = null
+            this.eveningSchoolSchedule = []
+            this.eveningSchoolMessage = ''
+        },
+        async loadEveningSchool() {
+            const request = new AbortController()
+            this.eveningSchoolRequest = request
+            this.eveningSchoolMessage = 'Abendgymnasium wird geladen …'
+            try {
+                const { data: accounts } = await axios.get(hopperAccountsIndex.url(), { signal: request.signal })
+                if (request.signal.aborted) return
+                const school = accounts.data.find((account) => account.school_label === EVENING_SCHOOL_NAME
+                    && Number(account.school_id) !== Number(this.config.selected_school.id))
+                if (!school) {
+                    this.eveningSchoolMessage = 'Für das Abendgymnasium ist kein verknüpftes Hopp-Konto verfügbar.'
+                    return
+                }
+
+                const { data: timetable } = await axios.get(personalTimetableIndex.url(), {
+                    signal: request.signal,
+                    params: { range: 'schoolyear_overview', school_scope: 'selected', school_ids: [school.school_id] },
+                })
+                if (request.signal.aborted) return
+                this.eveningSchoolSchedule = timetable.data.filter((schedule) => Number(schedule.school_id) === Number(school.school_id))
+                    .map((schedule) => ({ ...schedule, schoolLabel: 'Abendgymnasium' }))
+                this.eveningSchoolMessage = this.eveningSchoolSchedule.length ? '' : 'Der Stundenplan des Abendgymnasiums ist für dieses Konto derzeit nicht verfügbar.'
+            } catch (error) {
+                if (request.signal.aborted) return
+                if (error.response?.status === 401 || error.response?.data?.code === 'linked_timetable_confirmation_required') {
+                    this.eveningSchoolMessage = 'Die aktuelle Anmeldung konnte nicht bestätigt werden. Bitte melde dich erneut bei Schooltool an.'
+                } else if (error.response?.status === 422) {
+                    this.eveningSchoolMessage = error.response.data?.errors?.school_ids?.[0] || 'Der Stundenplan des Abendgymnasiums konnte nicht geladen werden.'
+                } else {
+                    this.eveningSchoolMessage = 'Der Stundenplan des Abendgymnasiums konnte nicht geladen werden.'
+                }
+            } finally {
+                if (this.eveningSchoolRequest === request) this.eveningSchoolRequest = null
+            }
+        },
         isAllowedRange(range) {
             return [RANGE_TODAY, RANGE_WEEK, RANGE_NEXT_WEEK].includes(range)
         },
@@ -746,6 +957,33 @@ export default {
             return scheduledWorkIconColor(date, new Date(this.nowTs))
         },
         personalAppointmentDuration,
+        timetableAppointmentEntries(appointment) {
+            const segments = personalAppointmentSegments(appointment)
+            const byHour = new Map(segments.filter((segment) => segment.hour).map((segment) => [Number(segment.hour), segment]))
+            const selectedBlocks = timetableLessonBlocks([...byHour.keys()], (hour) => {
+                const segment = byHour.get(hour)
+                return { from: segment.starts_at, until: segment.ends_at }
+            }, () => '')
+            const blocks = [
+                ...selectedBlocks.map((block) => ({
+                    time: block.time,
+                    segments: block.hours.map((hour) => byHour.get(hour)),
+                })),
+                ...segments.filter((segment) => !segment.hour).map((segment) => ({
+                    time: timetableInterval(segment.starts_at, segment.ends_at),
+                    segments: [segment],
+                })),
+            ]
+            return blocks.map((block, index) => ({
+                key: `appointment-${appointment.id}-${appointment.occurrenceHour ?? 'all'}-${index}`,
+                time: block.time,
+                appointment: {
+                    ...appointment,
+                    time_segments: block.segments,
+                    occurrenceHour: block.segments.length === 1 ? block.segments[0].hour ?? null : null,
+                },
+            }))
+        },
         personalAppointmentsOnDay(day) {
             return this.personalAppointmentOccurrences.filter((appointment) => appointment.occurrenceDate === this.normalizeDateToString(day))
         },
@@ -879,13 +1117,17 @@ export default {
         },
         nextCourseWeekStart(today) {
             const currentWeekEnd = this.endOfWeek(today)
-            const nextCourseDate = this.timetableItems
+            const nextActiveCourseDate = this.timetableItems
                 .filter((item) => !this.hasFreeStatus(item))
                 .map((item) => item?.dateObj)
                 .find((date) => date instanceof Date && !isNaN(date.getTime()) && date > currentWeekEnd)
+            const nextEveningCourseDate = this.eveningSchoolDates?.find((item) => item.hasTeaching && item.dateObj > currentWeekEnd)?.dateObj
+            const nextCourseDate = nextEveningCourseDate && (!nextActiveCourseDate || nextEveningCourseDate < nextActiveCourseDate)
+                ? nextEveningCourseDate : nextActiveCourseDate
 
-            const appointmentDate = this.appointmentDefinitions?.length
-                ? nextPersonalAppointmentDate(this.appointmentDefinitions, this.normalizeDateToString(today)) : null
+            const activeAppointments = (this.appointmentDefinitions || []).map((appointment) => ({ ...appointment, cancelledDates: this.cancelledActiveAppointmentDates }))
+            const appointments = [...activeAppointments, ...(this.linkedAppointmentDefinitions || [])]
+            const appointmentDate = appointments.length ? nextPersonalAppointmentDate(appointments, this.normalizeDateToString(today)) : null
             if (appointmentDate && (!nextCourseDate || parseLocalDate(appointmentDate) < nextCourseDate)) {
                 return this.startOfWeek(parseLocalDate(appointmentDate))
             }
@@ -1019,6 +1261,13 @@ export default {
         isFreeTeachingDay(day) {
             return this.isRecordedHoliday(day) || !this.occupiedTeachingDates.has(this.normalizeDateToString(day))
         },
+        isFreeCalendarDay(day) {
+            const date = this.normalizeDateToString(day)
+            const hasEveningTeaching = this.eveningLessonsByDay.get(date)?.some((lesson) => !lesson.cancelled)
+            const hasLinkedDuty = this.linkedAppointmentOccurrences.some((appointment) => appointment.occurrenceDate === date
+                && !appointment.cancelled && appointment.kind !== 'special_assignment')
+            return !hasEveningTeaching && !hasLinkedDuty && this.isFreeTeachingDay(day)
+        },
         isRecordedHoliday(day) {
             return this.recordedHolidayDates.has(this.normalizeDateToString(day))
         },
@@ -1065,6 +1314,16 @@ export default {
         },
         tableBlockHours(day, hour) {
             return Array.from({ length: this.tableCellSpan(day, hour) }, (_, index) => Number(hour) + index)
+        },
+        tableLessonTimeLabel(day, hour) {
+            const hours = this.tableBlockHours(day, hour)
+            if (hours.length < 2) return undefined
+            const time = this.formatHoursTimeRange(hours)
+            return `${hour}.–${hours.at(-1)}. Std${time === '-' ? '' : ` · ${time}`}`
+        },
+        combinedColumnWidth(index) {
+            if (!this.combinedTimetable) return undefined
+            return { width: `${this.combinedTimetable.columnRatios[index] * 100}%` }
         },
         navigatePrevious() {
             if (this.range === RANGE_CURRENT_SEMESTER && !this.canNavigatePrevious) return
@@ -1201,7 +1460,7 @@ export default {
 </script>
 
 <style scoped>
-.timetable-card-header {
+:deep(.timetable-card-header) {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -1209,19 +1468,19 @@ export default {
     min-width: 0;
 }
 
-.timetable-card-heading {
+:deep(.timetable-card-heading) {
     flex: 1;
     min-width: 0;
 }
 
-.timetable-status-icons {
+:deep(.timetable-status-icons) {
     display: flex;
     flex: none;
     align-items: center;
     gap: 4px;
 }
 
-.timetable-attendance-counts {
+:deep(.timetable-attendance-counts) {
     display: flex;
     justify-content: flex-end;
     gap: 3px;
@@ -1251,6 +1510,21 @@ export default {
 .timetable-v4-controls > .timetable-range-toggle { justify-self: start; max-width: 100%; }
 .timetable-v4-controls > .timetable-date-navigation { justify-self: center; min-width: 0; }
 .timetable-v4-controls > .teaching-v4-action { justify-self: end; }
+.timetable-v4-controls > .timetable-evening-toggle {
+    grid-column: 1 / -1;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    cursor: pointer;
+    font-size: 0.875rem;
+}
+.timetable-evening-toggle input {
+    width: 16px;
+    height: 16px;
+    accent-color: rgb(var(--v-theme-primary));
+}
 .timetable-v4-controls :deep(.timetable-range-toggle .v-btn) {
     min-height: 40px;
     height: 40px !important;
@@ -1290,7 +1564,7 @@ export default {
     border-left: 4px solid #8eb89a;
 }
 
-.timetable-cancelled-label {
+:deep(.timetable-cancelled-label) {
     display: inline-block;
     width: fit-content;
     padding: 1px 5px;
@@ -1407,6 +1681,51 @@ export default {
     vertical-align: top;
 }
 
+.timetable-grid-item.timetable-evening-lesson {
+    background: rgba(var(--v-theme-primary), 0.13);
+    cursor: default;
+    font-size: 0.72rem;
+    opacity: 1;
+}
+
+:deep(.timetable-linked-school) {
+    box-shadow: inset 2px 0 rgb(var(--v-theme-primary));
+}
+
+:deep(.timetable-school-label) {
+    align-self: flex-start;
+    max-width: 100%;
+    margin-bottom: 2px;
+    border-radius: 4px;
+    padding: 1px 5px;
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    color: inherit;
+    font-size: 0.66rem;
+    font-weight: 400;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+:deep(.timetable-card-labels) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin-bottom: 2px;
+}
+
+:deep(.timetable-card-labels .timetable-school-label) {
+    align-self: auto;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+:deep(.timetable-card-labels .timetable-cancelled-label) {
+    flex-shrink: 0;
+    margin: 0 0 0 auto;
+    white-space: nowrap;
+}
+
 .timetable-hour-header-cell {
     width: 44px;
     min-width: 44px;
@@ -1497,7 +1816,7 @@ export default {
     margin-bottom: 0;
 }
 
-.timetable-grid-course {
+:deep(.timetable-grid-course) {
     font-weight: 600;
     font-size: 0.75rem;
     white-space: normal;
@@ -1505,7 +1824,7 @@ export default {
     flex-shrink: 1;
 }
 
-.timetable-grid-class {
+:deep(.timetable-grid-class) {
     font-size: 0.7rem;
     opacity: 0.7;
     overflow-wrap: anywhere;
@@ -1515,14 +1834,14 @@ export default {
     flex-wrap: wrap;
 }
 
-.timetable-grid-content {
+:deep(.timetable-grid-content) {
     font-size: 0.7rem;
     margin-top: 2px;
     opacity: 0.85;
     white-space: normal;
 }
 
-.timetable-grid-content :deep(p) {
+:deep(.timetable-grid-content p) {
     margin: 0;
     min-height: 1em;
 }

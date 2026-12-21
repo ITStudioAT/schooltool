@@ -387,7 +387,7 @@
                             { 'materials-v2-card--appointment': isAppointment(item) },
                         ]"
                         :style="{ '--materials-v2-area-color': item.todo_priority || isAppointment(item) ? reminderArea.color : area.color }"
-                        rounded="lg"
+                        :rounded="item.todo_priority ? '0' : 'lg'"
                         elevation="0"
                         :role="canUseOverviewAction(item) ? undefined : 'button'"
                         :tabindex="canUseOverviewAction(item) ? undefined : 0"
@@ -406,7 +406,7 @@
                                 :title="formatReminderDate(item.reminder_date)"
                                 class="materials-v2-appointment-date">
                                 <span class="d-sr-only">{{ formatReminderDate(item.reminder_date) }}</span>
-                                <span aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { month: 'long' }) }}</span>
+                                <span aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { month: 'long', year: 'numeric' }) }}</span>
                                 <strong aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { day: '2-digit' }) }}</strong>
                                 <span aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { weekday: 'long' }) }}</span>
                             </time>
@@ -496,16 +496,15 @@
                                 <v-btn
                                     v-if="canUseOverviewAction(item)"
                                     class="materials-v2-appointment-completion"
-                                    :prepend-icon="item.appointment_completed_at ? 'mdi-undo' : 'mdi-check'"
+                                    :prepend-icon="item.appointment_completed_at ? 'mdi-undo' : 'mdi-check-circle-outline'"
                                     :disabled="updatingAppointmentIds.has(item.id)"
                                     :aria-label="item.appointment_completed_at
                                         ? `${item.title} wieder öffnen`
                                         : `${item.title} als erledigt markieren`"
                                     size="small"
-                                    density="compact"
-                                    variant="text"
+                                    variant="tonal"
                                     @click.stop="setAppointmentCompleted(item, !item.appointment_completed_at)">
-                                    {{ item.appointment_completed_at ? 'Wieder öffnen' : 'Erledigt' }}
+                                    {{ item.appointment_completed_at ? 'Wieder öffnen' : 'Als erledigt markieren' }}
                                 </v-btn>
                             </div>
                         </div>
@@ -2130,6 +2129,7 @@ let linkPreviewTimer = null
 let linkPreviewRequestId = 0
 let isResettingFiltersAfterCreate = false
 let pendingFilterNavigation = null
+let calendarDateAfterAppointmentEdit = null
 let isInitialLoad = true
 const { configurePolling } = useMaterialsV2Polling(() => {
     if (!loading.value) {
@@ -2324,7 +2324,8 @@ const reminderViewSelection = computed({
         }
 
         appointmentListScope.value = 'current'
-        calendarFocusDate.value = applicationDate()
+        calendarFocusDate.value = calendarDateAfterAppointmentEdit ?? applicationDate()
+        calendarDateAfterAppointmentEdit = null
         calendarDisplayMode.value = selection
         reminderDisplayMode.value = 'calendar'
     },
@@ -3810,6 +3811,10 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                     : {}),
             })
             const saved = response?.data?.data
+            const savedAppointmentDate = saved?.reminder_date ?? materialForm.reminderDate
+            if (isSavingReminder && !isSavingTodo && isReminderListView.value && isCalendarDate(savedAppointmentDate)) {
+                calendarDateAfterAppointmentEdit = savedAppointmentDate
+            }
             const previousCustomCategory = itemCustomCategory(editedItem)
             const isPersonalFilter = isCustomCategorySelected.value
             const previousCategory = isPersonalFilter && previousCustomCategory
@@ -4635,7 +4640,7 @@ function notify(message, type = 'success') {
     padding: 0.55rem 0.8rem 0.75rem 0.35rem;
     border: 1px solid color-mix(in srgb, var(--todo-accent) 24%, #fff);
     border-inline-start: 4px solid var(--todo-accent);
-    border-radius: 0.75rem;
+    border-radius: 0;
     background: linear-gradient(110deg, var(--todo-wash), #fff 76%);
     color: #172d3b;
 }
@@ -5149,6 +5154,11 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-appointment-completion {
+    margin-inline-start: auto;
+    border-radius: 0.45rem;
+    color: #693b24;
+    font-weight: 600;
+    letter-spacing: 0;
     text-transform: none;
 }
 

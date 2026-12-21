@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.22
+
+- In der V4-Unterrichtsübersicht lässt sich der eigene Stundenplan des Abendgymnasiums einblenden. Die Auswahl wird pro Benutzerkonto gespeichert. Unterricht und Zusatzdienste beider Schulen stehen mit Schulkennzeichnung auf derselben Zeitachse.
+- Aufeinanderfolgende Stunden bilden gemeinsame Blöcke. Zeitgleiche Termine stehen nebeneinander. An entfallenen Unterrichtstagen zeigen auch die Zusatzdienste der jeweiligen Schule „Entfallen“.
+- Im Materialkalender öffnet die Kalenderansicht nach einer Terminverschiebung den neuen Terminzeitraum. To-dos haben gerade Kartenränder und die Aktion „Als erledigt markieren“ ist klar beschriftet.
+
 ## 3.58.21
 
 - Der Materialkalender startet in der aktuellen Woche. Termine lassen sich direkt am gewünschten Tag anlegen, mit einer Endzeit ergänzen, als erledigt markieren und wieder öffnen.

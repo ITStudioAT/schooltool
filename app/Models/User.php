@@ -322,6 +322,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             'teaching_show_attendance' => 'boolean',
             'teaching_show_works' => 'boolean',
             'teaching_show_games' => 'boolean',
+            'teaching_show_evening_school' => 'boolean',
             'teaching_grade_columns_by_schoolyear' => 'array',
             'teaching_student_grade_columns_by_schoolyear' => 'array',
             'restaurant_booking_defaults' => 'array',

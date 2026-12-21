@@ -594,7 +594,7 @@ test('config returns empty menu for unauthenticated user', function () {
                 'super_admin' => false,
                 'register_system' => false,
                 'teaching' => false,
-                'materials' => false,
+                'materials_v2' => false,
                 'groups' => false,
                 'restaurant' => false,
                 'aba' => false,
@@ -1386,7 +1386,7 @@ test('authenticated admin config includes backend route capabilities', function 
         ->assertJsonPath('capabilities.register_system', false)
         ->assertJsonMissingPath('capabilities.tutoring')
         ->assertJsonPath('capabilities.teaching', false)
-        ->assertJsonPath('capabilities.materials', false)
+        ->assertJsonPath('capabilities.materials_v2', false)
         ->assertJsonPath('capabilities.groups', false)
         ->assertJsonPath('capabilities.restaurant', false)
         ->assertJsonPath('capabilities.aba', false);

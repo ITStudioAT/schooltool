@@ -38,6 +38,7 @@ class UserWithRoleResource extends JsonResource
             'teaching_show_attendance' => $this->teaching_show_attendance ?? true,
             'teaching_show_works' => $this->teaching_show_works ?? true,
             'teaching_show_games' => $this->teaching_show_games ?? true,
+            'teaching_show_evening_school' => (bool) $this->teaching_show_evening_school,
             'teaching_count_for_semester_2_date' => $this->teaching_count_for_semester_2_date,
             'roles' => $this->roles->sortBy('name')->pluck('name')->values(),
         ];

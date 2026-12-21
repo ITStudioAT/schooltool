@@ -286,6 +286,31 @@ describe('MaterialsV2', () => {
         }
     })
 
+    it('opens the week of an appointment moved from the current list', async () => {
+        routeQuery.category = 'Termine'
+        const appointment = {
+            id: 12, title: 'Projektbesprechung', system_category: 'Termine',
+            reminder_date: '2027-12-09', can_edit: true, attachments: [],
+        }
+        const newDate = '2027-12-21'
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: { data: { ...appointment, reminder_date: newDate } } })
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        await component.openEditDialog(appointment)
+        component.materialForm.reminderDate = newDate
+        await component.saveMaterial()
+        component.reminderViewSelection = 'week'
+        await flushPromises()
+
+        expect(axios.put).toHaveBeenCalledWith('/api/admin/materials-v2/items/12', expect.objectContaining({ reminder_date: newDate }))
+        expect(routerReplace).toHaveBeenLastCalledWith({
+            query: { category: 'Termine', view: 'calendar', calendar: 'week', date: newDate },
+        })
+        expect(wrapper.find('.materials-v2-calendar-day time[datetime="2027-12-21"]').exists()).toBe(true)
+        wrapper.unmount()
+    })
+
     it('drags the category separator without jumping and restores the saved user width on reopening', async () => {
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()

@@ -804,9 +804,7 @@ describe('Teaching page navigation', () => {
         )
 
         expect(source.match(/class="teaching-overview-card-col"/g)).toHaveLength(2)
-        expect(source).toContain(':md="selected_course && show_students ? 12 : 8"')
-        expect(source).toContain(':lg="selected_course && show_students ? 12 : 7"')
-        expect(source).toContain(':xl="selected_course && show_students ? 12 : 6"')
+        expect(source).toMatch(/<v-col\s+cols="12"\s+class="teaching-overview-card-col"[^>]+v-if="show_students \|\| !selected_course">/)
         expect(source).toContain(':md="[\'attendance\', \'dates\', \'table\'].includes(secondaryOverviewPanelSelection) ? 12 : 8"')
         expect(source).toContain(':lg="[\'attendance\', \'dates\', \'table\'].includes(secondaryOverviewPanelSelection) ? 12 : 7"')
         expect(source).toContain(':xl="[\'attendance\', \'dates\', \'table\'].includes(secondaryOverviewPanelSelection) ? 12 : 6"')
