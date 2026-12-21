@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.19
+
+- Aktualisiert die JMESPath-Bibliothek auf die sicherheitsbereinigte Version 2.9.4. Dieser Patch enthält auch die Änderungen aus 3.58.18.
+
 ## 3.58.18
 
 - Die fünf V4-Farbschemata sind im gesamten Kopfbereich deutlicher sichtbar. Die Startseite und die Navigation erhalten kräftigere Farbakzente.
