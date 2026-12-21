@@ -177,7 +177,7 @@ class MaterialV2CategoryService
     public function categoryDetails(User $user, ?MaterialV2ReadScope $readScope = null): array
     {
         $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
-        $items = MaterialV2Item::query();
+        $items = MaterialV2Item::query()->whereNull('appointment_completed_at');
         $scope->constrain($items);
         $systemCategory = $this->systemCategoryExpression();
         $itemCounts = $items

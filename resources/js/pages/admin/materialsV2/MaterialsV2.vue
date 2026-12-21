@@ -268,16 +268,24 @@
 
                 <main class="materials-v2-main">
                     <div class="materials-v2-toolbar">
-                        <div class="materials-v2-result-heading">
+                        <div v-if="!isReminderCategorySelected" class="materials-v2-result-heading">
                             <span>{{ selectedCategoryLabel }}</span>
                             <span v-if="!loading">
-                                · {{ visibleResultCount }} {{ visibleResultCount === 1 ? 'Material' : 'Materialien' }}
+                                · {{ meta.total }} {{ meta.total === 1 ? 'Material' : 'Materialien' }}
                             </span>
                         </div>
 
                         <div class="materials-v2-toolbar-actions">
+                            <label v-if="isReminderCalendarView" class="materials-v2-timetable-toggle">
+                                <input
+                                    :checked="showTimetable"
+                                    :disabled="!materialsStore.timetablePreferenceReady || savingTimetablePreference"
+                                    type="checkbox"
+                                    @change="saveTimetablePreference">
+                                Stundenplan anzeigen
+                            </label>
                             <v-btn
-                                v-if="!isReminderCategory(selectedCategory) && !isClusterView"
+                                v-if="!isAreaSelectionEmpty && !isReminderCategorySelected && !isClusterView"
                                 class="materials-v2-material-create-button"
                                 color="primary"
                                 size="small"
@@ -298,9 +306,10 @@
                                 divided
                                 mandatory
                                 aria-label="Darstellung der Termine">
-                                <v-btn value="standard" size="small">Karten</v-btn>
-                                <v-btn value="month" size="small">Monat</v-btn>
                                 <v-btn value="week" size="small">Woche</v-btn>
+                                <v-btn value="month" size="small">Monat</v-btn>
+                                <v-btn value="standard" size="small">Aktuell</v-btn>
+                                <v-btn value="completed" size="small">Erledigt</v-btn>
                             </v-btn-toggle>
 
                             <v-chip
@@ -324,26 +333,27 @@
                 {{ loadError }}
             </v-alert>
 
+            <p v-if="showTimetable && isReminderCalendarView && timetableSchoolsAwaitingConfirmation.length"
+                class="materials-v2-timetable-notice" role="status">
+                Für {{ timetableSchoolsAwaitingConfirmation.join(', ') }} bitte beide Hopp-Konten in diesem Browser erneut bestätigen.
+            </p>
+            <div :class="{ 'materials-v2-reminders-split': showReminderTodos }">
             <MaterialsV2Calendar
                 v-if="isReminderCalendarView"
                 :loading="loading"
                 :period-label="calendarPeriodLabel"
                 :previous-period-label="previousCalendarPeriodLabel"
                 :next-period-label="nextCalendarPeriodLabel"
-                :adjacent-reminder-loading="adjacentReminderLoading"
+                :week-number="calendarWeekNumber(calendarVisibleRange.start)"
                 :weekdays="calendarWeekdays"
                 :display-mode="calendarDisplayMode"
                 :days="calendarDays"
                 @move="moveCalendar"
                 @today="showToday"
-                @jump-adjacent="jumpToAdjacentReminder"
+                @add="openReminderDialog"
                 @edit="openEditDialog" />
 
-            <div v-else :class="{ 'materials-v2-reminders-split': isReminderListView }">
-            <section :aria-labelledby="isReminderListView ? 'materials-v2-appointments-heading' : undefined">
-            <h2 v-if="isReminderListView" id="materials-v2-appointments-heading" class="materials-v2-reminder-heading">
-                Termine
-            </h2>
+            <section v-else :aria-label="isReminderListView ? 'Termine' : undefined">
             <div
                 v-if="loading && !items.length"
                 class="materials-v2-card-grid"
@@ -354,7 +364,7 @@
             <div
                 v-else-if="items.length"
                 class="materials-v2-card-grid"
-                :class="{ 'materials-v2-card-grid--packed': !isReminderListView }">
+                :class="isReminderListView ? 'materials-v2-card-grid--appointment-list' : 'materials-v2-card-grid--packed'">
                 <section
                     v-for="{ area, columns } in materialGroups"
                     :key="isReminderListView ? `${area.key}-list` : area.key"
@@ -372,8 +382,11 @@
                         v-for="item in column.items"
                         :key="item.id"
                         class="materials-v2-card"
-                        :class="`materials-v2-card--${item.todo_priority ? 'todo' : area.key}`"
-                        :style="{ '--materials-v2-area-color': item.todo_priority ? todoAppearance.color : area.color }"
+                        :class="[
+                            `materials-v2-card--${item.todo_priority ? 'todo' : area.key}`,
+                            { 'materials-v2-card--appointment': isAppointment(item) },
+                        ]"
+                        :style="{ '--materials-v2-area-color': item.todo_priority || isAppointment(item) ? reminderArea.color : area.color }"
                         rounded="lg"
                         elevation="0"
                         :role="canUseOverviewAction(item) ? undefined : 'button'"
@@ -383,11 +396,124 @@
                         @click="openMaterialCard(item, $event)"
                         @keydown.enter.self="openMaterialCard(item, $event)"
                         @keydown.space.self.prevent="openMaterialCard(item, $event)">
-                        <div :id="`materials-v2-source-school-${item.id}`" class="materials-v2-source-school">
+                        <div
+                            v-if="isAppointment(item)"
+                            class="materials-v2-appointment"
+                            :class="{ 'materials-v2-appointment--compact': !item.description?.trim() }">
+                            <time
+                                :id="`materials-v2-appointment-date-${item.id}`"
+                                :datetime="item.reminder_date"
+                                :title="formatReminderDate(item.reminder_date)"
+                                class="materials-v2-appointment-date">
+                                <span class="d-sr-only">{{ formatReminderDate(item.reminder_date) }}</span>
+                                <span aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { month: 'long' }) }}</span>
+                                <strong aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { day: '2-digit' }) }}</strong>
+                                <span aria-hidden="true">{{ reminderDateLabel(item.reminder_date, { weekday: 'long' }) }}</span>
+                            </time>
+                            <div class="materials-v2-appointment-main">
+                                <div class="materials-v2-appointment-heading">
+                                    <p
+                                        :id="`materials-v2-appointment-time-${item.id}`"
+                                        class="materials-v2-appointment-detail materials-v2-appointment-time">
+                                        <v-icon icon="mdi-clock-outline" size="16" aria-hidden="true" />
+                                        {{ item.reminder_time ? `${calendarEventTime(item)} Uhr` : 'Ganztägig' }}
+                                    </p>
+                                    <v-menu v-if="canUseOverviewAction(item)" location="bottom end">
+                                        <template #activator="{ props }">
+                                            <v-btn
+                                                v-bind="props"
+                                                icon="mdi-dots-horizontal"
+                                                variant="text"
+                                                density="compact"
+                                                :aria-label="`Aktionen für ${item.title}`"
+                                                @click.stop />
+                                        </template>
+                                        <v-list density="compact">
+                                            <v-list-item prepend-icon="mdi-pencil-outline" title="Termin bearbeiten"
+                                                @click.stop="openEditDialog(item)" />
+                                            <v-list-item prepend-icon="mdi-trash-can-outline" title="Termin löschen"
+                                                @click.stop="openDeleteDialog(item)" />
+                                        </v-list>
+                                    </v-menu>
+                                </div>
+                                <h2 class="materials-v2-card-title">
+                                    <button
+                                        v-if="canUseOverviewAction(item)"
+                                        type="button"
+                                        class="materials-v2-card-title-button"
+                                        :aria-label="`Details zu ${item.title} öffnen`"
+                                        :aria-describedby="cardDetailsDescription(item)"
+                                        @click.stop="openEditDialog(item)">
+                                        {{ item.title }}
+                                    </button>
+                                    <template v-else>{{ item.title }}</template>
+                                </h2>
+                                <p
+                                    v-if="item.description?.trim()"
+                                    :id="`materials-v2-card-description-${item.id}`"
+                                    class="materials-v2-appointment-description">{{ item.description }}</p>
+                                <a
+                                    v-if="isHttpUrl(item.link_url)"
+                                    class="materials-v2-link-target"
+                                    :href="normalizedHttpUrl(item.link_url)"
+                                    target="_blank"
+                                    rel="noopener noreferrer">
+                                    <v-icon icon="mdi-open-in-new" size="16" aria-hidden="true" />
+                                    Link öffnen
+                                </a>
+                            </div>
+                            <div class="materials-v2-appointment-footer">
+                                <span
+                                    v-if="itemCustomCategory(item)"
+                                    :id="`materials-v2-card-category-${item.id}`"
+                                    class="materials-v2-appointment-detail">
+                                    <v-icon icon="mdi-tag-outline" size="16" aria-hidden="true" />
+                                    {{ itemCustomCategory(item) }}
+                                </span>
+                                <span v-if="item.cluster" class="materials-v2-appointment-detail">
+                                    <v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" />
+                                    {{ item.cluster.name }}
+                                </span>
+                                <span
+                                    v-if="item.attachments?.length"
+                                    :id="`materials-v2-card-files-${item.id}`"
+                                    class="materials-v2-appointment-detail">
+                                    <v-icon icon="mdi-paperclip" size="16" aria-hidden="true" />
+                                    {{ item.attachments.length }} {{ item.attachments.length === 1 ? 'Datei' : 'Dateien' }}
+                                </span>
+                                <span v-if="search.trim() && item.search_score">{{ Math.round(item.search_score) }} Punkte</span>
+                                <v-chip v-if="item.appointment_completed_at" color="success" size="x-small" variant="tonal">
+                                    Erledigt
+                                </v-chip>
+                                <v-chip
+                                    v-else-if="reminderBadge(item.reminder_date, schoolToday)"
+                                    class="materials-v2-appointment-status"
+                                    :color="reminderBadge(item.reminder_date, schoolToday).color"
+                                    size="x-small"
+                                    variant="tonal">
+                                    {{ reminderBadge(item.reminder_date, schoolToday).label }}
+                                </v-chip>
+                                <v-btn
+                                    v-if="canUseOverviewAction(item)"
+                                    class="materials-v2-appointment-completion"
+                                    :prepend-icon="item.appointment_completed_at ? 'mdi-undo' : 'mdi-check'"
+                                    :disabled="updatingAppointmentIds.has(item.id)"
+                                    :aria-label="item.appointment_completed_at
+                                        ? `${item.title} wieder öffnen`
+                                        : `${item.title} als erledigt markieren`"
+                                    size="small"
+                                    density="compact"
+                                    variant="text"
+                                    @click.stop="setAppointmentCompleted(item, !item.appointment_completed_at)">
+                                    {{ item.appointment_completed_at ? 'Wieder öffnen' : 'Erledigt' }}
+                                </v-btn>
+                            </div>
+                        </div>
+                        <div v-else :id="`materials-v2-source-school-${item.id}`" class="materials-v2-source-school">
                             <v-icon icon="mdi-school-outline" size="16" aria-hidden="true" />
                             <span>{{ sourceSchoolName(item.school_id) }}</span>
                         </div>
-                        <v-card-text class="materials-v2-card-content pa-2">
+                        <v-card-text v-if="!isAppointment(item)" class="materials-v2-card-content pa-2">
                             <div class="materials-v2-card-heading">
                                 <span class="materials-v2-area-icon" aria-hidden="true">
                                     <v-icon :icon="item.todo_priority ? todoAppearance.icon : area.icon" size="20" />
@@ -468,32 +594,6 @@
                             </div>
 
                             <div
-                                v-if="isReminderCategory(itemSystemCategory(item)) && item.reminder_date"
-                                class="materials-v2-reminder-date">
-                                <div class="materials-v2-reminder-calendar-sheet" aria-hidden="true">
-                                    <span>{{ reminderMonthLabel(item.reminder_date) }}</span>
-                                    <strong>{{ reminderDayLabel(item.reminder_date) }}</strong>
-                                </div>
-                                <div class="materials-v2-reminder-date-copy">
-                                    <strong>{{ formatReminderDate(item.reminder_date) }}</strong>
-                                    <div class="materials-v2-reminder-meta">
-                                        <span>{{ item.reminder_time ? `${item.reminder_time} Uhr` : 'Ganztägig' }}</span>
-                                        <v-chip
-                                            v-if="reminderBadge(item.reminder_date, schoolToday)"
-                                            class="materials-v2-card-chip"
-                                            size="x-small"
-                                            :style="{
-                                                '--materials-v2-chip-accent':
-                                                    `rgb(var(--v-theme-${reminderBadge(item.reminder_date, schoolToday).color}, 97, 116, 130))`,
-                                            }"
-                                            variant="outlined">
-                                            {{ reminderBadge(item.reminder_date, schoolToday).label }}
-                                        </v-chip>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div
                                 v-if="isNoteCategory(itemSystemCategory(item))"
                                 class="materials-v2-note-sheet">
                                 <p :id="`materials-v2-card-description-${item.id}`" class="materials-v2-note-preview">
@@ -541,19 +641,9 @@
                                     <span class="d-sr-only">{{ item.attachments.length === 1 ? 'Datei' : 'Dateien' }}</span>
                                 </span>
                             </p>
-                            <div v-if="item.reminder_date && !item.todo_priority && canUseOverviewAction(item)"
-                                class="materials-v2-appointment-actions">
-                                <v-btn
-                                    class="materials-v2-appointment-delete"
-                                    icon="mdi-trash-can-outline"
-                                    variant="text"
-                                    size="small"
-                                    title="Termin löschen"
-                                    :aria-label="`Termin ${item.title} löschen`"
-                                    @click.stop="openDeleteDialog(item)" />
-                            </div>
                         </v-card-text>
                         <v-overlay
+                            v-if="!isAppointment(item)"
                             :model-value="cardPreviewId === item.id"
                             :disabled="materialDialog.open"
                             activator="parent"
@@ -589,8 +679,7 @@
                             <h2 class="materials-v2-card-preview-title">{{ item.title }}</h2>
                             <p v-if="item.description" class="materials-v2-card-preview-description">{{ item.description }}</p>
                             <dl
-                                v-if="itemCustomCategory(item) || item.cluster || item.duration_seconds
-                                    || item.reminder_date || item.attachments?.length"
+                                v-if="itemCustomCategory(item) || item.cluster || item.duration_seconds || item.attachments?.length"
                                 class="materials-v2-card-preview-details">
                                 <div v-if="itemCustomCategory(item)">
                                     <dt>Kategorie</dt>
@@ -604,10 +693,6 @@
                                     <dt>Dauer</dt>
                                     <dd>{{ formatVideoDuration(item.duration_seconds) }}</dd>
                                 </div>
-                                <div v-if="item.reminder_date">
-                                    <dt>Termin</dt>
-                                    <dd>{{ formatReminderDate(item.reminder_date) }} {{ item.reminder_time }}</dd>
-                                </div>
                                 <div v-if="item.attachments?.length">
                                     <dt>Dateien</dt>
                                     <dd>{{ item.attachments.length }}</dd>
@@ -619,13 +704,11 @@
                 </section>
             </div>
 
-            <p v-else-if="isReminderListView" class="materials-v2-reminder-empty">Keine Termine gefunden.</p>
+            <p v-else-if="isReminderListView" class="materials-v2-reminder-empty">
+                {{ appointmentListScope === 'completed' ? 'Keine erledigten Termine gefunden.' : 'Keine Termine gefunden.' }}
+            </p>
 
-            <v-card v-else-if="isAreaSelectionEmpty" class="materials-v2-empty" rounded="xl" elevation="0">
-                <p>Wähle oben einen oder mehrere Materialbereiche aus.</p>
-            </v-card>
-
-            <v-card v-else class="materials-v2-empty" rounded="xl" elevation="0">
+            <v-card v-else-if="!isAreaSelectionEmpty" class="materials-v2-empty" rounded="xl" elevation="0">
                 <v-icon size="54" color="primary">
                     {{
                         isClusterView
@@ -676,10 +759,11 @@
                     @update:model-value="loadItems" />
             </div>
             </section>
-            <section v-if="isReminderListView" aria-labelledby="materials-v2-todos-heading">
-                <h2 id="materials-v2-todos-heading" class="materials-v2-reminder-heading">To-dos</h2>
+            <section v-if="showReminderTodos" class="materials-v2-todos" aria-label="To-dos">
                 <v-skeleton-loader v-if="loading && !todos.length" type="heading" aria-hidden="true" />
-                <p v-else-if="!todos.length" class="materials-v2-reminder-empty">Keine To-dos gefunden.</p>
+                <div v-else-if="!todos.length" class="materials-v2-todo-empty" role="status">
+                    <span class="d-sr-only">Keine To-dos gefunden</span>
+                </div>
                 <ul v-else class="materials-v2-todo-list">
                     <li
                         v-for="todo in todos"
@@ -778,7 +862,10 @@
                 </v-card-title>
                 <v-card-text v-if="materialDialog.mode === 'view'" class="materials-v2-material-view pa-6 pt-3">
                     <p class="text-body-2 text-medium-emphasis mb-3">
-                        {{ sourceSchoolName(materialDialog.item.school_id) }} · Zum Bearbeiten in das Quellkonto wechseln.
+                        <template v-if="!isAppointment(materialDialog.item)">
+                            {{ sourceSchoolName(materialDialog.item.school_id) }} ·
+                        </template>
+                        Zum Bearbeiten in das Quellkonto wechseln.
                     </p>
                     <div class="d-flex flex-wrap align-center ga-2 mb-3">
                         <v-chip v-if="itemSystemCategory(materialDialog.item)" size="small">{{ itemSystemCategory(materialDialog.item) }}</v-chip>
@@ -797,7 +884,7 @@
                         </span>
                         <span v-if="materialDialog.item.reminder_date">
                             {{ formatReminderDate(materialDialog.item.reminder_date) }}
-                            {{ materialDialog.item.reminder_time }}
+                            {{ calendarEventTime(materialDialog.item) }}
                         </span>
                     </div>
                     <p v-if="materialDialog.item.description" class="materials-v2-description mb-3">
@@ -946,7 +1033,7 @@
                             <v-text-field
                                 v-model="materialForm.reminderTime"
                                 type="time"
-                                label="Uhrzeit (optional)"
+                                label="Beginn (optional)"
                                 density="comfortable"
                                 variant="outlined"
                                 hide-details="auto"
@@ -955,6 +1042,18 @@
                                 :error-messages="materialErrorMessages('reminder_time')"
                                 :disabled="materialDialog.saving"
                                 @blur="validateMaterialField('reminder_time')" />
+                            <v-text-field
+                                v-model="materialForm.reminderEndTime"
+                                type="time"
+                                label="Ende (optional)"
+                                density="comfortable"
+                                variant="outlined"
+                                hide-details="auto"
+                                clearable
+                                prepend-inner-icon="mdi-clock-outline"
+                                :error-messages="materialErrorMessages('reminder_end_time')"
+                                :disabled="materialDialog.saving"
+                                @blur="validateMaterialField('reminder_end_time')" />
                         </div>
                         <section
                             v-if="isScreenshotForm && materialDialog.mode === 'create'"
@@ -1650,12 +1749,15 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import { index as personalTimetableIndex } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTimetableController'
 import { materialsV2Api } from '@/domains/materialsV2/api'
 import {
-    addCalendarDays,
     buildCalendarDays,
+    calendarEventTime,
+    calendarLessonsByDay,
     calendarPeriodLabel as buildCalendarPeriodLabel,
     calendarVisibleRange as buildCalendarVisibleRange,
+    calendarWeekNumber,
     formatCalendarDate,
     isCalendarDate,
     moveCalendarDate,
@@ -1888,13 +1990,13 @@ const todoPriorityOrder = new Map(todoPriorities.map(({ value }, index) => [valu
 const clustersViewValue = '__clusters__'
 const customCategoryPrefix = 'custom:'
 const materialAreas = [
-    { name: reminderCategoryName, key: 'reminder', color: '#ff9048' },
+    { name: reminderCategoryName, label: 'Kalender', key: 'reminder', color: '#ff9048' },
     { name: screenshotCategoryName, key: 'screenshot', color: '#ba8bff' },
     { name: linkCategoryName, key: 'link', color: '#27e1b5' },
     { name: videoCategoryName, key: 'video', color: '#ff78b6' },
     { name: fileCategoryName, key: 'file', color: '#57b7ff' },
     { name: noteCategoryName, key: 'note', color: '#ffd731' },
-].map((area) => ({ ...area, label: area.name, icon: categoryIcon(area.name) }))
+].map((area) => ({ ...area, label: area.label ?? area.name, icon: categoryIcon(area.name) }))
 const materialAreaNames = materialAreas.map((area) => area.name)
 const reminderArea = materialAreas.find((area) => area.name === reminderCategoryName)
 const todoAppearance = { icon: 'mdi-checkbox-marked-outline', color: reminderArea.color }
@@ -1904,16 +2006,23 @@ const selectedSchoolId = ref(0)
 const selectedCategory = ref(categoryFromRoute(route.query.category, route.query.section, route.query.areas))
 const selectedClusterId = ref(clusterIdFromQuery(route.query.cluster))
 const reminderDisplayMode = ref(reminderDisplayModeFromQuery(route.query.view))
+const appointmentListScope = ref(appointmentListScopeFromQuery(route.query.appointments))
+const savingTimetablePreference = ref(false)
+const timetableLessons = ref(new Map())
+const timetableSchoolsAwaitingConfirmation = ref([])
 const calendarDisplayMode = ref(calendarDisplayModeFromQuery(route.query.calendar))
+const showTimetable = computed(() =>
+    calendarDisplayMode.value === 'month' ? materialsStore.showMonthTimetable : materialsStore.showTimetable,
+)
 const calendarFocusDate = ref(calendarDateFromQuery(route.query.date))
 const schoolToday = ref(parseCalendarDate(applicationDate()))
 const page = ref(1)
 const todoPage = ref(1)
 const updatingTodoIds = reactive(new Set())
+const updatingAppointmentIds = reactive(new Set())
 const isAutomaticTagEditing = ref(false)
 const hasEditedMaterialTitle = ref(false)
 const screenshotPreviewUrl = ref('')
-const adjacentReminderLoading = ref('')
 const materialDialog = reactive({
     open: false,
     mode: 'create',
@@ -1931,6 +2040,7 @@ const materialForm = reactive({
     todoCompleted: null,
     reminderDate: '',
     reminderTime: '',
+    reminderEndTime: '',
     linkUrl: '',
     duration: '',
     keywords: '',
@@ -1944,6 +2054,7 @@ const formErrors = reactive({
     description: [],
     reminder_date: [],
     reminder_time: [],
+    reminder_end_time: [],
     todo_priority: [],
     completed: [],
     link_url: [],
@@ -2174,13 +2285,35 @@ const isReminderCalendarView = computed(
     () => isReminderCategorySelected.value && reminderDisplayMode.value === 'calendar',
 )
 const isReminderListView = computed(() => isReminderCategorySelected.value && !isReminderCalendarView.value)
-const visibleResultCount = computed(() => meta.value.total + (isReminderListView.value ? todoMeta.value.total : 0))
+const showReminderTodos = computed(() => isReminderCategorySelected.value && (
+    isReminderCalendarView.value ? calendarDisplayMode.value === 'week' : appointmentListScope.value === 'current'
+))
+const appointmentReminderKind = computed(() => {
+    if (!isReminderCategorySelected.value) {
+        return ''
+    }
+
+    if (appointmentListScope.value === 'all') {
+        return 'all_appointments'
+    }
+
+    if (appointmentListScope.value === 'completed') {
+        return 'completed_appointment'
+    }
+
+    return isReminderListView.value ? 'appointment' : ''
+})
 const reminderViewSelection = computed({
     get() {
-        return reminderDisplayMode.value === 'calendar' ? calendarDisplayMode.value : 'standard'
+        if (reminderDisplayMode.value === 'calendar') {
+            return calendarDisplayMode.value
+        }
+
+        return appointmentListScope.value === 'completed' ? 'completed' : 'standard'
     },
     set(selection) {
-        if (selection === 'standard') {
+        if (selection === 'standard' || selection === 'completed') {
+            appointmentListScope.value = selection === 'completed' ? 'completed' : 'current'
             reminderDisplayMode.value = 'standard'
 
             return
@@ -2190,6 +2323,8 @@ const reminderViewSelection = computed({
             return
         }
 
+        appointmentListScope.value = 'current'
+        calendarFocusDate.value = applicationDate()
         calendarDisplayMode.value = selection
         reminderDisplayMode.value = 'calendar'
     },
@@ -2206,9 +2341,46 @@ const calendarDays = computed(() => {
         focusDate,
         range: calendarVisibleRange.value,
         today: schoolToday.value,
-        items: items.value.map((item) => ({ ...item, source_school_name: sourceSchoolName(item.school_id) })),
-    })
+        items: items.value,
+    }).map((day) => ({
+        ...day,
+        lessons: showTimetable.value ? timetableLessons.value.get(day.key) : undefined,
+    }))
 })
+
+watch(
+    [
+        showTimetable,
+        isReminderCalendarView,
+        () => adminStore.config?.user?.id,
+        () => adminStore.config?.selected_school?.id,
+        () => adminStore.config?.selected_schoolyear?.id,
+        () => formatCalendarDate(calendarVisibleRange.value.start),
+        () => formatCalendarDate(calendarVisibleRange.value.end),
+    ],
+    async ([show, calendar, userId, , , from, until], _, onCleanup) => {
+        timetableLessons.value = new Map()
+        timetableSchoolsAwaitingConfirmation.value = []
+        if (!show || !calendar || !userId) return
+
+        const request = new AbortController()
+        onCleanup(() => request.abort())
+        try {
+            const response = await axios.get(personalTimetableIndex.url(), {
+                signal: request.signal,
+                params: { school_scope: 'all', from, until },
+            })
+            if (!request.signal.aborted) {
+                timetableLessons.value = calendarLessonsByDay(response.data.data, from, until)
+                timetableSchoolsAwaitingConfirmation.value = response.data.meta?.schools_awaiting_confirmation ?? []
+            }
+        } catch (error) {
+            if (!request.signal.aborted) {
+                notify(apiErrorMessage(error, 'Der Stundenplan konnte nicht geladen werden.'), 'error')
+            }
+        }
+    },
+)
 const calendarPeriodLabel = computed(() => {
     const focusDate = parseCalendarDate(calendarFocusDate.value)
 
@@ -2397,17 +2569,24 @@ function canUseOverviewAction(item) {
     return item.can_edit === true && Boolean(item.todo_priority || item.reminder_date)
 }
 
+function isAppointment(item) {
+    return Boolean(item.reminder_date && !item.todo_priority)
+}
+
 function cardDetailsDescription(item) {
     if (cardPreviewId.value === item.id) {
         return `materials-v2-card-preview-${item.id}`
     }
 
+    const appointment = isAppointment(item)
     return [
-        `materials-v2-area-${item.id}`,
-        `materials-v2-source-school-${item.id}`,
+        !appointment ? `materials-v2-area-${item.id}` : '',
+        appointment ? `materials-v2-appointment-date-${item.id}` : '',
+        appointment ? `materials-v2-appointment-time-${item.id}` : '',
+        !appointment ? `materials-v2-source-school-${item.id}` : '',
         itemCustomCategory(item) ? `materials-v2-card-category-${item.id}` : '',
         item.todo_priority ? `materials-v2-card-todo-${item.id}` : '',
-        item.description ? `materials-v2-card-description-${item.id}` : '',
+        (appointment ? item.description?.trim() : item.description) ? `materials-v2-card-description-${item.id}` : '',
         item.attachments?.length ? `materials-v2-card-files-${item.id}` : '',
     ].filter(Boolean).join(' ')
 }
@@ -2559,7 +2738,7 @@ watch(selectedClusterId, () => {
     loadItems()
 })
 
-watch(reminderDisplayMode, () => {
+watch([reminderDisplayMode, appointmentListScope], () => {
     if (!isReminderCategorySelected.value) {
         return
     }
@@ -2583,12 +2762,13 @@ watch([calendarDisplayMode, calendarFocusDate], () => {
 })
 
 watch(
-    [() => route.query.view, () => route.query.category],
-    ([view]) => {
+    [() => route.query.view, () => route.query.category, () => route.query.appointments],
+    ([view, , appointments]) => {
         const routeReminderDisplayMode = reminderDisplayModeFromQuery(view)
         if (routeReminderDisplayMode !== reminderDisplayMode.value) {
             reminderDisplayMode.value = routeReminderDisplayMode
         }
+        appointmentListScope.value = appointmentListScopeFromQuery(appointments)
     },
 )
 
@@ -2660,7 +2840,8 @@ async function loadItems() {
         clusterId: isClusterView.value ? selectedClusterId.value : undefined,
         sourceSchoolId: selectedSchoolId.value,
         page: page.value,
-        splitReminders: isReminderListView.value,
+        splitReminders: showReminderTodos.value,
+        reminderKind: appointmentReminderKind.value,
         todoPage: todoPage.value,
         calendarRange: range,
         reminderCategory: reminderCategoryName,
@@ -2671,6 +2852,45 @@ async function loadItems() {
         if (refreshedItem) {
             materialDialog.item = refreshedItem
         }
+    }
+}
+
+async function saveTimetablePreference(event) {
+    const userId = adminStore.config?.user?.id
+    const view = calendarDisplayMode.value
+    const selected = event.target.checked
+    event.target.checked = showTimetable.value
+    savingTimetablePreference.value = true
+    try {
+        const { data } = await axios.put(materialsV2Api.updateTimetablePreference(), { view, show_timetable: selected })
+        if (userId === adminStore.config?.user?.id) {
+            materialsStore.setTimetablePreference(view, data.show_timetable === true)
+        }
+    } catch (error) {
+        notify(apiErrorMessage(error, 'Die Stundenplaneinstellung konnte nicht gespeichert werden.'), 'error')
+    } finally {
+        savingTimetablePreference.value = false
+    }
+}
+
+async function setAppointmentCompleted(item, completed) {
+    if (!canUseOverviewAction(item) || updatingAppointmentIds.has(item.id)) {
+        return
+    }
+
+    updatingAppointmentIds.add(item.id)
+    try {
+        await axios.patch(materialsV2Api.updateAppointmentCompletion(item), { completed })
+        await Promise.all([loadItems(), loadConfig()])
+        if (page.value > meta.value.last_page) {
+            page.value = meta.value.last_page
+            await loadItems()
+        }
+        notify(completed ? 'Termin als erledigt markiert.' : 'Termin wieder geöffnet.', 'success')
+    } catch (error) {
+        notify(apiErrorMessage(error, 'Der Terminstatus konnte nicht gespeichert werden.'), 'error')
+    } finally {
+        updatingAppointmentIds.delete(item.id)
     }
 }
 
@@ -2715,6 +2935,10 @@ function clearSearch() {
 function selectCategory(category) {
     if (administrationLocked.value) {
         return
+    }
+
+    if (isReminderCategory(category) && (!isReminderCategorySelected.value || isAdminView.value)) {
+        reminderViewSelection.value = 'week'
     }
 
     selectedCategory.value = category
@@ -2860,9 +3084,13 @@ function syncRouteQuery(category, leaveAdministration = false) {
 
     delete query.calendar
     delete query.date
+    delete query.appointments
 
     if (isReminderCategory(category)) {
         query.view = reminderDisplayMode.value
+        if (appointmentListScope.value !== 'current') {
+            query.appointments = appointmentListScope.value
+        }
 
         if (reminderDisplayMode.value === 'calendar') {
             query.calendar = calendarDisplayMode.value
@@ -2897,13 +3125,19 @@ function queryString(value) {
 function reminderDisplayModeFromQuery(view) {
     const mode = queryString(view)
 
-    return reminderDisplayModeOptions.includes(mode) ? mode : 'standard'
+    return reminderDisplayModeOptions.includes(mode) ? mode : 'calendar'
+}
+
+function appointmentListScopeFromQuery(value) {
+    const scope = queryString(value)
+
+    return ['all', 'completed'].includes(scope) ? scope : 'current'
 }
 
 function calendarDisplayModeFromQuery(calendar) {
     const mode = queryString(calendar)
 
-    return calendarDisplayModeOptions.includes(mode) ? mode : 'month'
+    return calendarDisplayModeOptions.includes(mode) ? mode : 'week'
 }
 
 function calendarDateFromQuery(date) {
@@ -2918,49 +3152,6 @@ function moveCalendar(direction) {
 
 function showToday() {
     calendarFocusDate.value = applicationDate()
-}
-
-async function jumpToAdjacentReminder(direction) {
-    if (!['previous', 'next'].includes(direction) || adjacentReminderLoading.value !== '') {
-        return
-    }
-
-    adjacentReminderLoading.value = direction
-    const isNext = direction === 'next'
-    const referenceDate = parseCalendarDate(calendarFocusDate.value)
-    const boundaryDate = formatCalendarDate(addCalendarDays(referenceDate, isNext ? 1 : -1))
-    const sourceSchoolId = selectedSchoolId.value
-
-    try {
-        const response = await axios.get(materialsV2Api.items(), {
-            params: {
-                system_category: reminderCategoryName,
-                ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
-                reminder_from: isNext ? boundaryDate : undefined,
-                reminder_to: isNext ? undefined : boundaryDate,
-                reminder_order: isNext ? 'asc' : 'desc',
-                page: 1,
-                per_page: 6,
-            },
-        })
-        if (selectedSchoolId.value !== sourceSchoolId) {
-            return
-        }
-
-        const adjacentReminder = (response.data?.data || []).find((item) => item.reminder_date)
-
-        if (!adjacentReminder) {
-            notify(isNext ? 'Kein späterer Termin gefunden.' : 'Kein früherer Termin gefunden.', 'info')
-
-            return
-        }
-
-        calendarFocusDate.value = adjacentReminder.reminder_date
-    } catch (error) {
-        notify(apiErrorMessage(error, 'Der nächste Termin konnte nicht geladen werden.'), 'error')
-    } finally {
-        adjacentReminderLoading.value = ''
-    }
 }
 
 function categoryItemCount(categoryName) {
@@ -3094,12 +3285,13 @@ function openCreateDialog() {
     materialDialog.open = true
 }
 
-function openReminderDialog() {
+function openReminderDialog(date = '') {
     resetForm()
     isAutomaticTagEditing.value = false
     materialDialog.mode = 'create'
     materialDialog.item = null
     materialForm.category = reminderCategoryName
+    materialForm.reminderDate = date
     materialDialog.open = true
 }
 
@@ -3399,23 +3591,10 @@ function linkDisplay(value) {
     return `${hostname}${path}`
 }
 
-function reminderDayLabel(value) {
+function reminderDateLabel(value, options) {
     const date = reminderDate(value)
 
-    return date
-        ? new Intl.DateTimeFormat('de-AT', { day: '2-digit' }).format(date)
-        : ''
-}
-
-function reminderMonthLabel(value) {
-    const date = reminderDate(value)
-
-    return date
-        ? new Intl.DateTimeFormat('de-AT', { month: 'short' })
-            .format(date)
-            .replace('.', '')
-            .toLocaleUpperCase('de-AT')
-        : ''
+    return date ? new Intl.DateTimeFormat('de-AT', options).format(date) : ''
 }
 
 function setScreenshotFiles(files) {
@@ -3489,6 +3668,7 @@ async function openEditDialog(item) {
     materialForm.reminderKind = item.todo_priority ? 'todo' : 'appointment'
     materialForm.reminderDate = item.reminder_date || ''
     materialForm.reminderTime = item.reminder_time || ''
+    materialForm.reminderEndTime = item.reminder_end_time || ''
     materialForm.linkUrl = item.link_url || ''
     materialForm.duration = formatVideoDuration(item.duration_seconds)
     materialForm.keywords = (item.user_keywords || []).join(', ')
@@ -3584,6 +3764,9 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                 if (materialForm.reminderTime) {
                     payload.append('reminder_time', materialForm.reminderTime)
                 }
+                if (materialForm.reminderEndTime) {
+                    payload.append('reminder_end_time', materialForm.reminderEndTime)
+                }
             } else if (isSavingLink) {
                 payload.append('link_url', linkUrl)
                 if (isSavingVideo && videoDurationSeconds.value !== null) {
@@ -3611,6 +3794,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                     : {}),
                 reminder_date: isSavingReminder && !isSavingTodo ? materialForm.reminderDate : null,
                 reminder_time: isSavingReminder && !isSavingTodo ? materialForm.reminderTime || null : null,
+                reminder_end_time: isSavingReminder && !isSavingTodo ? materialForm.reminderEndTime || null : null,
                 ...(isSavingTodo && materialForm.todoPriority !== null
                     ? { todo_priority: materialForm.todoPriority }
                     : {}),
@@ -3711,6 +3895,9 @@ async function resetFiltersAfterCreate(category = null, isTodo = false) {
     const current = selectedCategory.value
     if (isTodo) {
         reminderDisplayMode.value = 'standard'
+    }
+    if (isReminderCategory(category)) {
+        appointmentListScope.value = 'current'
     }
     selectedCategory.value = !isTodo && Array.isArray(current) && current.length > 1 && category
         ? normalizeAreaSelection([...current, category])
@@ -3976,6 +4163,7 @@ function resetForm() {
     materialForm.todoCompleted = null
     materialForm.reminderDate = ''
     materialForm.reminderTime = ''
+    materialForm.reminderEndTime = ''
     materialForm.linkUrl = ''
     materialForm.duration = ''
     materialForm.keywords = ''
@@ -4006,6 +4194,7 @@ function applyValidationErrors(error) {
     formErrors.description = validationMessages(error, 'description')
     formErrors.reminder_date = validationMessages(error, 'reminder_date')
     formErrors.reminder_time = validationMessages(error, 'reminder_time')
+    formErrors.reminder_end_time = validationMessages(error, 'reminder_end_time')
     formErrors.todo_priority = validationMessages(error, 'todo_priority')
     formErrors.completed = validationMessages(error, 'completed')
     formErrors.link_url = validationMessages(error, 'link_url')
@@ -4334,6 +4523,7 @@ function notify(message, type = 'success') {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     min-height: 48px;
     gap: 1rem;
 }
@@ -4349,6 +4539,26 @@ function notify(message, type = 'success') {
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: 0.75rem;
+    margin-inline-start: auto;
+}
+
+.materials-v2-timetable-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--materials-v2-ink);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.materials-v2-timetable-toggle input {
+    accent-color: rgb(var(--v-theme-primary));
+}
+
+.materials-v2-timetable-notice {
+    margin-block: 0.25rem 0.6rem;
+    color: var(--materials-v2-muted);
+    font-size: 0.85rem;
 }
 
 .materials-v2-display-toggle {
@@ -4387,18 +4597,25 @@ function notify(message, type = 'success') {
     min-width: 0;
 }
 
-.materials-v2-reminders-split .materials-v2-card-grid {
+.materials-v2-card-grid--appointment-list {
     grid-template-columns: minmax(0, 1fr);
-}
-
-.materials-v2-reminder-heading {
-    margin-bottom: 0.6rem;
-    font-size: 1.05rem;
-    font-weight: 700;
 }
 
 .materials-v2-reminder-empty {
     padding-block: 0.7rem;
+}
+
+.materials-v2-todos {
+    display: flex;
+    align-self: stretch;
+    flex-direction: column;
+}
+
+.materials-v2-todo-empty {
+    min-height: 7rem;
+    flex: 1;
+    border-radius: 0.8rem;
+    background: linear-gradient(180deg, rgba(var(--v-theme-primary), 0.11), rgba(var(--v-theme-primary), 0.015));
 }
 
 .materials-v2-todo-list {
@@ -4617,17 +4834,6 @@ function notify(message, type = 'success') {
     margin-inline-start: auto;
 }
 
-.materials-v2-appointment-actions {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 0.15rem;
-}
-
-.materials-v2-appointment-delete:hover,
-.materials-v2-appointment-delete:focus-visible {
-    color: rgb(var(--v-theme-error));
-}
-
 .materials-v2-card-preview-overlay :deep(.materials-v2-card-preview) {
     padding: 1.15rem 1.3rem 1.3rem;
     overflow: auto;
@@ -4821,70 +5027,129 @@ function notify(message, type = 'success') {
     text-decoration: underline;
 }
 
-.materials-v2-reminder-date {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    margin-top: 0.35rem;
-    padding: 0.3rem 0.4rem;
-    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 16%, transparent);
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--materials-v2-area-color) 7%, transparent);
+.materials-v2-card--appointment {
+    --materials-v2-area-ink: #482612;
+    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 45%, #fff);
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--materials-v2-area-color) 22%, #fff);
+    box-shadow: none;
 }
 
-.materials-v2-reminder-calendar-sheet {
-    display: flex;
-    width: 34px;
-    height: 34px;
-    flex: 0 0 34px;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 20%, transparent);
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.9);
-    text-align: center;
+.materials-v2-card--appointment:hover {
+    transform: none;
+    border-color: var(--materials-v2-area-color);
+    box-shadow: none;
 }
 
-.materials-v2-reminder-calendar-sheet span {
-    padding: 0.18rem 0.2rem;
+.materials-v2-appointment {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 0.65rem 0.7rem;
+    padding: 0.85rem;
+}
+
+.materials-v2-appointment--compact {
+    row-gap: 0.45rem;
+    padding-block: 0.6rem;
+}
+
+.materials-v2-appointment-date {
+    display: grid;
+    min-width: 4.65rem;
+    justify-items: center;
+    gap: 0.1rem;
+    padding: 0.55rem 0.3rem;
+    border-radius: 0.8rem;
     background: var(--materials-v2-area-color);
     color: var(--materials-v2-area-ink);
-    font-size: 0.56rem;
-    font-weight: 850;
-    letter-spacing: 0.08em;
-    line-height: 1;
-}
-
-.materials-v2-reminder-calendar-sheet strong {
-    display: grid;
-    flex: 1 1 auto;
-    place-items: center;
-    color: #b74d14;
-    font-size: 0.9rem;
-    font-weight: 550;
-    line-height: 1;
-}
-
-.materials-v2-reminder-date-copy {
-    display: flex;
-    min-width: 0;
-    flex: 1 1 auto;
-    flex-direction: column;
+    font-size: 0.63rem;
     line-height: 1.25;
+    text-transform: uppercase;
 }
 
-.materials-v2-reminder-date-copy strong {
-    font-size: 0.75rem;
-    font-weight: 550;
+.materials-v2-appointment-date strong {
+    font-size: 1.45rem;
+    line-height: 1.1;
 }
 
-.materials-v2-reminder-meta {
+.materials-v2-appointment-main {
+    display: grid;
+    gap: 0.3rem;
+}
+
+.materials-v2-appointment-heading {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+}
+
+.materials-v2-appointment-time {
+    margin: 0;
+    color: #664533;
+}
+
+.materials-v2-appointment-heading :deep(.v-btn) {
+    flex-shrink: 0;
+    margin: -0.2rem -0.25rem 0 0;
+}
+
+.materials-v2-appointment .materials-v2-card-title {
+    grid-area: auto;
+    font-size: 1.02rem;
+    font-weight: 700;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-appointment-description {
+    margin: 0;
+    color: #664533;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-appointment-detail {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-appointment-detail :deep(.v-icon) {
+    flex-shrink: 0;
+}
+
+.materials-v2-appointment-main .materials-v2-link-target {
+    justify-self: start;
+}
+
+.materials-v2-appointment-footer {
+    display: flex;
+    grid-column: 1 / -1;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem;
-    color: var(--materials-v2-area-ink);
-    font-size: 0.7rem;
+    gap: 0.35rem 0.65rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 55%, #fff);
+    color: #664533;
+    font-size: 0.75rem;
+}
+
+.materials-v2-appointment-footer:empty {
+    display: none;
+}
+
+.materials-v2-appointment-status {
+    margin-inline-start: auto;
+}
+
+.materials-v2-appointment-completion {
+    text-transform: none;
 }
 
 .materials-v2-card-title {
@@ -5469,6 +5734,10 @@ function notify(message, type = 'success') {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: 0.75rem;
+}
+
+.materials-v2-reminder-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .materials-v2-reminder-kind {

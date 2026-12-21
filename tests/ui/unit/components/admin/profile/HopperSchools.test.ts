@@ -3,13 +3,31 @@ import HopperSchools from '@/pages/admin/profile/components/HopperSchools.vue'
 
 describe('HopperSchools', () => {
     it('starts linking with the account identity alone and leaves pending confirmation open', async () => {
-        const storeHopperAccount = vi.fn().mockResolvedValue(false)
+        const storeHopperAccount = vi.fn()
+            .mockImplementationOnce(async (_target, requireConfirmation) => {
+                requireConfirmation()
+                return false
+            })
+            .mockResolvedValueOnce(false)
         const cancelAddForm = vi.fn()
-        const ctx = { schoolStore: { storeHopperAccount }, cancelAddForm, targetSchoolId: 23, email: ' ziel@example.test ', saving: false }
+        const ctx = {
+            schoolStore: { storeHopperAccount },
+            cancelAddForm,
+            targetSchoolId: 23,
+            email: ' ziel@example.test ',
+            saving: false,
+            linkConfirmationOpen: false,
+            submitLink: (HopperSchools as any).methods.submitLink,
+        }
 
         await (HopperSchools as any).methods.saveAccount.call(ctx)
 
-        expect(storeHopperAccount).toHaveBeenCalledExactlyOnceWith({ school_id: 23, email: 'ziel@example.test' })
+        expect(ctx.linkConfirmationOpen).toBe(true)
+        await ctx.submitLink()
+        expect(storeHopperAccount).toHaveBeenCalledTimes(2)
+        for (const [payload] of storeHopperAccount.mock.calls) {
+            expect(payload).toEqual({ school_id: 23, email: 'ziel@example.test' })
+        }
         expect(cancelAddForm).not.toHaveBeenCalled()
         expect(ctx.saving).toBe(false)
     })

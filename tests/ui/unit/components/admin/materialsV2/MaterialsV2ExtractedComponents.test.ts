@@ -42,6 +42,7 @@ describe('Materials V2 extracted components', () => {
                 periodLabel: 'September 2026',
                 previousPeriodLabel: 'Vorheriger Monat',
                 nextPeriodLabel: 'Nächster Monat',
+                weekNumber: 38,
                 weekdays: ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
                 displayMode: 'month',
                 days: [{

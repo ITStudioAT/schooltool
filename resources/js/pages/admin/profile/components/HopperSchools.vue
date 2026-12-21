@@ -104,6 +104,14 @@
                 </v-btn>
             </v-card-actions>
         </v-card>
+        <ProfileSecurityConfirmation
+            v-model="linkConfirmationOpen"
+            purpose="hopper-link"
+            title="Hopp-Verknüpfung bestätigen"
+            :context="pendingLink"
+            @confirmed="submitLink">
+            <p class="mb-3">Bestätigen Sie Ihr Ausgangskonto. Danach melden Sie sich im Zielkonto an.</p>
+        </ProfileSecurityConfirmation>
     </div>
 </template>
 
@@ -111,9 +119,11 @@
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
+import ProfileSecurityConfirmation from './ProfileSecurityConfirmation.vue'
 import { resolveAdminRouteAccess } from '../../../../../routes/admin.js'
 
 export default {
+    components: { ProfileSecurityConfirmation },
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.schoolStore = useSchoolStore()
@@ -131,6 +141,8 @@ export default {
             manual_school_id: '',
             use_manual_school: false,
             saving: false,
+            linkConfirmationOpen: false,
+            pendingLink: null,
         }
     },
 
@@ -162,17 +174,23 @@ export default {
             this.selected_school_id = null
             this.manual_school_id = ''
             this.use_manual_school = false
+            this.pendingLink = null
         },
         async saveAccount() {
             if (this.saving || !this.targetSchoolId || !this.email.trim()) {
                 return
             }
 
+            this.pendingLink = { school_id: this.targetSchoolId, email: this.email.trim() }
+            await this.submitLink()
+        },
+        async submitLink() {
+            if (this.saving || !this.pendingLink) return
+
             this.saving = true
             try {
-                const saved = await this.schoolStore.storeHopperAccount({
-                    school_id: this.targetSchoolId,
-                    email: this.email.trim(),
+                const saved = await this.schoolStore.storeHopperAccount(this.pendingLink, () => {
+                    this.linkConfirmationOpen = true
                 })
                 if (saved) this.cancelAddForm()
             } finally {

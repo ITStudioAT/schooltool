@@ -19,6 +19,10 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
         ownClusterDetails: [],
         sourceSchools: [],
         itemsCount: null,
+        showTimetable: false,
+        showMonthTimetable: false,
+        timetablePreferenceReady: false,
+        timetablePreferenceRevision: 0,
         maxUploadSizeKb: 20480,
         loading: false,
         loadError: '',
@@ -45,6 +49,10 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             this.ownClusterDetails = []
             this.sourceSchools = []
             this.itemsCount = null
+            this.showTimetable = false
+            this.showMonthTimetable = false
+            this.timetablePreferenceReady = false
+            this.timetablePreferenceRevision += 1
             this.maxUploadSizeKb = 20480
             this.loading = false
             this.loadError = ''
@@ -67,6 +75,7 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             splitReminders = false,
             todoPage = 1,
             calendarRange = null,
+            reminderKind = splitReminders && !calendarRange ? 'appointment' : '',
             reminderCategory,
             errorMessage = 'Die Materialien konnten nicht geladen werden.',
         } = {}) {
@@ -92,17 +101,20 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                     ...(customCategory ? { custom_category: customCategory } : {}),
                     ...(clusterId ? { cluster_id: clusterId } : {}),
                     ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
-                    ...rangeParams,
-                    page: requestPage,
-                    per_page: perPage,
                 }
                 const [response, todoResponse] = await Promise.all([
                     axios.get(materialsV2Api.items(), {
-                        params: splitReminders ? { ...params, reminder_kind: 'appointment' } : params,
+                        params: {
+                            ...params,
+                            ...rangeParams,
+                            ...(reminderKind ? { reminder_kind: reminderKind } : {}),
+                            page: requestPage,
+                            per_page: perPage,
+                        },
                     }),
                     splitReminders
                         ? axios.get(materialsV2Api.items(), {
-                            params: { ...params, reminder_kind: 'todo', page: todoPage },
+                            params: { ...params, reminder_kind: 'todo', page: todoPage, per_page: 18 },
                         })
                         : null,
                 ])
@@ -122,6 +134,7 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                                 ...(clusterId ? { cluster_id: clusterId } : {}),
                                 ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
                                 ...rangeParams,
+                                ...(reminderKind ? { reminder_kind: reminderKind } : {}),
                                 page: calendarPage,
                                 per_page: perPage,
                             },
@@ -176,6 +189,7 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
 
         async loadConfig(sourceSchoolId = 0) {
             const requestGeneration = ++this.configRequestGeneration
+            const timetableRevision = this.timetablePreferenceRevision
 
             try {
                 const response = sourceSchoolId
@@ -197,6 +211,11 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                 this.ownCategoryDetails = response.data?.own_custom_category_details ?? this.customCategoryDetails
                 this.sourceSchools = Array.isArray(response.data?.source_schools) ? response.data.source_schools : []
                 this.itemsCount = response.data?.items_count ?? null
+                if (timetableRevision === this.timetablePreferenceRevision) {
+                    this.showTimetable = response.data?.show_timetable === true
+                    this.showMonthTimetable = response.data?.show_month_timetable === true
+                    this.timetablePreferenceReady = true
+                }
                 this.clusterDetails = Array.isArray(response.data?.cluster_details)
                     ? response.data.cluster_details
                     : []
@@ -223,6 +242,15 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                 this.maxUploadSizeKb = 20480
 
                 return false
+            }
+        },
+
+        setTimetablePreference(view, value) {
+            this.timetablePreferenceRevision += 1
+            if (view === 'month') {
+                this.showMonthTimetable = value
+            } else {
+                this.showTimetable = value
             }
         },
 

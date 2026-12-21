@@ -52,6 +52,7 @@ describe('useMaterialV2Precognition', () => {
             reminder_kind: null,
             reminder_date: null,
             reminder_time: null,
+            reminder_end_time: null,
             link_url: null,
             user_keywords: ['Brüche', 'Übung', 'Klasse 2'],
             attachments: [],

@@ -78,7 +78,10 @@ class HopperAuthentication
             $session->put(self::PRIMARY, $user->id);
         } elseif ($pending['link'] ?? false) {
             $source = User::find($pending['source']);
-            if ($source && $this->recentProof($session, $source)) {
+            if ($source && $this->eligible($source)
+                && ($this->recentProof($session, $source)
+                    || (is_string($pending['confirmed_source'] ?? null)
+                        && hash_equals($this->fingerprint($source), $pending['confirmed_source'])))) {
                 $this->rememberVerifiedLink($source, $user);
             }
         }
@@ -103,12 +106,28 @@ class HopperAuthentication
         $this->authorizeBrowser($request, $source);
         abort_unless($this->available(), 503, 'Die sichere Hopp-Verknüpfung ist noch nicht verfügbar.');
         $session = $request->session();
-        abort_unless($this->recentProof($session, $source), 428, 'Melden Sie sich vor dem Verknüpfen im Ausgangskonto erneut an.');
-
-        return $this->startLogin($session, [
-            'source' => $source->id, 'link' => true,
+        $pending = [
+            'source' => $source->id,
+            'link' => true,
             'enrollment' => $this->enrollmentFingerprint($email, $schoolId),
-        ], $email, $schoolId, $schoolLabel);
+        ];
+        if (! $this->recentProof($session, $source)) {
+            app(ProfileSecurityConfirmation::class)->assertConfirmed(
+                $request,
+                $source,
+                ProfileSecurityConfirmation::HOPPER_LINK,
+                consume: true,
+                context: $this->linkConfirmationContext($schoolId, $email),
+            );
+            $pending['confirmed_source'] = $this->fingerprint($source);
+        }
+
+        return $this->startLogin($session, $pending, $email, $schoolId, $schoolLabel);
+    }
+
+    public function linkConfirmationContext(int $schoolId, string $email): array
+    {
+        return ['school_id' => $schoolId, 'email' => mb_strtolower(trim($email))];
     }
 
     private function matchesDirectLogin(array $pending, User $user): bool

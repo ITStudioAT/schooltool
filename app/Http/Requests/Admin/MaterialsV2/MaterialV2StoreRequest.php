@@ -38,7 +38,8 @@ class MaterialV2StoreRequest extends FormRequest
                 ? ['required', 'string', 'max:10000']
                 : ['nullable', 'string', 'max:10000'],
             'reminder_date' => $isTodo ? ['prohibited'] : ['nullable', 'required_with:reminder_time', 'date_format:Y-m-d'],
-            'reminder_time' => $isTodo ? ['prohibited'] : ['nullable', 'date_format:H:i'],
+            'reminder_time' => $isTodo ? ['prohibited'] : ['nullable', 'required_with:reminder_end_time', 'date_format:H:i'],
+            'reminder_end_time' => $isTodo ? ['prohibited'] : ['nullable', 'date_format:H:i', 'after:reminder_time'],
             'reminder_kind' => ['nullable', 'in:appointment,todo'],
             'todo_priority' => ['nullable', Rule::in(MaterialV2Item::TODO_PRIORITIES)],
             'link_url' => $usesLinkUrl

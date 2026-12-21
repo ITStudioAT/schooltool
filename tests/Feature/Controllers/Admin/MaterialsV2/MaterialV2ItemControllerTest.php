@@ -798,6 +798,7 @@ it('creates and updates reminders without tag processing', function () {
         'description' => 'Im Festsaal',
         'reminder_date' => '2026-09-15',
         'reminder_time' => '18:30',
+        'reminder_end_time' => '19:30',
         'user_keywords' => ['Nicht speichern'],
     ]);
 
@@ -806,6 +807,7 @@ it('creates and updates reminders without tag processing', function () {
         ->assertJsonPath('data.category', 'Termine')
         ->assertJsonPath('data.reminder_date', '2026-09-15')
         ->assertJsonPath('data.reminder_time', '18:30')
+        ->assertJsonPath('data.reminder_end_time', '19:30')
         ->assertJsonPath('data.user_keywords', [])
         ->assertJsonPath('data.processing_status', MaterialV2Item::STATUS_READY);
 
@@ -818,16 +820,23 @@ it('creates and updates reminders without tag processing', function () {
     Queue::assertNothingPushed();
 
     $this->putJson("/api/admin/materials-v2/items/{$item->id}", [
+        'title' => 'Elternabend',
+        'reminder_end_time' => '18:15',
+    ])->assertUnprocessable()->assertJsonValidationErrors('reminder_end_time');
+
+    $this->putJson("/api/admin/materials-v2/items/{$item->id}", [
         'title' => 'Elternabend verschoben',
         'category' => 'Termine',
         'description' => null,
         'reminder_date' => '2026-09-16',
         'reminder_time' => null,
+        'reminder_end_time' => null,
         'user_keywords' => ['Kollegium'],
     ])
         ->assertSuccessful()
         ->assertJsonPath('data.reminder_date', '2026-09-16')
         ->assertJsonPath('data.reminder_time', null)
+        ->assertJsonPath('data.reminder_end_time', null)
         ->assertJsonPath('data.user_keywords', ['Kollegium']);
 
     $this->postJson('/api/admin/materials-v2/items', [
@@ -1047,6 +1056,66 @@ it('separates to-dos and appointments and orders both before pagination in schoo
     expect(MaterialV2Item::query()->findOrFail($legacy)->todo_priority)->toBe('low');
 
     $this->patchJson("/api/admin/materials-v2/items/$allDay/todo", ['completed' => true])->assertUnprocessable();
+});
+
+it('persists the calendar timetable preference for the signed-in user', function () {
+    $config = '/api/admin/materials-v2/config';
+    $preference = '/api/admin/materials-v2/timetable-preference';
+
+    $this->actingAs($this->user, 'sanctum');
+    $this->getJson($config)->assertOk()->assertJsonPath('show_timetable', false);
+    $this->putJson($preference, ['show_timetable' => true])->assertOk()->assertJsonPath('show_timetable', true);
+    $this->getJson($config)->assertOk()->assertJsonPath('show_timetable', true)->assertJsonPath('show_month_timetable', false);
+    $this->putJson($preference, ['view' => 'month', 'show_timetable' => true])->assertSuccessful();
+    $this->actingAs($this->otherUser, 'sanctum')->getJson($config)->assertOk()->assertJsonPath('show_timetable', false);
+    $this->actingAs($this->user, 'sanctum')->putJson($preference, ['show_timetable' => false])
+        ->assertOk()->assertJsonPath('show_timetable', false);
+    $this->getJson($config)->assertOk()->assertJsonPath('show_timetable', false)->assertJsonPath('show_month_timetable', true);
+});
+
+it('marks appointments complete and makes them available in the archive and all-appointments views', function () {
+    $this->actingAs($this->user, 'sanctum');
+    $appointment = MaterialV2Item::factory()->create([
+        'user_id' => $this->user->id,
+        'school_id' => $this->school->id,
+        'system_category' => 'Termine',
+        'category' => 'Durchsicht',
+        'title' => 'Durchsicht der Unterlagen',
+        'reminder_date' => '2026-09-15',
+    ]);
+
+    $url = '/api/admin/materials-v2/items';
+    $completionUrl = "$url/{$appointment->id}/appointment-completion";
+    $this->patchJson($completionUrl, ['completed' => true])->assertNoContent();
+    $completedAt = $appointment->refresh()->appointment_completed_at;
+    expect($completedAt)->not->toBeNull();
+    $this->patchJson($completionUrl, ['completed' => true])->assertNoContent();
+    expect($appointment->refresh()->appointment_completed_at->equalTo($completedAt))->toBeTrue();
+
+    $this->getJson("$url?system_category=Termine&reminder_from=2026-09-14&reminder_to=2026-09-20")
+        ->assertOk()->assertJsonCount(0, 'data');
+    $this->getJson("$url?system_category=Termine&reminder_kind=all_appointments")
+        ->assertOk()->assertJsonPath('data.*.id', [$appointment->id]);
+    $this->getJson("$url?system_category=Termine&reminder_kind=completed_appointment")
+        ->assertOk()->assertJsonPath('data.*.id', [$appointment->id]);
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+        $this->getJson("$url?reminder_kind=appointment&search=Durchsicht")->assertOk()->assertJsonCount(0, 'data');
+        foreach (['all_appointments', 'completed_appointment'] as $kind) {
+            $this->getJson("$url?reminder_kind=$kind&search=Durchsicht")
+                ->assertOk()->assertJsonPath('data.*.id', [$appointment->id]);
+        }
+    }
+
+    $this->actingAs($this->otherUser, 'sanctum');
+    $this->patchJson($completionUrl, ['completed' => false])->assertForbidden();
+    $this->getJson("$url?reminder_kind=completed_appointment")->assertOk()->assertJsonCount(0, 'data');
+
+    $this->actingAs($this->user, 'sanctum');
+    $this->patchJson($completionUrl, ['completed' => false])->assertNoContent();
+    $this->getJson("$url?reminder_kind=appointment")->assertOk()
+        ->assertJsonPath('data.0.id', $appointment->id)
+        ->assertJsonPath('data.0.appointment_completed_at', null);
 });
 
 it('saves priority through the detail editor without changing completion or converting appointments', function () {

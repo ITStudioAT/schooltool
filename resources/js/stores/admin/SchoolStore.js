@@ -159,7 +159,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async storeHopperAccount(data) {
+        async storeHopperAccount(data, onConfirmationRequired) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
@@ -179,6 +179,10 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
                 })
                 return true
             } catch (error) {
+                if (error.response?.status === 428 && onConfirmationRequired) {
+                    onConfirmationRequired()
+                    return false
+                }
                 notification.notify({
                     status: error.response?.status || 500,
                     message: error.response?.data?.message || 'Fehler passiert.',

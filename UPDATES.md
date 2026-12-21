@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.58.21
+
+- Der Materialkalender startet in der aktuellen Woche. Termine lassen sich direkt am gewünschten Tag anlegen, mit einer Endzeit ergänzen, als erledigt markieren und wieder öffnen.
+- Der Kalender zeigt Unterricht und Sondertermine aus berechtigten Hopp-Konten in den Stundenplanfarben. Aufeinanderfolgende Stunden desselben Kurses erscheinen als Block. Die Anzeige lässt sich für Woche und Monat getrennt speichern.
+- Bei der Hopp-Verknüpfung kann das Ausgangskonto direkt im Profil bestätigt werden. Hopp berücksichtigt dabei das für das Konto eingerichtete Anmeldeverfahren.
+- Die lokale Unterrichtssynchronisation erkennt kompatible zusätzliche Benutzerspalten automatisch und bewahrt lokale Anzeigeeinstellungen.
+
 ## 3.58.20
 
 - Die aktivierte Admin-Ansicht V4 steht ausschließlich Superadmins zur Verfügung. Andere Konten erhalten die klassische Admin-Ansicht.

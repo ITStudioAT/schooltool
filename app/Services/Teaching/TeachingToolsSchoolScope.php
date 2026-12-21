@@ -105,13 +105,30 @@ class TeachingToolsSchoolScope
     /** @return Collection<int, User> */
     private function accounts(User $active): Collection
     {
+        return $this->teachingAccounts($this->hopper->switchableAccountUsers($active, request()))
+            ->prepend($active)->unique('id')->values();
+    }
+
+    /** @param Collection<int, User> $allowed */
+    public function schoolsAwaitingConfirmation(User $active, Collection $allowed): array
+    {
+        return $this->teachingAccounts($this->hopper->verifiedLinkedAccounts($active))
+            ->whereNotIn('id', $allowed->pluck('id'))
+            ->unique('school_id')
+            ->map(fn (User $account): string => $account->selectedSchool->long_name ?: $account->selectedSchool->short_name)
+            ->values()
+            ->all();
+    }
+
+    /** @param Collection<int, User> $accounts */
+    private function teachingAccounts(Collection $accounts): Collection
+    {
         $roles = $this->access->roleNamesForScope('teaching_access');
-        $linked = $this->hopper->switchableAccountUsers($active, request())
-            ->filter(fn (User $account): bool => $account->selectedSchool !== null
+
+        return $accounts->filter(fn (User $account): bool => $account->selectedSchool !== null
                 && $account->hasAnyRole($roles)
                 && $this->modules->adminVisibleForModule('teaching', $account->selectedSchool)
                 && $this->licences->toolAccessStatusForUser($account, $account->selectedSchool, 'Lehrertool', $roles) === 'active');
 
-        return $linked->prepend($active)->unique('id')->values();
     }
 }

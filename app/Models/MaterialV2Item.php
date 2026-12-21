@@ -46,6 +46,7 @@ class MaterialV2Item extends Model
         'description',
         'reminder_date',
         'reminder_time',
+        'reminder_end_time',
         'todo_priority',
         'todo_completed_at',
         'link_url',
@@ -69,6 +70,7 @@ class MaterialV2Item extends Model
             'user_keywords' => 'array',
             'generated_keywords' => 'array',
             'reminder_date' => 'date:Y-m-d',
+            'appointment_completed_at' => 'datetime',
             'todo_completed_at' => 'datetime',
             'duration_seconds' => 'integer',
             'processing_started_at' => 'datetime',
@@ -120,10 +122,15 @@ class MaterialV2Item extends Model
 
     public function scopeWhereReminderKind(Builder $query, string $kind): Builder
     {
+        if (in_array($kind, ['appointment', 'all_appointments', 'completed_appointment'], true)) {
+            $query->whereNotNull('reminder_date')->whereNull('todo_priority');
+        }
+
         return match ($kind) {
-            'appointment' => $query->whereNotNull('reminder_date')->whereNull('todo_priority'),
+            'all_appointments' => $query,
+            'completed_appointment' => $query->whereNotNull('appointment_completed_at'),
             'todo' => $query->whereNotNull('todo_priority')->whereNull('reminder_date'),
-            default => $query,
+            default => $query->whereNull('appointment_completed_at'),
         };
     }
 
@@ -140,6 +147,10 @@ class MaterialV2Item extends Model
 
         if (in_array($order, ['asc', 'desc'], true)) {
             return $query->orderBy('reminder_date', $order)->orderBy('reminder_time', $order)->orderByDesc('id');
+        }
+
+        if ($kind === 'completed_appointment') {
+            return $query->orderByDesc('appointment_completed_at')->orderByDesc('id');
         }
 
         $now = now('Europe/Vienna');

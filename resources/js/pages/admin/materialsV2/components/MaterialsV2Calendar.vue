@@ -1,5 +1,8 @@
 <template>
-    <section class="materials-v2-calendar" aria-label="Terminkalender">
+    <section
+        class="materials-v2-calendar"
+        :class="{ 'materials-v2-calendar--week': displayMode === 'week' }"
+        aria-label="Terminkalender">
         <div v-if="loading" class="materials-v2-calendar-loading" role="status" aria-live="polite">
             <span class="materials-v2-calendar-loading-spinner" aria-hidden="true" />
             Termine werden geladen …
@@ -32,32 +35,13 @@
                     :aria-label="nextPeriodLabel"
                     @click="$emit('move', 1)" />
             </div>
-            <div class="materials-v2-calendar-item-navigation" aria-label="Zwischen Terminen springen">
-                <v-btn
-                    class="materials-v2-calendar-previous-item"
-                    icon="mdi-calendar-arrow-left"
-                    size="small"
-                    variant="outlined"
-                    title="Vorheriger Termin"
-                    aria-label="Vorheriger Termin"
-                    :loading="adjacentReminderLoading === 'previous'"
-                    :disabled="adjacentReminderLoading !== ''"
-                    @click="$emit('jump-adjacent', 'previous')" />
-                <v-btn
-                    class="materials-v2-calendar-next-item"
-                    icon="mdi-calendar-arrow-right"
-                    size="small"
-                    variant="outlined"
-                    title="Nächster Termin"
-                    aria-label="Nächster Termin"
-                    :loading="adjacentReminderLoading === 'next'"
-                    :disabled="adjacentReminderLoading !== ''"
-                    @click="$emit('jump-adjacent', 'next')" />
-            </div>
+            <span v-if="displayMode === 'week'" class="materials-v2-calendar-week-number">
+                Kalenderwoche {{ weekNumber }}
+            </span>
             <h2 class="materials-v2-calendar-period">{{ periodLabel }}</h2>
         </div>
 
-        <div class="materials-v2-calendar-weekdays" aria-hidden="true">
+        <div v-if="displayMode === 'month'" class="materials-v2-calendar-weekdays" aria-hidden="true">
             <span v-for="weekday in weekdays" :key="weekday">{{ weekday }}</span>
         </div>
 
@@ -77,7 +61,14 @@
                     <time :datetime="day.key">{{ day.dayNumber }}</time>
                 </div>
 
-                <div class="materials-v2-calendar-events">
+                <div v-if="day.lessons?.length" class="materials-v2-calendar-lessons">
+                    <div v-for="lesson in day.lessons" :key="lesson.key" class="materials-v2-calendar-lesson" :data-kind="lesson.kind">
+                        <span>{{ lesson.time }}</span>
+                        <strong>{{ lesson.title }}</strong>
+                        <span v-if="lesson.school" class="materials-v2-calendar-lesson-school">{{ lesson.school }}</span>
+                    </div>
+                </div>
+                <div v-if="day.items.length" class="materials-v2-calendar-events">
                     <button
                         v-for="item in day.items"
                         :key="item.id"
@@ -86,21 +77,31 @@
                         :title="calendarEventTitle(item)"
                         @click="$emit('edit', item)">
                         <span class="materials-v2-calendar-event-time">
-                            {{ item.reminder_time || 'Ganztägig' }}
+                            {{ calendarEventTime(item) }}
                         </span>
                         <span class="materials-v2-calendar-event-title">
-                            {{ item.title }}<template v-if="item.source_school_name"> · {{ item.source_school_name }}</template>
+                            {{ item.title }}
                         </span>
+                        <span v-if="item.appointment_completed_at" class="materials-v2-calendar-event-completed">Erledigt</span>
                     </button>
-                    <span v-if="!day.items.length" class="materials-v2-calendar-day-empty">Keine Termine</span>
                 </div>
+                <v-btn
+                    class="materials-v2-calendar-add"
+                    icon="mdi-plus"
+                    variant="text"
+                    size="small"
+                    density="compact"
+                    :aria-label="`Termin am ${formatReminderDate(day.key)} hinzufügen`"
+                    title="Termin hinzufügen"
+                    @click="$emit('add', day.key)" />
             </article>
         </div>
     </section>
 </template>
 
 <script setup>
-import { calendarEventTitle } from '@/domains/materialsV2/calendar'
+import { calendarEventTime, calendarEventTitle } from '@/domains/materialsV2/calendar'
+import { formatReminderDate } from '@/domains/materialsV2/presentation'
 
 defineProps({
     loading: {
@@ -119,9 +120,9 @@ defineProps({
         type: String,
         required: true,
     },
-    adjacentReminderLoading: {
-        type: String,
-        default: '',
+    weekNumber: {
+        type: Number,
+        required: true,
     },
     weekdays: {
         type: Array,
@@ -137,7 +138,7 @@ defineProps({
     },
 })
 
-defineEmits(['move', 'today', 'jump-adjacent', 'edit'])
+defineEmits(['move', 'today', 'edit', 'add'])
 </script>
 
 <style scoped>
@@ -149,6 +150,10 @@ defineEmits(['move', 'today', 'jump-adjacent', 'edit'])
     border-radius: 18px;
     background: rgba(255, 255, 255, 0.92);
     box-shadow: 0 12px 40px rgba(23, 45, 59, 0.06);
+}
+
+.materials-v2-calendar--week {
+    margin-top: 0;
 }
 
 .materials-v2-calendar-loading {
@@ -192,18 +197,27 @@ defineEmits(['move', 'today', 'jump-adjacent', 'edit'])
     border-bottom: 1px solid rgba(23, 45, 59, 0.08);
 }
 
-.materials-v2-calendar-navigation,
-.materials-v2-calendar-item-navigation {
-    display: flex;
-    align-items: center;
+.materials-v2-calendar--week .materials-v2-calendar-toolbar {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.materials-v2-calendar--week .materials-v2-calendar-period {
+    flex-basis: 100%;
 }
 
 .materials-v2-calendar-navigation {
+    display: flex;
+    align-items: center;
     gap: 0.15rem;
 }
 
-.materials-v2-calendar-item-navigation {
-    gap: 0.4rem;
+.materials-v2-calendar-week-number {
+    margin-inline-start: auto;
+    color: var(--materials-v2-muted);
+    font-size: 0.85rem;
+    font-weight: 700;
 }
 
 .materials-v2-calendar-period {
@@ -243,8 +257,115 @@ defineEmits(['move', 'today', 'jump-adjacent', 'edit'])
     border-bottom: 1px solid rgba(23, 45, 59, 0.07);
 }
 
+.materials-v2-calendar-grid--week {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+}
+
 .materials-v2-calendar-grid--week .materials-v2-calendar-day {
-    min-height: 420px;
+    display: grid;
+    min-height: 3.75rem;
+    grid-template-columns: fit-content(55%) minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: start;
+    gap: 0.6rem 0.5rem;
+    padding-block: 0.7rem;
+    border-right: 0;
+}
+
+.materials-v2-calendar-grid--week .materials-v2-calendar-day-heading {
+    grid-column: 1;
+    grid-row: 1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+}
+
+.materials-v2-calendar-grid--week .materials-v2-calendar-day-weekday {
+    margin-right: 0;
+}
+
+.materials-v2-calendar-grid--week .materials-v2-calendar-events {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    min-width: 0;
+    min-height: 28px;
+    justify-content: center;
+    margin-top: 0;
+}
+
+.materials-v2-calendar-grid--week .materials-v2-calendar-lessons {
+    grid-column: 1;
+    min-width: 0;
+}
+
+.materials-v2-calendar-add {
+    color: var(--materials-v2-muted);
+    min-width: 28px;
+    min-height: 28px;
+}
+
+.materials-v2-calendar-grid--week .materials-v2-calendar-add {
+    grid-column: 3;
+    grid-row: 1;
+}
+
+.materials-v2-calendar-lessons {
+    display: flex;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3rem;
+}
+
+.materials-v2-calendar-lesson {
+    display: flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.5rem;
+    padding: 0.25rem 0.45rem;
+    border-radius: 0.35rem;
+    background: var(--teaching-timetable-lesson);
+    color: var(--materials-v2-ink);
+    font-size: 0.72rem;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-calendar-lesson[data-kind='upcoming'] {
+    background: var(--teaching-timetable-upcoming);
+}
+
+.materials-v2-calendar-lesson[data-kind='exam'] {
+    background: var(--teaching-timetable-exam);
+}
+
+.materials-v2-calendar-lesson[data-kind='special'] {
+    background: var(--teaching-timetable-special);
+    color: var(--teaching-timetable-special-text);
+}
+
+.materials-v2-calendar-lesson-school {
+    color: var(--materials-v2-muted);
+}
+
+.materials-v2-calendar-grid--month .materials-v2-calendar-day {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    align-items: center;
+}
+
+.materials-v2-calendar-grid--month .materials-v2-calendar-events {
+    grid-column: 1 / -1;
+}
+
+.materials-v2-calendar-grid--month .materials-v2-calendar-lessons {
+    margin-top: 0.35rem;
+}
+
+.materials-v2-calendar-grid--month .materials-v2-calendar-add {
+    grid-column: 2;
+    grid-row: 1;
 }
 
 .materials-v2-calendar-day:nth-child(7n) {
@@ -330,14 +451,9 @@ defineEmits(['move', 'today', 'jump-adjacent', 'edit'])
     white-space: nowrap;
 }
 
-.materials-v2-calendar-day-empty {
-    display: none;
-    color: var(--materials-v2-muted);
-    font-size: 0.72rem;
+.materials-v2-calendar-event-completed {
+    color: #236043;
+    font-size: 0.68rem;
 }
 
-.materials-v2-calendar-grid--week .materials-v2-calendar-day-empty {
-    display: inline;
-    padding: 0.4rem 0.2rem;
-}
 </style>

@@ -46,7 +46,8 @@ class MaterialV2UpdateRequest extends FormRequest
                 ? ['required', 'string', 'max:10000']
                 : ['nullable', 'string', 'max:10000'],
             'reminder_date' => ['nullable', 'required_with:reminder_time', 'date_format:Y-m-d'],
-            'reminder_time' => ['nullable', 'date_format:H:i'],
+            'reminder_time' => ['nullable', 'required_with:reminder_end_time', 'date_format:H:i'],
+            'reminder_end_time' => $isTodo ? ['prohibited'] : ['nullable', 'date_format:H:i', 'after:reminder_time'],
             'todo_priority' => $isTodo
                 ? ['sometimes', 'required', Rule::in(MaterialV2Item::TODO_PRIORITIES)]
                 : ['prohibited'],
@@ -73,6 +74,7 @@ class MaterialV2UpdateRequest extends FormRequest
                 'link_url' => $item->link_url,
                 'reminder_date' => $item->reminder_date?->format('Y-m-d'),
                 'reminder_time' => $item->reminder_time ? substr((string) $item->reminder_time, 0, 5) : null,
+                'reminder_end_time' => $item->reminder_end_time ? substr((string) $item->reminder_end_time, 0, 5) : null,
             ]);
         }
     }

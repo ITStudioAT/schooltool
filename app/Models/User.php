@@ -330,6 +330,8 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             'use_school_color_for_admin_ui' => 'boolean',
             'admin_tile_color_scheme' => AdminTileColorScheme::class,
             'admin_tile_animations_enabled' => 'boolean',
+            'materials_calendar_show_timetable' => 'boolean',
+            'materials_calendar_show_month_timetable' => 'boolean',
         ];
     }
 

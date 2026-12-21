@@ -13,6 +13,21 @@ test('reports an unknown teaching table even when the assessment cache is instal
         ->toThrow(RuntimeException::class, 'Unbekannte Unterrichtstabelle teaching_unknown_fixture; Umfang zuerst prüfen.');
 })->with(['source' => [false], 'target' => [true]]);
 
+test('only independent and optional additional user columns are tolerated', function (): void {
+    $source = teachingGraphFixture();
+    $local = teachingGraphFixture();
+    $graph = new TeachingSynchronisationGraph;
+    $preference = ['name' => 'materials_calendar_show_timetable', 'type' => 'tinyint(1)', 'nullable' => false, 'default' => '0'];
+    $local['columns']['users'] = [$preference];
+    expect($graph->plan($source, $local, 1)['conflicts'])->toBe([]);
+
+    $local['columns']['users'] = [[...$preference, 'default' => null]];
+    expect($graph->plan($source, $local, 1)['conflicts'])->toContain('Schema unterscheidet sich: users.');
+
+    $local['columns']['users'] = [[...$preference, 'name' => 'teaching_active_semester']];
+    expect($graph->plan($source, $local, 1)['conflicts'])->toContain('Schema unterscheidet sich: users.');
+});
+
 test('teaching tools keep their relationships and histories when all local IDs differ', function (): void {
     $source = teachingGraphFixture();
     $local = teachingGraphFixture();

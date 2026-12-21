@@ -126,6 +126,10 @@ class TeachingSynchronisationGraph
         'teaching_show_behaviour', 'teaching_grade_columns_by_schoolyear', 'teaching_student_grade_columns_by_schoolyear',
     ];
 
+    private const array USER_EXPORT_COLUMNS = ['id', 'school_id', 'email', 'first_name', 'last_name', 'import116_id', ...self::USER_SETTINGS];
+
+    private const array USER_WRITE_COLUMNS = [...self::USER_EXPORT_COLUMNS, 'password', 'is_active', 'created_at', 'updated_at'];
+
     public static function query(Connection $connection, string $table, array $tables, int $schoolId): Builder
     {
         $scope = self::TABLES[$table];
@@ -174,7 +178,7 @@ class TeachingSynchronisationGraph
                 $query->lockForUpdate();
             }
             // Never capture passwords, authentication tokens or permissions.
-            $columns = $table === 'users' ? ['id', 'school_id', 'email', 'first_name', 'last_name', 'import116_id', ...self::USER_SETTINGS] : ['*'];
+            $columns = $table === 'users' ? self::USER_EXPORT_COLUMNS : ['*'];
             if ($table === 'teachers') {
                 $columns = ['id', 'school_id', 'email', 'first_name', 'last_name', 'short', 'is_active'];
             }
@@ -239,8 +243,13 @@ class TeachingSynchronisationGraph
             return $column;
         }, $columns);
         foreach (['schoolyears', 'users', 'import116', 'school_tools', 'teachers', ...array_keys(self::TABLES)] as $table) {
-            if ($shape($source['columns'][$table] ?? [], $source['json_columns'][$table] ?? [])
-                !== $shape($local['columns'][$table] ?? [], $local['json_columns'][$table] ?? [])) {
+            $sourceColumns = $source['columns'][$table] ?? [];
+            $localColumns = $local['columns'][$table] ?? [];
+            if ($table === 'users') {
+                [$sourceColumns, $localColumns] = $this->comparableUserColumns($sourceColumns, $localColumns);
+            }
+            if ($shape($sourceColumns, $source['json_columns'][$table] ?? [])
+                !== $shape($localColumns, $local['json_columns'][$table] ?? [])) {
                 $conflicts[] = "Schema unterscheidet sich: {$table}.";
             }
         }
@@ -515,6 +524,19 @@ class TeachingSynchronisationGraph
             'changed_contacts' => $changedContacts, 'maps' => $maps,
             'skipped_notification_reads' => $skippedNotificationReads,
             'conflicts' => array_values(array_unique($conflicts))];
+    }
+
+    private function comparableUserColumns(array $source, array $local): array
+    {
+        $sourceNames = array_column($source, 'name');
+        $localNames = array_column($local, 'name');
+
+        return [
+            array_values(array_filter($source, fn (array $column): bool => in_array($column['name'], $localNames, true) || in_array($column['name'], self::USER_WRITE_COLUMNS, true))),
+            array_values(array_filter($local, fn (array $column): bool => in_array($column['name'], $sourceNames, true)
+                || in_array($column['name'], self::USER_WRITE_COLUMNS, true)
+                || ! (($column['nullable'] ?? false) || ($column['default'] ?? null) !== null || ! empty($column['generation'])))),
+        ];
     }
 
     private function mapNotificationReads(array $tables, array $maps, array &$conflicts, int &$skipped): array

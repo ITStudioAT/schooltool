@@ -87,11 +87,14 @@ class ProfileSecurityConfirmation
 
     public const TWO_FACTOR = 'two-factor';
 
+    public const HOPPER_LINK = 'hopper-link';
+
     private const PROOF = 'auth.profile_confirmation';
 
     private const CHALLENGE = 'auth.profile_confirmation_challenge';
 
     private const ONE_USE_PURPOSES = [
+        self::HOPPER_LINK,
         self::TEACHING_BACKUP_EXPORT, self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
         self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::USER_ADMINISTRATION,
         self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
@@ -105,6 +108,7 @@ class ProfileSecurityConfirmation
     ];
 
     private const CONTEXT_PURPOSES = [
+        self::HOPPER_LINK,
         self::TEACHING_BACKUP_PARTIAL_RESTORE, self::TEACHING_BACKUP_PORTAL_RECOVERY,
         self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
         self::ADMIN_ACCOUNT_APPROVAL, self::ROLE_CATALOG_CHANGE, self::TEACHING_BACKUP_LEGACY_IMPORT,
@@ -159,10 +163,10 @@ class ProfileSecurityConfirmation
         $targetId = isset($data['target_id']) ? (int) $data['target_id'] : null;
         $code = $data['code'] ?? null;
         $session = $request->session();
-        $factor = $this->factor($user);
+        $factor = $purpose === self::HOPPER_LINK ? $this->hopperLoginFactor($user) : $this->factor($user);
         $personalBackupChange = in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_RESTORE, self::PERSONAL_TEACHING_BACKUP_DELETE], true);
         $requiresAuthenticator = $purpose === self::SPECIALIST_ADMIN_INVITATION
-            || (in_array($purpose, self::ONE_USE_PURPOSES, true) && ! $personalBackupChange)
+            || (in_array($purpose, self::ONE_USE_PURPOSES, true) && ! $personalBackupChange && $purpose !== self::HOPPER_LINK)
             || (($personalBackupChange || in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PASSWORD], true))
                 && $user->requiresAuthenticator());
         abort_if($requiresAuthenticator && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
@@ -262,13 +266,32 @@ class ProfileSecurityConfirmation
             return 'authenticator';
         }
         if ($user->is_2fa) {
-            abort_unless(filled($user->email_2fa) && strcasecmp($user->email, $user->email_2fa) !== 0, 423,
-                'Für dieses Konto ist keine gültige zweite E-Mail-Adresse hinterlegt.');
-
-            return 'email';
+            return $this->emailFactor($user);
         }
 
         return null;
+    }
+
+    private function hopperLoginFactor(User $user): ?string
+    {
+        if ($user->usesLoginAuthenticator()) {
+            return 'authenticator';
+        }
+        if ($user->usesLoginEmailFactor()) {
+            return $this->emailFactor($user);
+        }
+
+        abort_unless($user->allowsAdminPasswordSession(), 428, 'Bestätigen Sie den zweiten Faktor für dieses Konto.');
+
+        return null;
+    }
+
+    private function emailFactor(User $user): string
+    {
+        abort_unless(filled($user->email_2fa) && strcasecmp($user->email, $user->email_2fa) !== 0, 423,
+            'Für dieses Konto ist keine gültige zweite E-Mail-Adresse hinterlegt.');
+
+        return 'email';
     }
 
     private function fingerprint(User $user): string

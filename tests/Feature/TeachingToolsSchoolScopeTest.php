@@ -11,6 +11,8 @@ use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
+use App\Models\TeachingPersonalAppointment;
+use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
@@ -79,6 +81,51 @@ function teachingToolsCatalog(User $owner, string $title): McCatalog
         'school_id' => $owner->school_id, 'owner_id' => $owner->id, 'title' => $title, 'questions' => [],
     ]);
 }
+
+test('the personal timetable shows only verified linked teaching accounts with their school hours', function (): void {
+    $active = teachingToolsSchoolAccount('Erste Schule');
+    $linked = teachingToolsSchoolAccount('Zweite Schule');
+    $unlicensed = teachingToolsSchoolAccount('Ohne Lizenz', licensed: false);
+    $other = teachingToolsSchoolAccount('Andere Schule');
+
+    foreach ([[$active, 'Informatik', '07:45:00'], [$linked, 'Medien', '07:30:00'], [$unlicensed, 'Gesperrt', '08:10:00'], [$other, 'Fremder Kurs', '08:00:00']] as [$account, $title, $time]) {
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $account->school_id,
+            'schoolyear_id' => $account->schoolyear_id,
+            'user_id' => $account->id,
+            'title' => $title,
+        ]);
+        foreach (['2026-09-15', '2026-09-22'] as $date) {
+            $course->teachingCourseDates()->create(['date' => $date, 'hours' => [1], 'status' => []]);
+        }
+        TeachingSchoolHour::query()->create([
+            'school_id' => $account->school_id,
+            'schoolyear_id' => $account->schoolyear_id,
+            'hour' => 1,
+            'from' => $time,
+            'until' => '08:35:00',
+        ]);
+    }
+
+    $path = '/api/admin/teaching/personal-timetable?school_scope=all&from=2026-09-14&until=2026-09-20';
+    TeachingPersonalAppointment::factory()->create([
+        'user_id' => $linked->id, 'school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id,
+        'title' => 'Sprechstunde', 'date' => '2026-09-08', 'repeat_until' => '2026-09-29',
+    ]);
+    $this->actingAs($active)->getJson($path)->assertOk()->assertJsonCount(1, 'data');
+    linkTeachingToolsSchools($active, $linked, $unlicensed);
+    $this->getJson($path)->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.*.courses.0.title', ['Informatik', 'Medien'])
+        ->assertJsonPath('data.*.hours.0.from', ['07:45', '07:30'])
+        ->assertJsonCount(1, 'data.1.courses.0.course_dates')
+        ->assertJsonPath('data.1.courses.0.course_dates.0.date', '2026-09-15')
+        ->assertJsonPath('data.1.appointments.0.title', 'Sprechstunde')
+        ->assertJsonPath('meta.schools_awaiting_confirmation', []);
+    $this->travel(3)->minutes();
+    $this->getJson($path)->assertOk()->assertJsonCount(1, 'data')
+        ->assertJsonPath('meta.schools_awaiting_confirmation', ['Zweite Schule']);
+});
 
 test('the retired simulator redirects teaching users and no longer exposes its own API', function (): void {
     $superAdmin = teachingToolsSchoolAccount('Simulatorschule', role: Role::findOrCreate('super_admin', 'web')->name);

@@ -546,6 +546,11 @@ test('teaching sync requires authentication superadmin local target and explicit
 });
 
 test('preview is read only and apply imports every year with private backup and new disabled identities', function () {
+    $this->actor->forceFill(['materials_calendar_show_timetable' => true])->save();
+    $this->snapshot['columns']['users'] = array_values(array_filter(
+        $this->snapshot['columns']['users'],
+        fn (array $column): bool => $column['name'] !== 'materials_calendar_show_timetable',
+    ));
     $teacher = Teacher::query()->create(['school_id' => $this->school->id, 'email' => 'roster@example.test',
         'first_name' => 'Local name', 'last_name' => 'Teacher', 'short' => 'ALT', 'is_active' => true, 'token' => 'local-token']);
     $this->snapshot['teachers'] = [['id' => $teacher->id, 'school_id' => $this->school->id, 'email' => $teacher->email,
@@ -588,9 +593,11 @@ test('preview is read only and apply imports every year with private backup and 
         ->and($this->year->fresh()->name)->toBe('Cloud reviewed year');
     $newAccount = User::where('email', 'new-teacher@example.test')->firstOrFail();
     expect($newAccount->is_active)->toBeFalsy()
+        ->and($newAccount->materials_calendar_show_timetable)->toBeFalse()
         ->and($newAccount->getRoleNames()->all())->toBe([])
         ->and($newAccount->password)->not->toBe($password)
         ->and($this->actor->fresh()->password)->toBe($password)
+        ->and($this->actor->fresh()->materials_calendar_show_timetable)->toBeTrue()
         ->and($this->actor->fresh()->getRoleNames()->all())->toBe($roles);
     $course = TeachingCourse::findOrFail(90003);
     expect($course->user_id)->toBe($newAccount->id)->and($course->schoolyear_id)->not->toBe(90001);

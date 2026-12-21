@@ -41,10 +41,12 @@ class MaterialV2ItemResource extends JsonResource
             ),
             'description' => $this->description,
             'reminder_date' => $this->reminder_date?->format('Y-m-d'),
+            'appointment_completed_at' => $this->appointment_completed_at?->toIso8601String(),
             'reminder_time' => $this->reminder_time
                 ? mb_substr((string) $this->reminder_time, 0, 5)
                 : null,
             'todo_priority' => $this->todoPriorityForDisplay(),
+            'reminder_end_time' => $this->reminder_end_time ? mb_substr((string) $this->reminder_end_time, 0, 5) : null,
             'todo_completed_at' => $this->todo_completed_at?->toIso8601String(),
             'link_url' => $this->link_url,
             'duration_seconds' => $this->duration_seconds,

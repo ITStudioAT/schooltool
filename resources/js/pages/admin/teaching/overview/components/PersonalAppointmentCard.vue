@@ -29,8 +29,8 @@ defineEmits(['edit'])
     gap: 2px;
     width: 100%;
     padding: 8px;
-    color: #513c78;
-    background: #eee5f8;
+    color: var(--teaching-timetable-special-text);
+    background: var(--teaching-timetable-special);
     border-radius: 6px;
     text-align: left;
     font-size: 0.75rem;

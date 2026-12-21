@@ -2,6 +2,11 @@
 @import './admin-page-design.css';
 
 :root {
+    --teaching-timetable-lesson: #bbd9f4;
+    --teaching-timetable-upcoming: #ffcc80;
+    --teaching-timetable-exam: #ffebee;
+    --teaching-timetable-special: #eee5f8;
+    --teaching-timetable-special-text: #513c78;
     /* Schriftart für Dokumentabschnitte (Titelseite, Abstract, Frontmatter). */
     /* Änderungen hier wirken sich auf alle Dokumentabschnitte aus. */
     --aba-document-font: 'Roboto', sans-serif;

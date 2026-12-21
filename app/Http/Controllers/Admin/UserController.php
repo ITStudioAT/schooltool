@@ -38,6 +38,7 @@ use App\Models\TeachingBackup;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
+use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
 use App\Services\ManagedAccountRecovery;
 use App\Services\ManagedAuthenticatorRecovery;
@@ -81,6 +82,15 @@ class UserController extends Controller
         }
         $context = null;
         $purpose = $request->input('purpose');
+        if ($purpose === ProfileSecurityConfirmation::HOPPER_LINK) {
+            $authentication = app(HopperAuthentication::class);
+            $authentication->authorizeBrowser($request, $user);
+            $target = $request->validate([
+                'context.school_id' => ['required', 'integer', 'min:1', 'max:999999999999999'],
+                'context.email' => ['required', 'string', 'email', 'max:255'],
+            ])['context'];
+            $context = $authentication->linkConfirmationContext((int) $target['school_id'], $target['email']);
+        }
         if (in_array($purpose, [ProfileSecurityConfirmation::MANAGED_ACCOUNT_RECOVERY, ProfileSecurityConfirmation::MANAGED_PASSWORD_THROTTLE_RECOVERY], true)) {
             $targetId = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
             $schoolId = UserAdministrationSchool::resolve($request, $user, 'context.school_id');

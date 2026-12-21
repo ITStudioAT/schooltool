@@ -1478,7 +1478,7 @@ export default {
     flex-direction: column;
     padding: 4px 5px;
     border-radius: 3px;
-    background-color: #bbd9f4;
+    background-color: var(--teaching-timetable-lesson);
     border-left: 0 !important;
     margin-bottom: 2px;
     cursor: pointer;
@@ -1490,7 +1490,7 @@ export default {
 }
 
 .timetable-grid-item.timetable-item--upcoming {
-    background-color: #ffcc80;
+    background-color: var(--teaching-timetable-upcoming);
 }
 
 .timetable-grid-item--block {
@@ -1528,7 +1528,7 @@ export default {
 }
 
 .timetable-grid-item.timetable-item--exam {
-    background-color: #ffebee;
+    background-color: var(--teaching-timetable-exam);
     border-left-color: #ff5722;
 }
 

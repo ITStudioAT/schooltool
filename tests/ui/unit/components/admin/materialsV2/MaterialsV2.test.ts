@@ -47,6 +47,7 @@ config.global.stubs = {
 vi.mock('axios', () => ({
     default: {
         get: vi.fn(),
+        patch: vi.fn(),
         post: vi.fn(),
         put: vi.fn(),
         delete: vi.fn(),
@@ -90,6 +91,7 @@ describe('MaterialsV2', () => {
         window.localStorage.clear()
         vi.clearAllMocks()
         Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
+        routeQuery.view = 'standard'
         adminRoles.splice(0)
         adminConfig.capabilities.materials_v2_cloud_copy = false
         adminConfig.user.id = 11
@@ -205,6 +207,80 @@ describe('MaterialsV2', () => {
                 expect(card.attributes('aria-describedby')).toContain('materials-v2-card-description-1')
                 expect(document.querySelector('.materials-v2-card-preview-overlay.v-overlay--active')).toBeNull()
             })
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows appointment details on a single card and opens the appointment from its title', async () => {
+        vi.useFakeTimers()
+        vi.stubGlobal('visualViewport', undefined)
+        routeQuery.category = 'Termine'
+        const appointment = {
+            id: 12,
+            title: 'Projektbesprechung',
+            category: 'Termine',
+            custom_category: 'Besprechung',
+            description: 'Planung der nächsten Schritte',
+            reminder_date: '2026-12-22',
+            reminder_time: '10:30',
+            can_edit: true,
+            attachments: [],
+        }
+        const allDayAppointment = {
+            ...appointment,
+            id: 13,
+            title: 'Heimreise',
+            custom_category: null,
+            description: '',
+            reminder_date: '2026-12-23',
+            reminder_time: null,
+        }
+        const getDefaultResponse = vi.mocked(axios.get).getMockImplementation()!
+        vi.mocked(axios.get).mockImplementation(async (url, config) => {
+            if (url === '/api/admin/materials-v2/items') {
+                const items = config?.params?.reminder_kind === 'todo' ? [] : [appointment, allDayAppointment]
+                return { data: { data: items, meta: { total: items.length, current_page: 1, last_page: 1 } } }
+            }
+            return getDefaultResponse(url, config)
+        })
+        const wrapper = shallowMount(MaterialsV2, {
+            attachTo: document.body,
+            global: {
+                plugins: [createVuetify({ components: { VOverlay } })],
+                components: { 'v-overlay': VOverlay },
+                renderStubDefaultSlot: true,
+                stubs: { 'v-overlay': false, VOverlay: false, teleport: false, transition: false },
+            },
+        })
+
+        try {
+            await flushPromises()
+            const title = wrapper.get('button[aria-label="Details zu Projektbesprechung öffnen"]')
+            const card = wrapper.get('.materials-v2-card--reminder:has(time[datetime="2026-12-22"])')
+            const date = card.get('time[datetime="2026-12-22"]')
+            expect(date.text()).toContain('Dezember')
+            expect(date.text()).toContain('Dienstag')
+            expect(card.text()).toContain('Besprechung')
+            expect(card.text()).toContain('Planung der nächsten Schritte')
+            expect(card.get('.materials-v2-appointment-heading').text()).toContain('10:30 Uhr')
+            expect(title.attributes('aria-describedby')).toContain(date.attributes('id'))
+            const compact = wrapper.get('.materials-v2-appointment--compact')
+            expect(compact.get('.materials-v2-appointment-heading').text()).toBe('Ganztägig')
+            expect(compact.find('.materials-v2-appointment-description').exists()).toBe(false)
+            expect(wrapper.find('.materials-v2-result-heading').exists()).toBe(false)
+            expect(wrapper.findAll('.materials-v2-reminder-display-toggle v-btn-stub').map((button) => button.text()))
+                .toEqual(['Woche', 'Monat', 'Aktuell', 'Erledigt'])
+
+            await card.trigger('mouseenter')
+            await vi.advanceTimersByTimeAsync(300)
+            expect(document.querySelector('[role="tooltip"]')).toBeNull()
+            expect(wrapper.findAll('.materials-v2-appointment')).toHaveLength(2)
+
+            await title.trigger('click')
+            await flushPromises()
+            expect(wrapper.vm.$.setupState.materialDialog.open).toBe(true)
+            expect(wrapper.vm.$.setupState.materialDialog.item.id).toBe(appointment.id)
         } finally {
             wrapper.unmount()
         }
@@ -387,6 +463,7 @@ describe('MaterialsV2', () => {
 
     it.each(['super_admin', 'admin', 'materials_admin', 'materials_moderator'])('offers the right-hand Admin menu for %s', async (role) => {
         adminRoles.push(role)
+        delete routeQuery.view
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
 
@@ -397,6 +474,7 @@ describe('MaterialsV2', () => {
 
     it.each(['teacher', 'user'])('keeps administration hidden for %s even through a direct URL', async (role) => {
         adminRoles.push(role)
+        delete routeQuery.view
         Object.assign(routeQuery, { section: 'admin', panel: 'material_groups' })
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
@@ -437,6 +515,7 @@ describe('MaterialsV2', () => {
 
     it.each([true, false])('opens the Cloudways panel only with the local capability (%s)', async (available) => {
         adminRoles.push('super_admin')
+        delete routeQuery.view
         adminConfig.capabilities.materials_v2_cloud_copy = available
         Object.assign(routeQuery, { section: 'admin', panel: 'cloud_copy' })
         const wrapper = shallowMount(MaterialsV2, {
@@ -753,7 +832,7 @@ describe('MaterialsV2', () => {
         await wrapper.vm.$nextTick()
 
         expect(wrapper.findAll('.materials-v2-area-column').map((area) => area.attributes('aria-label'))).toEqual([
-            'Dateien', 'Termine', 'Links', 'Notizen',
+            'Dateien', 'Kalender', 'Links', 'Notizen',
         ])
         const files = wrapper.get('.materials-v2-area-column[aria-label="Dateien"]')
         expect(files.findAll('.materials-v2-card-title').map((title) => title.text())).toEqual(['Elternbrief', 'Zweite Datei'])
@@ -764,9 +843,9 @@ describe('MaterialsV2', () => {
         expect(wrapper.get('.materials-v2-card--note').text()).toContain('Arbeitsauftrag vereinfachen')
         expect(wrapper.get('.materials-v2-card--link').text()).toContain('Zweite Notizzeile')
 
-        expect(wrapper.find('.materials-v2-card--reminder').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-reminder-calendar-sheet').text()).toContain('SEP')
-        expect(wrapper.find('.materials-v2-reminder-calendar-sheet').text()).toContain('15')
+        const appointment = wrapper.get('.materials-v2-card--reminder')
+        expect(appointment.get('time[datetime="2026-09-15"]').text()).toContain('September')
+        expect(appointment.text()).toContain('14:30 Uhr')
 
         expect(wrapper.find('.materials-v2-card--link').exists()).toBe(true)
         expect(wrapper.get('.materials-v2-link-target').text()).toBe('Link öffnen')
@@ -831,7 +910,7 @@ describe('MaterialsV2', () => {
         vi.mocked(routerReplace).mockClear()
 
         const expectedQueries = {
-            Termine: { category: 'Termine', view: 'standard' },
+            Termine: { category: 'Termine', view: 'calendar', calendar: 'week', date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
             Screenshots: { category: 'Screenshots' },
             Links: { category: 'Links' },
             Videos: { category: 'Videos' },
@@ -858,11 +937,30 @@ describe('MaterialsV2', () => {
     })
 
     it('shows reminder month and week calendars and keeps their selection in the URL', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-09-15T10:00:00Z'))
         routeQuery.category = 'Termine'
         routeQuery.view = 'calendar'
         routeQuery.calendar = 'week'
         routeQuery.date = '2026-09-15'
         vi.mocked(axios.get).mockImplementation(async (url, requestConfig) => {
+            if (url === '/api/admin/teaching/personal-timetable') {
+                const courseDate = { id: 5, date: '2026-09-15', hours: [1, 2], cancelled_hours: [2] }
+                return { data: { data: [
+                    {
+                        school_id: 1,
+                        school_name: 'Erste Schule',
+                        hours: [{ hour: 1, from: '07:45:00', until: '08:35:00' }],
+                        courses: [{ id: 21, title: 'Informatik', course_dates: [courseDate] }],
+                    },
+                    {
+                        school_id: 2,
+                        school_name: 'Zweite Schule',
+                        hours: [{ hour: 1, from: '07:30:00', until: '08:20:00' }],
+                        courses: [{ id: 22, title: 'Medien', course_dates: [{ ...courseDate, id: 6 }] }],
+                    },
+                ] } }
+            }
             if (url === '/api/admin/materials-v2/config') {
                 return {
                     data: {
@@ -872,27 +970,8 @@ describe('MaterialsV2', () => {
                 }
             }
 
-            if (requestConfig?.params?.reminder_order) {
-                const isNext = requestConfig.params.reminder_order === 'asc'
-
-                return {
-                    data: {
-                        data: [
-                            {
-                                id: isNext ? 8 : 6,
-                                title: isNext ? 'Konferenz' : 'Schulfest',
-                                category: 'Termine',
-                                reminder_date: isNext ? '2026-09-29' : '2026-09-02',
-                                reminder_time: '09:00',
-                            },
-                        ],
-                        meta: {
-                            total: 1,
-                            current_page: 1,
-                            last_page: 1,
-                        },
-                    },
-                }
+            if (requestConfig?.params?.reminder_kind === 'todo') {
+                return { data: { data: [], meta: { total: 0, current_page: 1, last_page: 1 } } }
             }
 
             return {
@@ -963,18 +1042,43 @@ describe('MaterialsV2', () => {
         expect(wrapper.find('.materials-v2-calendar-previous').attributes('title')).toBe('Vorherige Woche')
         expect(wrapper.find('.materials-v2-calendar-today').attributes('title')).toBe('Heute')
         expect(wrapper.find('.materials-v2-calendar-next').attributes('title')).toBe('Nächste Woche')
-        expect(wrapper.find('.materials-v2-calendar-previous-item').attributes('title')).toBe('Vorheriger Termin')
-        expect(wrapper.find('.materials-v2-calendar-next-item').attributes('title')).toBe('Nächster Termin')
+        expect(wrapper.findAll('.materials-v2-calendar-toolbar v-btn-stub')).toHaveLength(3)
+        expect(wrapper.get('.materials-v2-calendar-week-number').text()).toBe('Kalenderwoche 38')
         expect(wrapper.findAll('.materials-v2-reminder-display-toggle')).toHaveLength(1)
         expect(wrapper.find('.materials-v2-calendar-display-toggle').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Karten')
+        expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Aktuell')
         expect(wrapper.find('[aria-label="Darstellungsgröße der Materialien"]').exists()).toBe(false)
         expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Monat')
         expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Woche')
         expect(component.calendarDays).toHaveLength(7)
         expect(wrapper.find('.materials-v2-calendar-grid--week').exists()).toBe(true)
+        const week = wrapper.get('.materials-v2-reminders-split')
+        expect(week.find('[aria-label="To-dos"]').exists()).toBe(true)
+        expect(week.find('.materials-v2-calendar-weekdays').exists()).toBe(false)
+        expect(week.get('.materials-v2-calendar-grid--week').text()).not.toContain('Keine Termine')
         expect(wrapper.findAll('.materials-v2-calendar-day')).toHaveLength(7)
         expect(wrapper.find('.materials-v2-calendar-event').text()).toContain('Elternabend')
+        const timetable = wrapper.get('.materials-v2-timetable-toggle input')
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: { show_timetable: true } })
+        expect(wrapper.findAll('.materials-v2-calendar-lesson')).toHaveLength(0)
+        await timetable.setValue(true)
+        await flushPromises()
+        const lessons = wrapper.findAll('.materials-v2-calendar-lesson')
+        expect(lessons).toHaveLength(2)
+        expect(lessons[0].findAll('span, strong').map((part) => part.text()))
+            .toEqual(['07:30–08:20', 'Medien', 'Zweite Schule'])
+        expect(lessons[1].findAll('span, strong').map((part) => part.text()))
+            .toEqual(['07:45–08:35', 'Informatik', 'Erste Schule'])
+        expect(axios.put).toHaveBeenLastCalledWith('/api/admin/materials-v2/timetable-preference', { view: 'week', show_timetable: true })
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/teaching/personal-timetable', {
+            signal: expect.any(AbortSignal),
+            params: { school_scope: 'all', from: '2026-09-14', until: '2026-09-20' },
+        })
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: { show_timetable: false } })
+        await timetable.setValue(false)
+        await flushPromises()
+        expect(axios.put).toHaveBeenLastCalledWith('/api/admin/materials-v2/timetable-preference', { view: 'week', show_timetable: false })
+        expect(wrapper.find('.materials-v2-calendar-lesson').exists()).toBe(false)
         component.loading = true
         await wrapper.vm.$nextTick()
 
@@ -988,48 +1092,22 @@ describe('MaterialsV2', () => {
                 search: undefined,
                 category: undefined,
                 system_category: 'Termine',
+                reminder_kind: 'todo',
+                page: 1,
+                per_page: 18,
+            },
+        })
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
+            params: {
+                search: undefined,
+                category: undefined,
+                system_category: 'Termine',
                 reminder_from: '2026-09-14',
                 reminder_to: '2026-09-20',
                 page: 1,
                 per_page: 48,
             },
         })
-
-        vi.mocked(routerReplace).mockClear()
-        await component.jumpToAdjacentReminder('next')
-        await flushPromises()
-
-        expect(component.calendarFocusDate).toBe('2026-09-29')
-        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
-            params: {
-                system_category: 'Termine',
-                reminder_from: '2026-09-16',
-                reminder_to: undefined,
-                reminder_order: 'asc',
-                page: 1,
-                per_page: 6,
-            },
-        })
-
-        component.calendarFocusDate = '2026-09-15'
-        await flushPromises()
-        await component.jumpToAdjacentReminder('previous')
-        await flushPromises()
-
-        expect(component.calendarFocusDate).toBe('2026-09-02')
-        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
-            params: {
-                system_category: 'Termine',
-                reminder_from: undefined,
-                reminder_to: '2026-09-14',
-                reminder_order: 'desc',
-                page: 1,
-                per_page: 6,
-            },
-        })
-
-        component.calendarFocusDate = '2026-09-15'
-        await flushPromises()
 
         component.moveCalendar(1)
         await flushPromises()
@@ -1049,6 +1127,8 @@ describe('MaterialsV2', () => {
 
         expect(component.calendarFocusDate).toBe('2026-09-15')
 
+        component.calendarFocusDate = '2026-08-03'
+        await flushPromises()
         vi.mocked(routerReplace).mockClear()
         component.reminderViewSelection = 'month'
         await flushPromises()
@@ -1056,6 +1136,16 @@ describe('MaterialsV2', () => {
         expect(component.reminderViewSelection).toBe('month')
         expect(component.calendarDays).toHaveLength(35)
         expect(wrapper.find('.materials-v2-calendar-grid--month').exists()).toBe(true)
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: { show_timetable: true } })
+        await wrapper.get('.materials-v2-timetable-toggle input').setValue(true)
+        await flushPromises()
+        expect(axios.put).toHaveBeenLastCalledWith('/api/admin/materials-v2/timetable-preference', { view: 'month', show_timetable: true })
+        const monthDay = wrapper.get('.materials-v2-calendar-day:has(time[datetime="2026-09-22"])')
+        await monthDay.get('.materials-v2-calendar-add').trigger('click')
+        expect(component.materialForm.reminderDate).toBe('2026-09-22')
+        component.closeMaterialDialog()
+        await wrapper.vm.$nextTick()
+        expect(wrapper.find('[aria-label="To-dos"]').exists()).toBe(false)
         expect(wrapper.find('.materials-v2-calendar-previous').attributes('title')).toBe('Vorheriger Monat')
         expect(wrapper.find('.materials-v2-calendar-next').attributes('title')).toBe('Nächster Monat')
         expect(routerReplace).toHaveBeenLastCalledWith({
@@ -1072,7 +1162,6 @@ describe('MaterialsV2', () => {
 
         expect(component.calendarFocusDate).toBe('2026-10-15')
 
-        vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-09-15T22:30:00Z'))
         component.showToday()
         await flushPromises()
@@ -1091,10 +1180,31 @@ describe('MaterialsV2', () => {
                 view: 'standard',
             },
         })
+
+        component.reminderViewSelection = 'completed'
+        await flushPromises()
+        expect(component.reminderViewSelection).toBe('completed')
+        expect(wrapper.find('[aria-label="To-dos"]').exists()).toBe(false)
+        expect(routerReplace).toHaveBeenLastCalledWith({
+            query: { category: 'Termine', view: 'standard', appointments: 'completed' },
+        })
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/materials-v2/items', {
+            params: {
+                search: undefined,
+                category: undefined,
+                system_category: 'Termine',
+                reminder_kind: 'completed_appointment',
+                page: 1,
+                per_page: 18,
+            },
+        })
     })
 
-    it('defaults reminder views to standard and calendar periods to month', async () => {
+    it('opens the week by default when no reminder view was selected', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-09-15T10:00:00Z'))
         routeQuery.category = 'Termine'
+        delete routeQuery.view
 
         const wrapper = shallowMount(MaterialsV2, {
             global: {
@@ -1133,10 +1243,11 @@ describe('MaterialsV2', () => {
 
         const component = wrapper.vm as any
 
-        expect(component.reminderDisplayMode).toBe('standard')
-        expect(component.calendarDisplayMode).toBe('month')
-        expect(component.reminderViewSelection).toBe('standard')
-        expect(wrapper.find('.materials-v2-calendar').exists()).toBe(false)
+        expect(component.reminderDisplayMode).toBe('calendar')
+        expect(component.calendarDisplayMode).toBe('week')
+        expect(component.calendarFocusDate).toBe('2026-09-15')
+        expect(component.reminderViewSelection).toBe('week')
+        expect(wrapper.find('.materials-v2-calendar-grid--week').exists()).toBe(true)
     })
 
     it('opens the matching create dialog from each system category plus button', async () => {
@@ -1309,7 +1420,8 @@ describe('MaterialsV2', () => {
         })
     })
 
-    it('creates a simple dated reminder without tag or attachment fields', async () => {
+    it('creates an appointment from a weekday with its date prefilled', async () => {
+        Object.assign(routeQuery, { category: 'Termine', view: 'calendar', calendar: 'week', date: '2026-09-14' })
         const wrapper = shallowMount(MaterialsV2, {
             global: {
                 renderStubDefaultSlot: true,
@@ -1349,11 +1461,13 @@ describe('MaterialsV2', () => {
 
         expect(component.systemCategoryOptions).toContainEqual({ name: 'Termine', value: 'Termine' })
 
-        component.openReminderDialog()
-        await wrapper.vm.$nextTick()
+        expect(wrapper.findAll('.materials-v2-calendar-add')).toHaveLength(7)
+        const tuesday = wrapper.get('.materials-v2-calendar-day:has(time[datetime="2026-09-15"])')
+        await tuesday.get('.materials-v2-calendar-add').trigger('click')
 
         expect(component.materialDialog.open).toBe(true)
         expect(component.materialForm.category).toBe('Termine')
+        expect(component.materialForm.reminderDate).toBe('2026-09-15')
         expect(component.isReminderForm).toBe(true)
         expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
@@ -1362,8 +1476,8 @@ describe('MaterialsV2', () => {
         expect(component.formatReminderDate('2026-09-15')).toContain('15.09.2026')
 
         component.materialForm.title = 'Elternabend'
-        component.materialForm.reminderDate = '2026-09-15'
         component.materialForm.reminderTime = '18:30'
+        component.materialForm.reminderEndTime = '19:30'
         component.materialForm.description = 'Festsaal'
         vi.mocked(axios.post).mockResolvedValueOnce({
             data: {
@@ -1385,6 +1499,7 @@ describe('MaterialsV2', () => {
         expect(payload.get('system_category')).toBe('Termine')
         expect(payload.get('reminder_date')).toBe('2026-09-15')
         expect(payload.get('reminder_time')).toBe('18:30')
+        expect(payload.get('reminder_end_time')).toBe('19:30')
         expect(payload.getAll('user_keywords[]')).toEqual([])
         expect(payload.getAll('attachments[]')).toEqual([])
         expect(component.selectedCategory).toBe('Termine')
@@ -1898,7 +2013,7 @@ describe('MaterialsV2', () => {
         const categoryItems = wrapper.findAll('.materials-v2-category-item')
         expect(systemTabs).toHaveLength(7)
         expect(systemTabs[0].text()).toContain('Alle Bereiche')
-        expect(systemTabs[1].text()).toContain('Termine')
+        expect(systemTabs[1].text()).toContain('Kalender')
         expect(systemTabs[2].text()).toContain('Screenshots')
         expect(systemTabs[3].text()).toContain('Links')
         expect(systemTabs[4].text()).toContain('Videos')
@@ -2063,6 +2178,8 @@ describe('MaterialsV2', () => {
         expect(areaButtons.every((button) => button.attributes('aria-pressed') === 'false')).toBe(true)
         expect(wrapper.text()).toContain('Keine Bereiche ausgewählt')
         expect(wrapper.find('.materials-v2-card').exists()).toBe(false)
+        expect(wrapper.find('.materials-v2-empty').exists()).toBe(false)
+        expect(wrapper.find('.materials-v2-material-create-button').exists()).toBe(false)
         expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'none' } })
         expect(vi.mocked(axios.get).mock.calls.some(([url]) => url === '/api/admin/materials-v2/items')).toBe(false)
         wrapper.unmount()

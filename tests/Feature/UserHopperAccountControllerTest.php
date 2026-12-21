@@ -238,6 +238,51 @@ test('starting to link requires genuine direct login to the source browser accou
         ->and($this->targetUser->fresh()->hopper_account_ids)->toBeNull();
 });
 
+test('confirms the source inside the profile and still verifies the selected target by login', function () {
+    $target = ['school_id' => $this->otherSchool->id, 'email' => $this->targetUser->email];
+    $this->withCredentials()->withHeader('Origin', config('app.url'))->actingAs($this->currentUser, 'web');
+    $this->postJson('/api/admin/hopper_accounts', $target)->assertStatus(428);
+
+    confirmSensitiveAdminAction($this, $this->currentUser, 'hopper-link', context: $target, password: 'main-password');
+    $this->assertAuthenticatedAs($this->currentUser, 'web');
+    $this->postJson('/api/admin/hopper_accounts', [...$target, 'email' => 'different@example.test'])->assertStatus(428);
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', $target)->assertAccepted());
+    $this->assertDatabaseCount('hopper_verified_links', 0);
+
+    signInHopperAccount($this, $this->targetUser, 'target-password');
+    $this->assertDatabaseCount('hopper_verified_links', 1);
+    expect($this->currentUser->fresh()->hopper_account_ids)->toBe([$this->targetUser->id]);
+});
+
+test('confirms a Hopp link with passwords when both accounts sign in without a second factor', function () {
+    $this->currentUser->syncRoles(['super_admin']);
+    enrollTestAuthenticator($this->currentUser);
+    $this->currentUser->forceFill(['login_second_factor_enabled' => false])->save();
+    $this->targetUser->syncRoles(['teacher']);
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    $this->travel(11)->minutes();
+
+    $target = ['school_id' => $this->otherSchool->id, 'email' => $this->targetUser->email];
+    $this->postJson('/api/admin/hopper_accounts', $target)->assertStatus(428);
+    $confirmation = [
+        'purpose' => 'hopper-link',
+        'context' => $target,
+        'password' => 'main-password',
+    ];
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'incorrect'])
+        ->assertUnprocessable()->assertJsonValidationErrors('password');
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/users/confirm-security', $confirmation)
+        ->assertOk()->assertJsonPath('confirmed', true));
+    $this->assertAuthenticatedAs($this->currentUser, 'web');
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', $target)->assertAccepted());
+    $this->assertDatabaseCount('hopper_verified_links', 0);
+
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    $this->assertDatabaseCount('hopper_verified_links', 1);
+});
+
 test('logging into the target in another browser does not complete the first browser’s link', function () {
     signInHopperAccount($this, $this->currentUser, 'main-password');
     $this->postJson('/api/admin/hopper_accounts', [

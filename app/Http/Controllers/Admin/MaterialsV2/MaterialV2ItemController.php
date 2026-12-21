@@ -54,11 +54,13 @@ class MaterialV2ItemController extends Controller
             ? $categoryService->categoryDetails($user)
             : $categoryDetails;
         $clusterDetails = $clusterService->clusterDetails($user, $filteredScope);
-        $items = MaterialV2Item::query();
+        $items = MaterialV2Item::query()->whereNull('appointment_completed_at');
         $filteredScope->constrain($items);
 
         return response()->json([
             'module' => 'materials_v2',
+            'show_timetable' => (bool) $user->materials_calendar_show_timetable,
+            'show_month_timetable' => (bool) $user->materials_calendar_show_month_timetable,
             'storage_disk' => (string) config('filesystems.default', 'local'),
             'max_file_upload_size_kb' => $maxUploadSizeKb > 0 ? $maxUploadSizeKb : 20480,
             'categories' => collect($combinedCategoryDetails)->pluck('name')->unique()->values()->all(),
@@ -75,6 +77,20 @@ class MaterialV2ItemController extends Controller
             'automatic_tag_extraction' => 'local',
             'ai_keyword_enrichment' => false,
         ]);
+    }
+
+    public function updateTimetablePreference(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'show_timetable' => ['required', 'boolean'],
+            'view' => ['sometimes', 'in:week,month'],
+        ]);
+        $user = $request->user();
+        $column = ($validated['view'] ?? 'week') === 'month' ? 'materials_calendar_show_month_timetable' : 'materials_calendar_show_timetable';
+        $user->{$column} = (bool) $validated['show_timetable'];
+        $user->save();
+
+        return response()->json(['show_timetable' => $user->{$column}]);
     }
 
     public function index(
@@ -181,6 +197,7 @@ class MaterialV2ItemController extends Controller
                     ? $this->nullableString($validated['reminder_time'] ?? null)
                     : null,
                 'todo_priority' => $isTodo ? ($validated['todo_priority'] ?? MaterialV2Item::DEFAULT_TODO_PRIORITY) : null,
+                'reminder_end_time' => $isReminder && ! $isTodo ? ($validated['reminder_end_time'] ?? null) : null,
                 'link_url' => $isLink
                     ? $this->nullableString($validated['link_url'] ?? null)
                     : null,
@@ -306,6 +323,7 @@ class MaterialV2ItemController extends Controller
                 'reminder_time' => $isReminder
                     ? $this->nullableString($validated['reminder_time'] ?? null)
                     : $materialV2Item->reminder_time,
+                'reminder_end_time' => $isReminder ? ($validated['reminder_end_time'] ?? null) : $materialV2Item->reminder_end_time,
                 ...($materialV2Item->isTodo() && array_key_exists('todo_priority', $validated)
                     ? ['todo_priority' => $validated['todo_priority']]
                     : []),
@@ -370,6 +388,23 @@ class MaterialV2ItemController extends Controller
         $materialV2Item->saveQuietly();
 
         return new MaterialV2ItemResource($materialV2Item->load(['attachments', 'automaticTagSuggestions', 'cluster']));
+    }
+
+    public function updateAppointmentCompletion(Request $request, MaterialV2Item $materialV2Item): JsonResponse
+    {
+        $this->authorizeItem($request, $materialV2Item);
+        abort_unless($materialV2Item->reminder_date !== null && $materialV2Item->todo_priority === null, 422, 'Der Eintrag ist kein Termin.');
+
+        $validated = $request->validate(['completed' => ['required', 'boolean']]);
+        $query = MaterialV2Item::query()->whereKey($materialV2Item->getKey());
+
+        if ($validated['completed']) {
+            $query->whereNull('appointment_completed_at')->update(['appointment_completed_at' => now()]);
+        } else {
+            $query->whereNotNull('appointment_completed_at')->update(['appointment_completed_at' => null]);
+        }
+
+        return response()->json(status: 204);
     }
 
     public function destroy(Request $request, MaterialV2Item $materialV2Item): JsonResponse

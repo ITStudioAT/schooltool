@@ -100,6 +100,7 @@ use App\Http\Controllers\Admin\Teaching\MyHolidayController;
 use App\Http\Controllers\Admin\Teaching\PersonalAppointmentController;
 use App\Http\Controllers\Admin\Teaching\PersonalTeachingBackupController;
 use App\Http\Controllers\Admin\Teaching\PersonalTeachingBackupRecoveryController;
+use App\Http\Controllers\Admin\Teaching\PersonalTimetableController;
 use App\Http\Controllers\Admin\Teaching\SchoolHourController;
 use App\Http\Controllers\Admin\Teaching\SchoolHourImportsController;
 use App\Http\Controllers\Admin\Teaching\StudentEmailZipImportController;
@@ -972,6 +973,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/holidays/import', [HolidayController::class, 'importFile'])->name('teaching.holidays.import');
         Route::apiResource('/admin/teaching/holidays', HolidayController::class)->only(['index', 'store', 'destroy']);
         Route::apiResource('/admin/teaching/school_hours', SchoolHourController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::get('/admin/teaching/personal-timetable', [PersonalTimetableController::class, 'index']);
         Route::post('/admin/teaching/school-hour-imports', [SchoolHourImportsController::class, 'store']);
         Route::put('/admin/teaching/entry_definitions/{entryDefinition}/calculation-settings', [TeachingEntryCalculationSettingsController::class, 'update']);
         Route::apiResource('/admin/teaching/entry_definitions', TeachingEntryDefinitionController::class)
@@ -1096,6 +1098,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {
         Route::get('/admin/materials-v2/config', [MaterialV2ItemController::class, 'config']);
+        Route::put('/admin/materials-v2/timetable-preference', [MaterialV2ItemController::class, 'updateTimetablePreference']);
         Route::post('/admin/materials-v2/cloud-copy/preview', [MaterialV2CloudCopyController::class, 'preview']);
         Route::post('/admin/materials-v2/cloud-copy/apply', [MaterialV2CloudCopyController::class, 'apply']);
         Route::post('/admin/materials-v2/categories', [MaterialV2CategoryController::class, 'store']);
@@ -1108,6 +1111,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware('throttle:20,1');
         Route::get('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'show']);
         Route::patch('/admin/materials-v2/items/{materialV2Item}/todo', [MaterialV2ItemController::class, 'updateTodo']);
+        Route::patch('/admin/materials-v2/items/{materialV2Item}/appointment-completion', [MaterialV2ItemController::class, 'updateAppointmentCompletion']);
         Route::put('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'update'])
             ->middleware(HandlePrecognitiveRequests::class);
         Route::delete('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'destroy']);
