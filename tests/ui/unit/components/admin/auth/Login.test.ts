@@ -1,6 +1,7 @@
 import { createTestingPinia } from '@pinia/testing'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AdminLoginLayoutPicker from '@/pages/admin/auth/AdminLoginLayoutPicker.vue'
 import Login from '@/pages/admin/auth/Login.vue'
 
 const VBtnStub = {
@@ -60,7 +61,7 @@ const vuetifyStubs = {
 
 const warningText = '!Anmelden ohne Kennwort derzeit nicht möglich'
 
-function mountLogin(queueWorking: boolean, isAuthenticated = true, stubActions = true) {
+function mountLogin(queueWorking: boolean, isAuthenticated = true, stubActions = true, query = {}) {
     return mount(Login, {
         global: {
             plugins: [
@@ -85,11 +86,76 @@ function mountLogin(queueWorking: boolean, isAuthenticated = true, stubActions =
             stubs: vuetifyStubs,
             mocks: {
                 $router: { push: vi.fn() },
-                $route: { path: '/admin/login', query: {} },
+                $route: { path: '/admin/login', query },
             },
         },
     })
 }
+
+describe('Local admin login layout preview', () => {
+    let previewMarker: HTMLMetaElement | undefined
+
+    afterEach(() => {
+        previewMarker?.remove()
+        previewMarker = undefined
+    })
+
+    it('links from the homepage picker to all preview layouts', () => {
+        const wrapper = mount(AdminLoginLayoutPicker)
+
+        expect(wrapper.findAll('a').map((link) => [link.text(), link.attributes('href')])).toEqual([
+            ['Original', '/admin/login?layout=original'],
+            ['Fokus', '/admin/login?layout=focus'],
+            ['2027', '/admin/login?layout=2027'],
+            ['2028', '/admin/login?layout=2028'],
+        ])
+        wrapper.unmount()
+    })
+
+    it.each([
+        ['editorial', 'Original'],
+        ['2027', '2027'],
+        ['2028', '2028'],
+        ['unknown', 'Original'],
+    ])('selects the local layout for %s and preserves email input when switching', async (layout, label) => {
+        previewMarker = document.createElement('meta')
+        previewMarker.name = 'schooltool-local-admin-login-v4'
+        previewMarker.content = 'enabled'
+        document.head.append(previewMarker)
+        const wrapper = mountLogin(true, false, true, { layout })
+        const email = wrapper.get('#admin-login-email')
+        const focusButton = wrapper.findAll('button').find((button) => button.text() === 'Fokus')
+
+        expect(wrapper.get('[aria-pressed="true"]').text()).toBe(label)
+        await email.setValue('preview@example.test')
+        await focusButton!.trigger('click')
+
+        expect(wrapper.get('[aria-pressed="true"]').text()).toBe('Fokus')
+        expect(wrapper.get('#admin-login-email').element).toBe(email.element)
+        expect((email.element as HTMLInputElement).value).toBe('preview@example.test')
+        wrapper.unmount()
+    })
+
+    it('shows the static 2028 artwork without animation controls', () => {
+        previewMarker = document.createElement('meta')
+        previewMarker.name = 'schooltool-local-admin-login-v4'
+        previewMarker.content = 'enabled'
+        document.head.append(previewMarker)
+        const wrapper = mountLogin(true, false, true, { layout: '2028' })
+        expect(wrapper.find('svg.login-2028-art').exists()).toBe(true)
+        expect(wrapper.findAll('button').some((button) => button.text().includes('Animation'))).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('ignores a preview layout in the URL when the server has not enabled the preview', () => {
+        const wrapper = mountLogin(true, false, true, { layout: 'focus' })
+
+        expect(wrapper.find('h1').exists()).toBe(false)
+        expect(wrapper.find('[aria-label="Admin-Login-Layout – lokale Vorschau"]').exists()).toBe(false)
+        expect(wrapper.find('#admin-login-email').exists()).toBe(true)
+        wrapper.unmount()
+    })
+})
 
 describe('Admin login unknown password availability', () => {
     beforeEach(() => {

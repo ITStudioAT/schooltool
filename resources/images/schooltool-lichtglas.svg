@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700">
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f0f7ec"/><stop offset="1" stop-color="#b6d6ad"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0" x2="1" y1=".10" y2=".85" gradientUnits="objectBoundingBox">
+      <stop stop-color="#e1fae8"/><stop offset=".18" stop-color="#77bb93"/><stop offset=".34" stop-color="#266744"/><stop offset=".52" stop-color="#b2e3bf"/><stop offset=".68" stop-color="#559f72"/><stop offset=".83" stop-color="#153d26"/><stop offset="1" stop-color="#90c29c"/>
+    </linearGradient>
+    <linearGradient id="inner" x1=".85" x2=".07" y1=".01" y2=".99" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f5fff0"/><stop offset=".19" stop-color="#c5e8c1"/><stop offset=".36" stop-color="#43865f"/><stop offset=".54" stop-color="#9cd5af"/><stop offset=".75" stop-color="#1b5236"/><stop offset="1" stop-color="#b4e1b8"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#f5fff1"/><stop offset=".38" stop-color="#b6dfba"/><stop offset=".7" stop-color="#487f54"/><stop offset="1" stop-color="#e0f2d9"/>
+    </linearGradient>
+    <linearGradient id="reflection" x1="0" y1="0" x2="1" y2=".6">
+      <stop stop-color="#dcf5dc" stop-opacity=".85"/><stop offset=".46" stop-color="#82b48b" stop-opacity=".45"/><stop offset="1" stop-color="#4e8d63" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="inlay" x1="0" y1="0" x2=".95" y2="1">
+      <stop stop-color="#f0fbed" stop-opacity=".86"/><stop offset="1" stop-color="#8fbd90" stop-opacity=".48"/>
+    </linearGradient>
+    <filter id="blur" x="-.4" y="-1.1" width="1.8" height="3.2"><feGaussianBlur stdDeviation="17"/></filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v700H0z"/>
+  <path d="M0 550 960 405v295H0Z" fill="#e1efdc"/>
+  <path d="M0 550 960 405" stroke="#f6fbf3" stroke-width="1.5" opacity=".8"/>
+  <g transform="translate(560 545) rotate(-8)">
+    <ellipse rx="273" ry="37" fill="#3c7851" opacity=".27" filter="url(#blur)"/>
+    <path d="M-145-12 340-73v72L-82 24Z" fill="url(#reflection)"/>
+    <path d="M-35-9C48-27 192-67 343-53 258-30 129 40-30 19Z" fill="#f3fbef" opacity=".73" filter="url(#blur)"/>
+    <path d="M-126 4C-32 31 133-52 315-44M-71 15C9 42 152-29 269-37M-62-4C6 3 154-56 239-55" stroke="#91be94" stroke-width="2" fill="none" opacity=".74"/>
+  </g>
+  <g transform="translate(593 317) rotate(29)">
+    <ellipse cx="9" cy="8" rx="162" ry="202" fill="none" stroke="#2b6543" stroke-width="37" opacity=".7"/>
+    <ellipse rx="163" ry="201" fill="none" stroke="url(#inner)" stroke-width="44"/>
+    <ellipse rx="185" ry="223" fill="none" stroke="url(#edge)" stroke-width="2.5" opacity=".8"/>
+    <ellipse rx="140" ry="178" fill="none" stroke="#e0fae4" stroke-width="2" opacity=".8"/>
+  </g>
+  <g transform="translate(495 324) rotate(-23)">
+    <ellipse cx="17" cy="6" rx="150" ry="211" fill="none" stroke="#1b4c31" stroke-width="56"/>
+    <ellipse cx="5" rx="152" ry="211" fill="none" stroke="url(#outer)" stroke-width="57"/>
+    <ellipse rx="150" ry="209" fill="none" stroke="url(#inner)" stroke-width="33" opacity=".74"/>
+    <ellipse cx="5" rx="178" ry="238" fill="none" stroke="url(#edge)" stroke-width="3"/>
+    <ellipse cx="6" rx="123" ry="183" fill="none" stroke="#ddf5df" stroke-width="3" opacity=".82"/>
+    <path d="M-157-108c14-69 69-124 123-126" fill="none" stroke="#fbfff9" stroke-width="4" stroke-linecap="round" opacity=".92"/>
+  </g>
+  <g transform="translate(480 275)">
+    <path d="M12 18h111v104H12z" fill="#254e34" opacity=".26" filter="url(#blur)"/>
+    <path d="m109 0 11 11v109l-11-11z" fill="#548961" opacity=".76"/>
+    <path d="m0 109 11 11h109l-11-11z" fill="#356847" opacity=".78"/>
+    <path d="M0 0h109v109H0z" fill="url(#inlay)" stroke="#ecfbec" stroke-width="1.5"/>
+    <g transform="translate(22.5 22.5)">
+      <path d="M0 0h64v64H0z" fill="#0a3509"/>
+      <path d="M18 18h28v28H18z" fill="#ff5a00"/>
+    </g>
+  </g>
+</svg>

@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.26
+
+- Die Schulauswahl öffnet mit „stay.tuned“ in grüner Lichtglas-Gestaltung. Das Schooltool-Zeichen sitzt in einem SVG-Motiv mit kurzer Bewegung, die bei reduzierter Bewegung entfällt.
+- Die lokale Vorschau der Admin-Anmeldung bietet Original, Fokus, 2027 und 2028 zur Auswahl. Beim Wechsel bleiben die Eingaben im Formular erhalten.
+
 ## 3.58.25
 
 - Die lokale Vorschau der Admin-Anmeldung verwendet das V4-Design. Eingegebene E-Mail-Adressen erscheinen in dunkler Schrift auf hellem Grund.

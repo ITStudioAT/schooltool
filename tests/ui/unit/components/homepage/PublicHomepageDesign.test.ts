@@ -46,6 +46,7 @@ describe('public homepage design', () => {
 
         const school = await screen.findByRole('button', { name: 'Christian-Doppler-Gymnasium Salzburg auswählen' })
 
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('stay.tuned')
         expect(school.querySelector('img')).toHaveAttribute('src', logoUrl)
         expect(screen.queryAllByText('Schooltool entdecken')).toHaveLength(homepageDesignEnabled ? 1 : 0)
     })

@@ -1,0 +1,376 @@
+/* -------------------------------------------------------------------------
+   Focus: single column, centered login as main focus, compact heading above,
+   dark monochrome navy with subtle grid/light, no large illustration
+   ------------------------------------------------------------------------- */
+.login-page--v4.login-page--focus {
+    --login-v4-gutter: clamp(16px, 4vw, 48px);
+    position: relative;
+    min-height: 100svh;
+    overflow-x: clip;
+    color: #eef5ff;
+    background-color: #0a1729;
+    background-image:
+        radial-gradient(ellipse 72% 50% at 50% 36%, rgba(52, 104, 168, 0.28) 0%, transparent 72%),
+        linear-gradient(180deg, #0e1e35 0%, #081321 100%);
+}
+
+.login-page--v4.login-page--focus::before {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+        linear-gradient(rgba(145, 188, 240, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(145, 188, 240, 0.055) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 65% 60% at 50% 42%, #000 20%, transparent 82%);
+    mask-image: radial-gradient(ellipse 65% 60% at 50% 42%, #000 20%, transparent 82%);
+    content: '';
+}
+
+.login-page--v4.login-page--focus .login-layout {
+    z-index: 1;
+    padding-inline: var(--login-v4-gutter);
+}
+
+.login-page--v4.login-page--focus .login-v4-header {
+    min-height: 70px;
+    border-bottom: 1px solid rgba(158, 197, 245, 0.14);
+    color: #eef5ff;
+}
+
+.login-page--v4.login-page--focus .login-v4-brand {
+    color: #eef5ff;
+}
+
+.login-page--v4.login-page--focus .login-v4-brand-dot {
+    color: #8fc1ff;
+}
+
+.login-page--v4.login-page--focus .login-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 560px;
+    margin-inline: auto;
+    gap: 22px;
+    padding-block: clamp(18px, 4vh, 40px);
+}
+
+.login-page--v4.login-page--focus .login-v4-hero {
+    width: 100%;
+    min-width: 0;
+    text-align: center;
+}
+
+.login-page--v4.login-page--focus .login-v4-art {
+    display: none;
+}
+
+.login-page--v4.login-page--focus .login-v4-copy {
+    margin: 0;
+    text-align: center;
+}
+
+.login-page--v4.login-page--focus .login-v4-copy p.login-preview-eyebrow {
+    display: inline-block;
+    margin: 0 0 10px;
+    padding: 4px 11px;
+    color: #b7d4f8;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    background: rgba(143, 193, 255, 0.08);
+    border: 1px solid rgba(143, 193, 255, 0.22);
+    border-radius: 999px;
+}
+
+.login-page--v4.login-page--focus .login-v4-copy h1 {
+    margin: 0;
+    color: #f3f8ff;
+    font-size: clamp(1.65rem, 3vw, 2.2rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    text-shadow: none;
+}
+
+.login-page--v4.login-page--focus .login-v4-copy p {
+    margin: 8px 0 0;
+    color: #b4c8e2;
+    font-size: 0.96rem;
+    line-height: 1.45;
+}
+
+/* High-contrast porcelain card against deep monochrome navy */
+.login-page--v4.login-page--focus .login-card-wrap {
+    width: 100%;
+    max-width: 448px;
+    margin: 0 auto;
+}
+
+.login-page--v4.login-page--focus .login-card {
+    color: #10233d;
+    background: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    border-radius: 16px;
+    box-shadow: 0 30px 80px rgba(2, 9, 23, 0.6), 0 0 0 6px rgba(160, 200, 250, 0.06);
+}
+
+.login-page--v4.login-page--focus .login-card .card-body {
+    padding: clamp(22px, 3vw, 32px);
+    overflow-wrap: break-word;
+}
+
+.login-page--v4.login-page--focus .login-card .step-title {
+    color: #0f223b;
+}
+
+.login-page--v4.login-page--focus .login-card .step-hint {
+    color: #4d6078;
+}
+
+.login-page--v4.login-page--focus .login-card .step-hint.school-name {
+    color: #0f223b;
+}
+
+.login-page--v4.login-page--focus .login-card .alt-sep {
+    color: rgba(15, 34, 59, 0.3);
+}
+
+.login-page--v4.login-page--focus .login-card :deep(.v-field--variant-outlined) {
+    border-radius: 8px;
+}
+
+.login-page--v4.login-page--focus .login-card :deep(.v-btn.bg-success) {
+    background: #15325a !important;
+    color: #ffffff !important;
+}
+
+.login-page--v4.login-page--focus .login-card :deep(.v-btn.text-success) {
+    color: #15325a !important;
+}
+
+.login-page--v4.login-page--focus .login-card :deep(.text-h6) {
+    color: #0f223b;
+}
+
+.login-page--v4.login-page--focus .login-card :deep(code) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.login-page--v4.login-page--focus .login-card :deep(.card-body > div > svg) {
+    max-width: 100%;
+    height: auto;
+}
+
+.login-page--v4.login-page--focus .card-version {
+    color: #a4c0e4;
+}
+
+/* -------------------------------------------------------------------------
+   Small screens / 320px and long login stages
+   ------------------------------------------------------------------------- */
+@media (max-width: 600px) {
+    .login-page--v4.login-page--focus {
+        --login-v4-gutter: 16px;
+    }
+
+    .login-page--v4.login-page--focus .login-v4-header {
+        min-height: 60px;
+    }
+
+    .login-page--v4.login-page--focus .login-main {
+        max-width: 100%;
+        gap: 18px;
+        padding-block: 16px 28px;
+    }
+
+    .login-page--v4.login-page--focus .login-v4-copy h1 {
+        font-size: 1.55rem;
+    }
+
+    .login-page--v4.login-page--focus .login-card-wrap {
+        max-width: 100%;
+    }
+
+    .login-page--v4.login-page--focus .login-card .card-body {
+        padding: 20px 18px 24px;
+    }
+
+    .login-page--v4.login-page--focus .login-card .step-title {
+        font-size: 1.25rem;
+    }
+
+    /* Long stages: OTP, QR/manual key, recovery codes and 2FA mode toggle must fit 320px */
+    .login-page--v4.login-page--2028 .login-card :deep(.v-otp-input__content),
+    .login-page--v4.login-page--focus .login-card :deep(.v-otp-input__content) {
+        max-width: 100%;
+        padding-inline: 0;
+        gap: 5px;
+    }
+
+    .login-page--v4.login-page--2028 .login-card :deep(.v-btn-toggle .v-btn),
+    .login-page--v4.login-page--focus .login-card :deep(.v-btn-toggle .v-btn) {
+        min-width: 0;
+        height: auto;
+        min-height: 44px;
+        padding-inline: 8px;
+    }
+
+    .login-page--v4.login-page--2028 .login-card :deep(.v-btn-toggle .v-btn__content),
+    .login-page--v4.login-page--focus .login-card :deep(.v-btn-toggle .v-btn__content) {
+        white-space: normal;
+        line-height: 1.25;
+        text-align: center;
+    }
+
+    .login-page--v4.login-page--focus .login-card :deep(.card-body .pl-5) {
+        padding-left: 20px !important;
+    }
+
+    .login-page--v4.login-page--focus .login-card :deep(.v-alert) {
+        overflow-wrap: break-word;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .login-page--v4.login-page--focus .login-card-wrap {
+        animation: none;
+    }
+}
+
+/* 2027: a full-width installation behind a single, centered login panel. */
+.login-page--v4.login-page--2027 {
+    --v4-ink: #f3eddf;
+    --v4-hero-grid: #403b33;
+    --v4-emphasis: #fb6532;
+    overflow: clip;
+    background: #171613;
+}
+
+.login-page--v4.login-page--2027 .login-v4-header {
+    min-height: 66px;
+}
+
+.login-page--v4.login-page--2027 .login-main {
+    position: relative;
+    isolation: isolate;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    max-width: none;
+    padding-block: clamp(32px, 9svh, 92px);
+}
+
+.login-2027-art {
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    z-index: -1;
+    width: 100vw;
+    height: 100%;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.login-page--v4.login-page--2027 .login-card-wrap {
+    max-width: 424px;
+}
+
+.login-page--v4.login-page--2027 .login-card {
+    --login-2027-panel-inset: clamp(16px, 3.1vw, 36px);
+    --v4-ink: #25211d;
+    --v4-muted: #5e564c;
+    --v4-emphasis: #28231e;
+    overflow: visible;
+    border: 0;
+    border-top: 5px solid #fb6532;
+    border-radius: 0;
+    background: #f6f0e2;
+    box-shadow: 0 16px 70px #100f0dac;
+}
+
+.login-2027-card-heading {
+    margin-inline: var(--login-2027-panel-inset);
+    padding-block: clamp(18px, 4vw, 32px) 16px;
+    border-bottom: 1px solid #bdb1a0;
+}
+
+.login-2027-card-heading h1 {
+    margin: 0;
+    font-size: clamp(1.95rem, 5vw, 2.85rem);
+    font-weight: 750;
+    letter-spacing: -.075em;
+    line-height: 1.02;
+}
+
+.login-page--v4.login-page--2027 .login-card .card-body {
+    padding: 18px var(--login-2027-panel-inset) 22px;
+    overflow-wrap: anywhere;
+}
+
+.login-page--v4.login-page--2027 .step-title {
+    font-size: 1.2rem;
+}
+
+.login-page--v4.login-page--2027 .login-card :deep(.v-field--variant-outlined) {
+    border-radius: 2px;
+    background: #fffcf5;
+}
+
+.login-page--v4.login-page--2027 .login-card :deep(.v-btn.bg-success) {
+    border-radius: 2px;
+}
+
+.login-page--v4.login-page--2027 .login-card :deep(.v-btn.text-success) {
+    color: #983718 !important;
+}
+
+.login-page--v4.login-page--2027 .login-card :deep(.card-body > div > svg) {
+    max-width: 100%;
+    height: auto;
+}
+
+.login-page--v4.login-page--2027 .card-version {
+    width: max-content;
+    margin-inline: auto;
+    padding: 2px 8px;
+    color: #f3eddf;
+    background: #171613;
+}
+
+@media (max-width: 600px) {
+    .login-page--v4.login-page--2027 {
+        --login-v4-gutter: 16px;
+    }
+
+    .login-page--v4.login-page--2027 .login-card :deep(.v-otp-input__content) {
+        max-width: 100%;
+        padding-inline: 0;
+        gap: 5px;
+    }
+
+    .login-page--v4.login-page--2027 .login-card :deep(.v-btn-toggle .v-btn) {
+        min-width: 0;
+        height: auto;
+        min-height: 44px;
+        padding-inline: 8px;
+    }
+
+    .login-page--v4.login-page--2027 .login-card :deep(.v-btn-toggle .v-btn__content) {
+        white-space: normal;
+        line-height: 1.25;
+        text-align: center;
+    }
+}
+
+.login-2028-art {
+    display: block;
+    width: 100%;
+    height: auto;
+}

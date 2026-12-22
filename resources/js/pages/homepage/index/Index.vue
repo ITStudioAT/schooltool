@@ -1,20 +1,17 @@
 <template>
     <div class="intro-page" :class="{ 'intro-page--starting': !step }">
         <!-- Animated Background -->
-        <div v-if="step && (step === 'login' || !homepageDesignEnabled)" class="animated-bg">
+        <div v-if="step && step !== 'selectSchool' && (step === 'login' || !homepageDesignEnabled)" class="animated-bg">
             <div class="hero-bg-image st-cloudflare-bg-image"></div>
         </div>
 
         <!-- Step: Select School -->
-        <section v-if="step === 'selectSchool' && homepageDesignEnabled" class="school-entry" aria-labelledby="school-entry-title">
+        <section v-if="step === 'selectSchool' && homepageDesignEnabled" class="school-entry school-entry--lichtglas" aria-labelledby="school-entry-title">
             <SchoolEntryHeader show-documentation />
 
             <div class="school-entry-shell school-entry-content">
-                <div class="school-entry-hero school-entry-hero--with-info">
-                    <div>
-                        <h1 id="school-entry-title">Mehr Zeit für das <span>Wesentliche.</span></h1>
-                        <p>Wir machen Schulprozesse schneller, einfacher und übersichtlicher.</p>
-                    </div>
+                <AdminLoginLayoutPicker v-if="showAdminLoginPreview" class="homepage-login-preview" />
+                <SchoolEntryLichtglas>
                     <router-link
                         :to="{ name: 'schooltool-introduction' }"
                         class="school-entry-info-link"
@@ -34,7 +31,7 @@
                         </span>
                         <span class="school-entry-info-link-label">Schooltool entdecken</span>
                     </router-link>
-                </div>
+                </SchoolEntryLichtglas>
 
                 <section class="school-entry-selection" aria-labelledby="school-entry-selection-title">
                     <h2 id="school-entry-selection-title">Wählen Sie Ihre Schule</h2>
@@ -110,7 +107,7 @@
             </div>
         </section>
 
-        <section v-else-if="step === 'selectSchool'" class="hero-section legacy-homepage">
+        <section v-else-if="step === 'selectSchool'" class="hero-section legacy-homepage legacy-homepage--lichtglas" aria-labelledby="school-entry-title">
             <div class="hero-content st-shell-1440">
                 <header class="cloud-header">
                     <div class="cloud-header-left">
@@ -121,17 +118,8 @@
                     </div>
                 </header>
 
-                <div class="cloud-hero-copy">
-                    <h2 class="cloud-hero-title">
-                        <div>
-                            Mehr Zeit für das
-                            <span class="text-white">Wesentliche.</span>
-                        </div>
-                    </h2>
-                    <p class="cloud-hero-description mt-8">
-                        Wir machen Schulprozesse schneller, einfacher und übersichtlicher.
-                    </p>
-                </div>
+                <AdminLoginLayoutPicker v-if="showAdminLoginPreview" class="homepage-login-preview" />
+                <SchoolEntryLichtglas />
 
                 <div class="tools-container">
                     <h2 class="section-title">Wählen Sie Ihre Schule</h2>
@@ -440,7 +428,9 @@ import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { homepageStartupRequestTimeout, useHomepageStore } from '@/stores/homepage/HomepageStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import AdminLoginLayoutPicker, { hasLocalAdminLoginPreview } from '@/pages/admin/auth/AdminLoginLayoutPicker.vue'
 import SchoolEntryHeader from './SchoolEntryHeader.vue'
+import SchoolEntryLichtglas from './SchoolEntryLichtglas.vue'
 
 const schoolLogosForLightBackgrounds = {
     BGZ: {
@@ -536,10 +526,15 @@ export default {
             })
         }, { flush: 'post' })
 
-        return { ...useValidationRulesSetup(), discoveryClock, previewDiscoveryMotion }
+        return {
+            ...useValidationRulesSetup(),
+            discoveryClock,
+            previewDiscoveryMotion,
+            showAdminLoginPreview: hasLocalAdminLoginPreview(),
+        }
     },
 
-    components: { SchoolEntryHeader },
+    components: { AdminLoginLayoutPicker, SchoolEntryHeader, SchoolEntryLichtglas },
 
     async beforeMount() {
         this.homepageStore = useHomepageStore()
@@ -1100,6 +1095,18 @@ export default {
     background: #fafafa;
 }
 
+.homepage-login-preview {
+    align-self: flex-start;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 14px;
+    padding: 6px 10px;
+    border: 1px solid #d5dadf;
+    border-radius: 9px;
+    background: #fff;
+    color: #233645;
+}
+
 .school-entry-load-error {
     display: flex;
     flex-wrap: wrap;
@@ -1434,27 +1441,34 @@ export default {
     min-height: 0;
 }
 
-.school-entry-hero--with-info {
-    grid-template-columns: minmax(0, 1fr) clamp(9rem, 24vw, 20rem);
-    align-items: center;
-    gap: clamp(24px, 4vw, 56px);
-    padding-block: clamp(22px, 3.7vw, 44px);
+.school-entry--lichtglas,
+.legacy-homepage--lichtglas {
+    --entry-ink: #122f1d;
+    --entry-muted: #3f5b48;
+    --entry-border: #bfd2bd;
+    --entry-accent: #246340;
+    background: #f2f7f0;
+}
+
+.legacy-homepage--lichtglas .cloud-header {
+    margin-bottom: clamp(12px, 2vw, 26px);
 }
 
 .school-entry-info-link {
     position: relative;
     isolation: isolate;
     display: grid;
-    width: clamp(9rem, 13vw, 11.5rem);
+    width: clamp(6.75rem, 9.5vw, 8rem);
     aspect-ratio: 1;
     align-content: center;
     justify-items: center;
-    justify-self: center;
-    border: 1px solid rgb(16 38 58 / 28%);
+    justify-self: start;
+    margin-inline-start: 7px;
+    border: 1px solid rgb(18 47 29 / 30%);
     border-radius: 50%;
-    background: rgb(255 250 240 / 50%);
+    background: rgb(251 253 248 / 65%);
     color: var(--entry-ink);
-    font-size: clamp(0.875rem, 1.25vw, 1.03125rem);
+    font-size: 0.875rem;
     font-weight: 600;
     line-height: 1.28;
     text-align: center;
@@ -1464,7 +1478,7 @@ export default {
 .school-entry-info-link::before {
     position: absolute;
     inset: -7px;
-    border: 1px solid rgb(16 38 58 / 38%);
+    border: 1px solid rgb(18 47 29 / 45%);
     border-radius: inherit;
     content: '';
     pointer-events: none;
@@ -1553,18 +1567,6 @@ export default {
 .school-entry-info-link:focus-visible {
     outline: 3px solid var(--entry-ink);
     outline-offset: 7px;
-}
-
-@media (max-width: 700px) {
-    .school-entry-hero--with-info {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 24px;
-    }
-
-    .school-entry-info-link {
-        justify-self: start;
-        margin-inline-start: 7px;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1778,7 +1780,7 @@ export default {
     }
 }
 
-.legacy-homepage {
+.legacy-homepage:not(.legacy-homepage--lichtglas) {
     --entry-ink: #10263a;
     --entry-border: #dce3e8;
 }
