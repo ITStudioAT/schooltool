@@ -5,6 +5,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    @if (\App\Support\LocalDevelopmentRequest::isLoopbackPhpServer(request()))
+        <meta name="schooltool-local-admin-login-v4" content="enabled">
+    @endif
     <link href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" sizes="16x16" href="/storage/images/schooltool/favicon-16.png">
     <link rel="icon" type="image/svg+xml" href="/storage/images/schooltool/schooltool-mark.svg">

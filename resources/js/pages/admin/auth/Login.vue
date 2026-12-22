@@ -1,14 +1,20 @@
 <template>
-    <div class="login-page">
+    <div class="login-page" :class="{ 'login-page--v4': showV4Preview }" :data-admin-color-scheme="showV4Preview ? 'navy' : undefined">
         <!-- Animated Background (same as homepage) -->
-        <div class="animated-bg">
+        <div v-if="!showV4Preview" class="animated-bg">
             <div class="hero-bg-image"></div>
         </div>
 
         <div class="login-layout" v-if="config">
             <div class="login-shell">
                 <!-- Header -->
-                <header class="cloud-header">
+                <header v-if="showV4Preview" class="login-v4-header">
+                    <a href="/" class="login-v4-brand" aria-label="Schooltool – Startseite">
+                        <img src="/storage/images/schooltool/schooltool-mark.svg" alt="" width="32" height="32" />
+                        <span>schooltool<span class="login-v4-brand-dot">.</span></span>
+                    </a>
+                </header>
+                <header v-else class="cloud-header">
                     <div class="cloud-header-left">
                         <div class="login-brand-link">
                             <img :src="'/storage/images/schooltool/schooltool-wordmark.svg'" alt="SchoolTool" class="st-header-logo" />
@@ -19,17 +25,28 @@
 
                 <!-- Login Card -->
                 <div class="login-main">
-                    <div class="login-hero-copy" aria-hidden="true">
+                    <div v-if="showV4Preview" class="login-v4-hero">
+                        <div class="login-v4-art" aria-hidden="true">
+                            <span class="login-v4-art-frame login-v4-art-frame--far"></span>
+                            <span class="login-v4-art-frame login-v4-art-frame--near"></span>
+                            <span class="login-v4-art-tile"></span>
+                        </div>
+                        <div class="login-v4-copy">
+                            <h1>Admin-Bereich</h1>
+                            <p>Mehr Zeit für das Wesentliche.</p>
+                        </div>
+                    </div>
+                    <div v-else class="login-hero-copy" aria-hidden="true">
                         <h2 class="login-hero-title">
                             <div>Mehr Zeit für das Wesentliche.</div>
                             <div class="mt-4"><span class="login-hero-title-accent">Admin-Bereich</span></div>
                         </h2>
                     </div>
 
-                    <div class="login-card-wrap">
+                    <div class="login-card-wrap" :data-admin-color-scheme="showV4Preview ? 'petrol' : undefined">
                         <div class="login-card">
                     <!-- Logo -->
-                    <div class="school-logo-area">
+                    <div v-if="!showV4Preview" class="school-logo-area">
                         <img :src="'/storage/images/schooltool/schooltool-mark.svg'" alt="SchoolTool" class="st-card-mark hover" @click="homepage" />
                     </div>
 
@@ -315,6 +332,7 @@ export default {
     data() {
         return {
             adminStore: null,
+            showV4Preview: document.querySelector('meta[name="schooltool-local-admin-login-v4"]')?.content === 'enabled',
             is_valid: false,
             step: null,
             is_password_visible: false,
@@ -980,5 +998,179 @@ export default {
     .login-card {
         border-radius: 20px;
     }
+}
+.login-page--v4 {
+    --login-v4-gutter: clamp(18px, 5vw, 72px);
+    min-height: 100svh;
+    background:
+        radial-gradient(ellipse at 18% 22%, #285d64 0%, transparent 52%),
+        linear-gradient(125deg, var(--v4-hero) 0%, var(--v4-canvas) 75%);
+    color: var(--v4-ink);
+}
+
+.login-page--v4 .login-layout {
+    min-height: 100svh;
+    padding: 0 var(--login-v4-gutter);
+}
+
+.login-page--v4 .login-shell {
+    max-width: 1264px;
+    min-height: 100svh;
+}
+
+.login-v4-header {
+    display: flex;
+    align-items: center;
+    min-height: 81px;
+    border-bottom: 1px solid var(--v4-hero-grid);
+}
+
+.login-v4-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: inherit;
+    font-size: 1.4rem;
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    text-decoration: none;
+}
+
+.login-v4-brand:focus-visible {
+    outline: 2px solid var(--v4-emphasis);
+    outline-offset: 6px;
+}
+
+.login-v4-brand-dot { color: #ff812f; }
+
+.login-page--v4 .login-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(0, 0.88fr);
+    gap: clamp(30px, 6vw, 92px);
+    max-width: none;
+    padding-block: clamp(26px, 5vh, 68px);
+}
+
+.login-v4-hero { min-width: 0; }
+
+.login-v4-art {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    height: clamp(250px, 37vw, 410px);
+    overflow: hidden;
+    border: 1px solid var(--v4-hero-grid);
+    border-radius: 22px;
+    background:
+        radial-gradient(ellipse at 52% 46%, #37767b92, transparent 62%),
+        linear-gradient(152deg, #1d394e, #112536 76%);
+}
+
+.login-v4-art::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+        repeating-linear-gradient(90deg, transparent 0 39px, #bce7e61c 39px 40px),
+        repeating-linear-gradient(0deg, transparent 0 39px, #bce7e61c 39px 40px);
+    mask-image: radial-gradient(ellipse, #000 32%, transparent 86%);
+    content: '';
+}
+
+.login-v4-art-frame,
+.login-v4-art-tile {
+    position: absolute;
+    width: clamp(116px, 19vw, 245px);
+    aspect-ratio: 1;
+    border-radius: 17%;
+    transform: translate(var(--tile-x, 0), var(--tile-y, 0)) rotate(-16deg) skewY(4deg);
+}
+
+.login-v4-art-frame--far {
+    --tile-x: 29%;
+    --tile-y: -18%;
+    border: 1px solid #82c9bf63;
+    background: linear-gradient(150deg, #80c4b62e, #356c6612);
+}
+
+.login-v4-art-frame--near {
+    --tile-x: -28%;
+    --tile-y: 16%;
+    border: 1px solid #89c9e06e;
+    background: linear-gradient(150deg, #83b4cb3e, #3552721a);
+}
+
+.login-v4-art-tile {
+    display: grid;
+    place-items: center;
+    border: 1px solid #a9ddd079;
+    background: linear-gradient(148deg, #3a5f62 0%, #16373a 53%, #112c35 100%);
+    box-shadow: inset 0 1px #e4fff33b, inset 0 -7px #101f2966, 12px 25px 48px #080f1c99;
+}
+
+.login-v4-art-tile::after {
+    width: 43%;
+    aspect-ratio: 1;
+    border: 1px solid #ffbc79;
+    border-radius: 9%;
+    background: linear-gradient(143deg, #ffae5d, #ff751f 49%, #ed5718);
+    box-shadow: 0 7px 0 #9c3d20, 0 10px 24px #ff761961, inset 0 1px #fff2d88c;
+    content: '';
+}
+
+.login-v4-copy { margin-top: clamp(16px, 3vw, 30px); }
+
+.login-v4-copy h1 {
+    margin: 0;
+    color: var(--v4-ink);
+    font-size: clamp(2.2rem, 5.3vw, 4.7rem);
+    font-weight: 750;
+    line-height: 1.02;
+    letter-spacing: -0.055em;
+}
+
+.login-v4-copy p {
+    margin: 10px 0 0;
+    color: var(--v4-hero-muted);
+    font-size: clamp(1rem, 1.8vw, 1.35rem);
+    line-height: 1.45;
+}
+
+.login-page--v4 .login-card-wrap {
+    justify-self: center;
+    max-width: 440px;
+    animation: none;
+}
+
+.login-page--v4 .login-card {
+    border: 1px solid var(--v4-line);
+    border-radius: 18px;
+    color: var(--v4-ink);
+    background: var(--v4-card);
+    box-shadow: 0 24px 64px #0a162b6b;
+}
+
+.login-page--v4 .card-body { padding: clamp(23px, 4vw, 36px); }
+.login-page--v4 .step-title { color: var(--v4-ink); }
+.login-page--v4 .step-hint { color: var(--v4-muted); }
+.login-page--v4 .login-card :deep(.v-field--variant-outlined) { border-radius: 8px; }
+.login-page--v4 .login-card :deep(.v-btn.bg-success) { background: var(--v4-emphasis) !important; color: #fff !important; }
+.login-page--v4 .card-version { color: var(--v4-hero-muted, #dbeaff); }
+
+@media (max-width: 760px) {
+    .login-v4-header { min-height: 62px; }
+
+    .login-page--v4 .login-main {
+        grid-template-columns: minmax(0, 1fr);
+        align-content: center;
+        gap: 24px;
+        max-width: 480px;
+    }
+
+    .login-v4-art { height: clamp(120px, 28vw, 205px); border-radius: 14px; }
+    .login-v4-art-frame,
+    .login-v4-art-tile { width: clamp(68px, 16vw, 128px); }
+    .login-v4-copy p { margin-top: 6px; }
 }
 </style>

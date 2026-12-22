@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.25
+
+- Die lokale Vorschau der Admin-Anmeldung verwendet das V4-Design. Eingegebene E-Mail-Adressen erscheinen in dunkler Schrift auf hellem Grund.
+
 ## 3.58.24
 
 - In der V4-Unterrichtsübersicht lassen sich mehrere verknüpfte Hopp-Schulen gleichzeitig einblenden. Die Auswahl wird pro Konto im Browser gespeichert. Ein Klick auf eine Unterrichtsstunde wechselt zur zugehörigen Schule und öffnet den Kurs auch dann, wenn der Kontowechsel eine Anmeldung erfordert.
