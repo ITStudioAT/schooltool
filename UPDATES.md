@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.27
+
+- Aktualisiert die Markdown-Bibliothek CommonMark auf die Sicherheitsversion 2.11.1. Dieser Patch enthält die Änderungen aus 3.58.26.
+
 ## 3.58.26
 
 - Die Schulauswahl öffnet mit „stay.tuned“ in grüner Lichtglas-Gestaltung. Das Schooltool-Zeichen sitzt in einem SVG-Motiv mit kurzer Bewegung, die bei reduzierter Bewegung entfällt.
