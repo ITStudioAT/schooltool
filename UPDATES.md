@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.28
+
+- Aktualisiert Axios auf 1.23.0 und es-toolkit auf 1.54.0. Dieser Sicherheitspatch enthält die Änderungen aus 3.58.26 und 3.58.27.
+
 ## 3.58.27
 
 - Aktualisiert die Markdown-Bibliothek CommonMark auf die Sicherheitsversion 2.11.1. Dieser Patch enthält die Änderungen aus 3.58.26.
