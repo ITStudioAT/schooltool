@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.30
+
+- Das Datenbank-Labor erklärt Tabellenentwurf, Datentypen, Abfragen und Beziehungen durchgehend am selben Bücherbestand. Das PDF-Merkblatt verwendet dasselbe Beispiel.
+- Bei `WHERE` lassen sich Genre, Seitenzahl, Vergleichsoperator, `AND` oder `OR` sowie die Ausgabespalten wählen. Passende Zeilen sind deutlich markiert. Ein Vergleich zeigt, wie eine eigene Genre-Tabelle doppelt gespeicherte Angaben vermeidet.
+- Die URL merkt sich Lernschritt, Fokusmodus und Schüleransicht. Nach dem Neuladen öffnet sich die zuletzt gewählte Ansicht wieder. Auf großen Bildschirmen stehen Erklärung und Beispiel in weiteren Kapiteln nebeneinander.
+
 ## 3.58.29
 
 - Das Datenbank-Labor in Admin V4 hat einen Fokusmodus, der den Browserbereich für die Erklärung nutzt und die Schooltool-Menüs ausblendet. Beim Beenden bleibt der aktuelle Lernschritt erhalten.

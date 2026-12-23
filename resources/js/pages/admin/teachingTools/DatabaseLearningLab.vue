@@ -3,10 +3,10 @@
         <header class="lab-header">
             <div>
                 <h1 id="database-lab-title">Datenbank-Labor</h1>
-                <p>Geräteverleih und Schulkino-Festival</p>
+                <p>Tabellen entwerfen und SQL-Abfragen ausprobieren</p>
             </div>
             <div class="lab-header-actions">
-                <RouterLink v-if="!standalone" class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
+                <RouterLink v-if="!standalone" class="primary workshop-link" :to="workshopLocation">
                     SQL-Werkstatt
                 </RouterLink>
                 <a v-if="v4 && !standalone && chapterIndex === 0" class="quiet-action pdf-download" :href="fundamentalsPdf"
@@ -15,14 +15,14 @@
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
-            <button v-for="(chapter, index) in chapters" :key="chapter.title" type="button"
+            <button v-for="(chapter, index) in chapters" :key="chapter.slug" type="button"
                 :aria-current="chapterIndex === index ? 'step' : undefined" @click="goToChapter(index)">
                 <span aria-hidden="true">{{ index + 1 }}</span>{{ chapter.title }}
             </button>
         </nav>
 
         <nav v-if="isDesign" class="design-examples" aria-label="Abschnitte zum Tabellenentwurf">
-            <button v-for="(section, index) in designSections" :key="section.title" type="button" class="toggle"
+            <button v-for="(section, index) in designSections" :key="section.slug" type="button" class="toggle"
                 :aria-pressed="designSectionIndex === index" @click="goToDesignSection(index)">
                 {{ section.title }}
             </button>
@@ -34,7 +34,7 @@
             <nav class="step-nav" aria-label="Lernschritte">
                 <p>Schritt {{ stepIndex + 1 }} von {{ steps.length }}</p>
                 <ol>
-                    <li v-for="(item, index) in steps" :key="item.view + item.tab">
+                    <li v-for="(item, index) in steps" :key="item.slug">
                         <button type="button" :aria-current="stepIndex === index ? 'step' : undefined"
                             @click="goToStep(chapterIndex, index)">
                             <span class="step-nav__number" aria-hidden="true">{{ index + 1 }}</span>
@@ -52,7 +52,11 @@
                 @enter-cancelled="lesson => { lesson.inert = false }"
                 @after-enter="finishLessonEntrance">
             <section :key="animatePageChanges ? pageKey : undefined" class="lesson"
-                :class="{ 'lesson--split-cards': v4 && ['database', 'structure', 'key', 'relations'].includes(step.view) }"
+                :class="{
+                    'lesson--split-cards': v4 && ['database', 'structure', 'key', 'relations'].includes(step.view),
+                    'lesson--example-cards': usesExampleLayout,
+                    'lesson--design-intro': step.view === 'design-introduction',
+                }"
                 aria-labelledby="database-lab-step">
                 <header class="lesson-header">
                     <h2 id="database-lab-step" ref="stepHeading" tabindex="-1">{{ step.title }}</h2>
@@ -64,6 +68,16 @@
                         </ul>
                     </template>
                     <p v-else>{{ step.summary }}</p>
+                    <section v-if="step.view === 'where'" class="where-logic" aria-label="Bedingungen kombinieren">
+                        <h3>AND und OR</h3>
+                        <dl>
+                            <div v-for="item in step.logic" :key="item.operator">
+                                <dt><code>{{ item.operator }}</code></dt>
+                                <dd>{{ item.meaning }}<code class="where-expression">WHERE {{ item.example }}</code></dd>
+                            </div>
+                        </dl>
+                        <p><code>AND</code> hat Vorrang vor <code>OR</code>. Mit Klammern legst du fest, welche Bedingungen zusammengehören.</p>
+                    </section>
                     <div v-if="v4 && step.view === 'structure'" class="concept-explanation" role="status">
                         <template v-if="concept">
                             <h3>{{ concept.label }}</h3>
@@ -73,22 +87,34 @@
                     <div v-if="v4 && step.view === 'key'" class="concept-explanation">
                         <h3>Ein Schlüsselfeld</h3>
                         <p>
-                            In der Artikeltabelle identifiziert die <code>ID</code> jedes Gerät eindeutig – auch wenn zwei Geräte gleich heißen.
+                            In <code>buecher</code> identifiziert die <code>ID</code> jedes Exemplar eindeutig – auch wenn zwei Bücher denselben Titel haben.
                             Sie hat hier den Datentyp <code>INT UNSIGNED</code> für ganze Zahlen ab 0.
                         </p>
-                        <h3>Warum die ID statt der Artikelnummer?</h3>
+                        <h3>Warum die ID statt der Exemplarnummer?</h3>
                         <p>
-                            Auch die Artikelnummer eignet sich als Primärschlüssel, wenn jedes Gerät eine eindeutige Artikelnummer hat
-                            und diese sich nie ändert. Eine interne <code>ID</code> ist praktisch: Sie ist kurz und bleibt gleich,
-                            auch wenn ein Gerät später eine neue Artikelnummer bekommt.
+                            Auch die Exemplarnummer eignet sich als Primärschlüssel, wenn sie eindeutig ist und sich nie ändert.
+                            Eine interne <code>ID</code> bleibt gleich, auch wenn ein Buch später ein Etikett mit einer anderen Nummer bekommt.
                         </p>
                     </div>
                 </header>
 
-                <div class="lab-board">
-                    <div v-if="!v4 || !['database', 'relations'].includes(step.view)" class="board-toolbar">
+                <section v-if="step.view === 'design-introduction'" class="design-intro-steps">
+                    <h3>Von der Aufgabe zur Tabelle</h3>
+                    <ol class="design-instructions">
+                        <li v-for="(instruction, index) in step.instructions" :key="instruction">
+                            {{ instruction }}
+                            <p v-if="index === step.instructions.length - 1" class="design-instruction-note">
+                                <strong>4a.</strong> {{ step.autoIncrement }}
+                            </p>
+                        </li>
+                    </ol>
+                </section>
+
+                <div v-if="step.view !== 'design-introduction'" class="lab-board"
+                    :class="{ 'lab-board--plain': usesExampleLayout }">
+                    <div v-if="!usesExampleLayout && (!v4 || !['database', 'structure', 'key', 'relations'].includes(step.view))"
+                        class="board-toolbar">
                         <p>{{ isQuery || step.view === 'shop-join' ? 'SQL-Labor' : 'Lerntafel' }}</p>
-                        <button type="button" class="quiet-action" @click="replay">Wiederholen</button>
                     </div>
 
                     <div v-if="step.view === 'structure'" class="control-bar" aria-label="Tabellenbegriffe">
@@ -97,45 +123,83 @@
                             {{ item.label }}
                         </button>
                     </div>
-                    <div v-if="!v4 && step.view === 'relations'" class="control-bar" aria-label="Gerät für die Beziehung wählen">
-                        <button v-for="device in relationDevices" :key="device.id" type="button"
-                            class="toggle" :aria-pressed="relationDevice.id === device.id" @click="relationDevice = device; replay()">
-                            Gerät {{ device.id }}
+                    <div v-if="!v4 && step.view === 'relations'" class="control-bar" aria-label="Buch für die Beziehung wählen">
+                        <button v-for="book in relationBooks" :key="book.id" type="button"
+                            class="toggle" :aria-pressed="relationBook.id === book.id" @click="relationBook = book; replay()">
+                            Buch {{ book.id }}
                         </button>
                     </div>
-                    <form v-if="isFiltering || canProject" class="control-bar query-controls"
-                        :aria-label="isSelecting ? 'Ausgabespalten wählen' : 'Abfrage ausprobieren'" @submit.prevent>
-                        <label v-if="isFiltering">Kategorie
-                            <select v-model="category" @change="replay">
-                                <option value="">Alle Kategorien</option>
-                                <option v-for="option in categories" :key="option">{{ option }}</option>
+                    <form v-if="isFiltering" class="control-bar query-controls" aria-label="Abfrage ausprobieren" @submit.prevent>
+                        <label>Genre
+                            <select v-model="genre" @change="replay">
+                                <option value="">Alle Genres</option>
+                                <option v-for="option in bookGenres" :key="option.id" :value="option.name">{{ option.name }}</option>
                             </select>
                         </label>
-                        <label v-if="isFiltering">Höchstens
-                            <select v-model.number="maxWeight" @change="replay">
-                                <option :value="0">Keine Grenze</option>
-                                <option v-for="weight in [100, 250, 500]" :key="weight" :value="weight">{{ weight }} g</option>
+                        <label>Verknüpfung
+                            <select v-model="whereConnector" @change="replay">
+                                <option value="AND">AND – beide Bedingungen</option>
+                                <option value="OR">OR – mindestens eine</option>
                             </select>
                         </label>
-                        <label v-if="canProject">Ausgabe
+                        <label>Seitenvergleich
+                            <select v-model="wherePageOperator" @change="replay">
+                                <option v-for="(comparison, operator) in pageComparisons" :key="operator" :value="operator">
+                                    {{ operator }} {{ comparison.label }}
+                                </option>
+                            </select>
+                        </label>
+                        <label>Seitenzahl
+                            <input v-model.number="wherePageCount" type="number" min="0" step="1" placeholder="Kein Filter"
+                                :aria-invalid="wherePageCountInvalid || undefined"
+                                :aria-describedby="wherePageCountInvalid ? 'where-page-error' : undefined">
+                        </label>
+                        <label>Ausgabe
                             <select v-model="projection" @change="replay">
-                                <option value="all">Alle Spalten</option>
-                                <option value="details">Name und Gewicht</option>
-                                <option value="names">Nur Namen</option>
+                                <option v-for="option in projectionOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                             </select>
                         </label>
+                        <p v-if="wherePageCountInvalid" id="where-page-error" class="query-input-error" role="status">
+                            Gib eine ganze Zahl ab 0 ein.
+                        </p>
                     </form>
 
-                    <div v-if="step.view === 'shop-join' && step.categories" class="control-bar query-controls">
-                        <label>Kategorie für WHERE
-                            <select v-model="shopCategoryFilter">
-                                <option value="">Alle Kategorien</option>
-                                <option v-for="item in step.categories" :key="item.id" :value="item.name">{{ item.name }}</option>
+                    <div v-if="step.view === 'shop-join' && step.genres" class="control-bar query-controls">
+                        <label>Genre für WHERE
+                            <select v-model="joinGenreFilter">
+                                <option value="">Alle Genres</option>
+                                <option v-for="item in step.genres" :key="item.id" :value="item.name">{{ item.name }}</option>
                             </select>
                         </label>
                     </div>
 
-                    <div :key="animationRun" class="board-content" :class="{ 'board-content--reveal': boardReveal }">
+                    <div v-if="isSelecting" class="board-content">
+                        <div class="query-tables" :class="{ 'split-result': resultColumns !== bookColumns }">
+                            <DatabaseLabTable v-if="resultColumns !== bookColumns" caption="Quelle · Ausschnitt aus buecher"
+                                :columns="overviewColumns" :rows="books" />
+                            <section class="selection-preview" aria-label="SQL und Ausgabevorschau">
+                                <form class="control-bar query-controls" aria-label="Ausgabespalten wählen" @submit.prevent>
+                                    <label>Ausgabe
+                                        <select v-model="projection" @change="replay">
+                                            <option v-for="option in projectionOptions" :key="option.value"
+                                                :value="option.value">{{ option.label }}</option>
+                                        </select>
+                                    </label>
+                                </form>
+                                <div :key="animationRun" class="selection-preview__output" :class="{ 'board-content--reveal': boardReveal }">
+                                    <pre class="sql-code" aria-label="SQL-Baustein"><code><b>SELECT</b> {{ selectList }}</code></pre>
+                                    <p v-if="resultColumns === bookColumns" class="scroll-hint scroll-hint--wide-table">
+                                        Seitlich scrollen, um alle Spalten zu sehen.
+                                    </p>
+                                    <DatabaseLabTable caption="Vorschau der Ausgabespalten"
+                                        :columns="resultColumns" :rows="books" :wide="resultColumns === bookColumns" />
+                                    <p class="scroll-hint">Im nächsten Schritt ergänzt du FROM. Dann ist die Abfrage ausführbar.</p>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+
+                    <div v-else :key="animationRun" class="board-content" :class="{ 'board-content--reveal': boardReveal }">
                         <div v-if="step.view === 'database'" class="search-demo">
                             <div class="search-flow">
                                 <span>Daten erfassen</span><span aria-hidden="true">→</span>
@@ -143,15 +207,15 @@
                                 <span>Wiederfinden</span>
                             </div>
                             <div class="search-line">
-                                <strong>Wo steht das Handmikrofon mit der ID {{ exampleDevice.id }}?</strong>
-                                <button type="button" class="primary" @click="searched = true">Gerät {{ exampleDevice.id }} suchen</button>
+                                <strong>Ist das Buchexemplar mit der ID {{ exampleBook.id }} verfügbar?</strong>
+                                <button type="button" class="primary" @click="searched = true">Buch {{ exampleBook.id }} suchen</button>
                             </div>
-                            <DatabaseLabTable :caption="articleTableCaption" :columns="searchColumns"
+                            <DatabaseLabTable :caption="bookTableCaption" :columns="searchColumns"
                                 :rows="searchRows" :highlight="searched ? searchHighlight : undefined" />
                             <div class="search-result" role="status">
                                 <template v-if="searched">
-                                    <span>Gerät {{ exampleDevice.id }} gefunden</span>
-                                    <strong>Standort: {{ locationNames[exampleDevice.standort_id] }}</strong>
+                                    <span>Buch {{ exampleBook.id }} gefunden</span>
+                                    <strong>Verfügbar: {{ availabilityLabel(exampleBook) }}</strong>
                                 </template>
                             </div>
                         </div>
@@ -160,109 +224,70 @@
                             <div v-if="!v4 && concept" class="concept-description" role="status">
                                 <strong>{{ concept.label }}</strong><span>{{ concept.definition }}</span>
                             </div>
-                            <DatabaseLabTable caption="geraet · Ausschnitt" :columns="overviewColumns" :rows="devices.slice(0, 3)"
+                            <DatabaseLabTable caption="buecher · Ausschnitt" :columns="overviewColumns" :rows="books.slice(0, 3)"
                                 :highlight="concept?.highlight" :class="{ 'marked-table': concept?.label === 'Tabelle' }" />
                         </template>
 
                         <div v-else-if="step.view === 'key'" :class="{ 'type-grid': !v4 }">
                             <div>
-                                <DatabaseLabTable :caption="v4 ? articleTableCaption : 'geraet · Ein Schlüsselfeld'"
-                                    :columns="v4 ? searchColumns : keyColumns" :rows="v4 ? searchRows : devices.slice(1, 3)"
+                                <DatabaseLabTable :caption="v4 ? bookTableCaption : 'buecher · Ein Schlüsselfeld'"
+                                    :columns="v4 ? searchColumns : keyColumns" :rows="v4 ? searchRows : books.slice(0, 2)"
                                     :highlight="{ column: 'id' }" />
                                 <p v-if="!v4" class="key-note"><code>id</code> ist eindeutig. Der Typ <code>INT UNSIGNED</code> speichert ganze Nummern ab 0.</p>
                             </div>
                             <div v-if="!v4">
                                 <DatabaseLabTable caption="ausleihposition · Zwei Schlüsselfelder" :columns="loanItemColumns" :rows="loanItems" />
-                                <p class="key-note"><code>ausleihe_id</code> und <code>geraet_id</code> dürfen sich einzeln wiederholen. Zusammen ist jedes Wertepaar eindeutig.</p>
+                                <p class="key-note"><code>ausleihe_id</code> und <code>buch_id</code> dürfen sich einzeln wiederholen. Zusammen ist jedes Wertepaar eindeutig.</p>
                             </div>
                         </div>
 
                         <figure v-else-if="step.view === 'relations' && v4" class="relation-sketch">
                             <div class="relation-sketch__grid" aria-hidden="true">
-                                <span class="relation-sketch__heading relation-sketch__heading--devices">Tabelle: Geräte</span>
-                                <span class="relation-sketch__heading relation-sketch__heading--locations">Tabelle: Standorte</span>
-                                <template v-for="(device, index) in relationSketchDevices" :key="device.id">
-                                    <span class="relation-sketch__device" :style="{ gridRow: index + 2 }">{{ device.name }}</span>
+                                <span class="relation-sketch__heading relation-sketch__heading--books">Tabelle: Bücher</span>
+                                <span class="relation-sketch__heading relation-sketch__heading--genres">Tabelle: Genres</span>
+                                <template v-for="(book, index) in relationBooks" :key="book.id">
+                                    <span class="relation-sketch__book" :style="{ gridRow: index + 2 }">{{ book.titel }}</span>
                                     <span class="relation-sketch__arrow" :style="{ gridRow: index + 2 }" />
                                 </template>
-                                <span class="relation-sketch__room relation-sketch__room--shared">{{ locationNames[1] }}</span>
-                                <span class="relation-sketch__room relation-sketch__room--studio">{{ locationNames[2] }}</span>
+                                <span class="relation-sketch__genre relation-sketch__genre--shared">{{ genreNames[relationBooks[0].genre_id] }}</span>
+                                <span class="relation-sketch__genre relation-sketch__genre--single">{{ genreNames[relationBooks[2].genre_id] }}</span>
                             </div>
                             <figcaption>
-                                Kompaktkamera und Handmikrofon stehen beide im Medienraum, der Audio-Recorder steht im Studio.
+                                Der geheime Garten und Die Insel der Entdecker gehören zum Genre Abenteuer. Sterne über der Stadt gehört zum Genre Roman.
                             </figcaption>
                         </figure>
 
                         <div v-else-if="step.view === 'relations'" class="relation-stage">
-                            <DatabaseLabTable caption="geraet" :columns="relationColumns" :rows="relationDevices"
-                                :highlight="{ row: relationDevice.id, column: 'standort_id' }" />
+                            <DatabaseLabTable caption="buecher" :columns="relationColumns" :rows="relationBooks"
+                                :highlight="{ row: relationBook.id, column: 'genre_id' }" />
                             <div class="relation-arrow"><span>verweist auf</span><strong aria-hidden="true">→</strong></div>
-                            <DatabaseLabTable caption="standort" :columns="locationColumns" :rows="locations"
-                                :highlight="{ row: relationDevice.standort_id, column: 'id' }" />
+                            <DatabaseLabTable caption="genres" :columns="genreColumns" :rows="bookGenres"
+                                :highlight="{ row: relationBook.genre_id, column: 'id' }" />
                             <div class="relation-legend">
-                                <p><code>geraet.standort_id</code><span>Fremdschlüssel</span></p>
-                                <p><code>standort.id</code><span>Primärschlüssel</span></p>
+                                <p><code>buecher.genre_id</code><span>Fremdschlüssel</span></p>
+                                <p><code>genres.id</code><span>Primärschlüssel</span></p>
                             </div>
                             <p class="diagram-note" role="status">
-                                <strong>{{ relationDevice.name }} ({{ relationDevice.id }})</strong> steht im Raum
-                                <strong>{{ relationLocation }}</strong>. Mehrere Geräte können auf denselben Raum verweisen.
+                                <strong>{{ relationBook.titel }} ({{ relationBook.id }})</strong> gehört zum Genre
+                                <strong>{{ genreNames[relationBook.genre_id] }}</strong>. Mehrere Bücher können auf dasselbe Genre verweisen.
                             </p>
-                        </div>
-
-                        <div v-else-if="step.view === 'design-introduction'" class="type-grid">
-                            <section class="type-card">
-                                <h3>Von der Aufgabe zur Tabelle</h3>
-                                <ol class="design-instructions">
-                                    <li v-for="(instruction, index) in step.instructions" :key="instruction">
-                                        {{ instruction }}
-                                        <p v-if="index === step.instructions.length - 1" class="design-instruction-note">
-                                            <strong>4a.</strong> {{ step.autoIncrement }}
-                                        </p>
-                                    </li>
-                                </ol>
-                            </section>
-                            <div class="design-field-notes">
-                                <section class="type-card">
-                                    <h3>Namenskonventionen für Felder</h3>
-                                    <p>
-                                        Beginne klein. Schreibe mehrteilige Namen entweder ganz klein mit Unterstrichen
-                                        (<code>first_name</code>) oder beginne jedes Folgewort mit einem Großbuchstaben
-                                        (camelCase, z. B. <code>firstName</code>). Verwende keine Leerzeichen oder
-                                        Sonderzeichen. Der Unterstrich ist bei der ersten Schreibweise die Ausnahme.
-                                    </p>
-                                    <p>
-                                        Bleib in einer Tabelle und möglichst im ganzen Projekt bei derselben Schreibweise
-                                        und Sprache. Wähle Deutsch oder Englisch. Englisch ist international leichter verständlich.
-                                    </p>
-                                </section>
-                                <section class="type-card">
-                                    <h3>Zusammengesetzte Angaben aufteilen</h3>
-                                    <p>Teile zusammengesetzte Angaben in elementare Felder auf. Speichere jeden Bestandteil in einer eigenen Spalte.</p>
-                                    <dl>
-                                        <div v-for="[label, fields] in step.fieldExamples" :key="label">
-                                            <dt><strong>{{ label }}</strong></dt>
-                                            <dd><span aria-hidden="true">→</span> {{ fields }}</dd>
-                                        </div>
-                                    </dl>
-                                </section>
-                            </div>
                         </div>
 
                         <div v-else-if="step.view === 'mapping'" class="mapping-stage">
                             <div class="equipment-label">
-                                <p>Inventaretikett</p><strong>{{ exampleDevice.name }}</strong>
-                                <span>Inventarnummer {{ exampleDevice.inventarnummer }}</span>
+                                <p>Buchetikett</p><strong>{{ books[0].titel }}</strong>
+                                <span>Exemplarnummer {{ books[0].exemplarnummer }}</span>
                             </div>
                             <span class="mapping-arrow" aria-hidden="true">→</span>
-                            <DatabaseLabTable caption="geraet · Erste Spalten" :columns="mappingColumns" :rows="[exampleDevice]"
+                            <DatabaseLabTable caption="buecher · Erste Spalten" :columns="mappingColumns" :rows="[books[0]]"
                                 :highlight="{ column: 'id' }" />
-                            <p class="diagram-note mapping-note">Primärschlüssel in SQL: <code>id {{ columnsByKey.id.type }} {{ columnsByKey.id.rule }}</code></p>
+                            <p class="diagram-note mapping-note">Primärschlüssel in SQL: <code>id {{ bookColumnsByKey.id.type }} {{ bookColumnsByKey.id.rule }}</code></p>
                         </div>
 
                         <div v-else-if="step.view === 'types'" class="type-grid">
                             <section v-for="example in step.examples" :key="example.column" class="type-card">
-                                <h3>{{ columnsByKey[example.column].label }} <code>{{ example.column }}</code></h3>
-                                <strong class="type-label">{{ columnsByKey[example.column].type }}</strong>
+                                <h3>{{ bookColumnsByKey[example.column].label }} <code>{{ example.column }}</code></h3>
+                                <strong class="type-label">{{ bookColumnsByKey[example.column].type }}</strong>
                                 <p>{{ example.detail }}</p>
                                 <dl>
                                     <div v-for="[label, value] in example.pairs" :key="label">
@@ -304,7 +329,7 @@
                         </div>
 
                         <div v-else-if="step.view === 'decimal'" class="decimal-stage">
-                            <div><code>leihgebuehr</code><strong class="type-label">DECIMAL(7,2)</strong></div>
+                            <div><code>ersatzpreis_euro</code><strong class="type-label">DECIMAL(7,2)</strong></div>
                             <figure class="precision">
                                 <figcaption>Höchstens 7 Ziffern insgesamt</figcaption>
                                 <div class="digit-groups">
@@ -316,136 +341,117 @@
                                 </div>
                             </figure>
                             <dl class="decimal-examples">
-                                <div><dt>Leihgebühr</dt><dd>4,50 € <span aria-hidden="true">→</span> <code>4.50</code></dd></div>
+                                <div><dt>Ersatzpreis</dt><dd>18,90 € <span aria-hidden="true">→</span> <code>18.90</code></dd></div>
                                 <div><dt>Größter positiver Wert</dt><dd>99.999,99 € <span aria-hidden="true">→</span> <code>99999.99</code></dd></div>
                             </dl>
                         </div>
 
-                        <DatabaseLabTable v-else-if="step.view === 'schema'" caption="Schema · geraet"
+                        <DatabaseLabTable v-else-if="step.view === 'schema'" caption="Schema · buecher"
                             :columns="schemaColumns" :rows="schemaRows" />
 
-                        <template v-else-if="step.view === 'festival-draft'">
-                            <DatabaseLabTable caption="festivalfilme · Ausschnitt" :columns="festivalPreviewColumns"
-                                :rows="festivalFilms" :highlight="{ column: 'id' }" />
-                            <p class="diagram-note mapping-note">Primärschlüssel in SQL: <code>id {{ festivalColumns[0].type }} {{ festivalColumns[0].rule }}</code></p>
-                        </template>
-
-                        <dl v-else-if="step.view === 'festival-schema'" class="festival-schema" aria-label="Felder, Datentypen und Beispielwerte">
-                            <div v-for="column in festivalColumns" :key="column.key">
-                                <dt><code>{{ column.key }}</code></dt>
-                                <dd>
-                                    <code class="festival-type">{{ column.rule ? `${column.type} ${column.rule}` : column.type }}</code>
-                                    <p class="festival-type-description">{{ column.explanation }}</p>
-                                </dd>
-                                <dd class="festival-value">{{ festivalFilms[0][column.key] }}</dd>
-                            </div>
-                        </dl>
-
-                        <template v-else-if="step.view === 'festival-records'">
-                            <p class="festival-scroll">Seitlich scrollen, um alle 18 Spalten zu sehen.</p>
-                            <DatabaseLabTable class="festival-records-table" caption="festivalfilme · Alle Einreichungen" :columns="festivalColumns"
-                                :rows="festivalFilms" :highlight="{ row: 2, column: 'vorfuehrdatum' }" wide />
+                        <template v-else-if="step.view === 'records'">
+                            <p class="scroll-hint scroll-hint--wide-table">Seitlich scrollen, um alle Spalten zu sehen.</p>
+                            <DatabaseLabTable caption="buecher · Bücherbestand" :columns="bookColumns" :rows="books" wide />
                         </template>
 
                         <div v-else-if="step.view === 'shop-table-comparison'" class="type-grid">
                             <section class="type-card">
-                                <h3>Eine Tabelle</h3>
-                                <DatabaseLabTable class="comparison-table" caption="Produkte mit Kategorie-Angaben"
-                                    :columns="step.combinedColumns" :rows="step.combinedRows" />
-                                <p>Bei Heft und Bleistift stehen derselbe Kategoriename und dieselbe Beschreibung. Für die Umbenennung musst du beide Zeilen ändern.</p>
-                                <p><strong>Eine Zeile vergessen?</strong> Dann steht beim Heft schon <strong>Schreibbedarf</strong>, beim Bleistift aber noch <strong>Schreibwaren</strong>. Der Shop würde dieselbe Kategorie unter zwei Namen führen.</p>
+                                <h3>Eine Tabelle: Genre-Angaben doppelt</h3>
+                                <DatabaseLabTable class="comparison-table" caption="buecher · Mit Genre-Angaben"
+                                    :columns="step.combinedColumns" :rows="step.combinedRows" :highlight="step.combinedHighlight" />
+                                <p><strong>Das ist Redundanz:</strong> „Abenteuer“ und seine Beschreibung stehen in beiden markierten Buchzeilen. Für eine Umbenennung musst du beide Zeilen ändern.</p>
+                                <p><strong>Eine Zeile vergessen?</strong> Dann steht bei einem Buch schon „Abenteuer &amp; Reisen“, beim anderen noch „Abenteuer“. Dasselbe Genre hätte zwei Namen.</p>
                             </section>
                             <section class="type-card">
-                                <h3>Zwei Tabellen</h3>
-                                <DatabaseLabTable class="comparison-table" caption="Kategorien"
-                                    :columns="step.categoryColumns" :rows="step.categories" />
-                                <DatabaseLabTable class="comparison-table" caption="Produkte und ihre Zuordnung"
-                                    :columns="step.productColumns" :rows="step.products" />
-                                <p>Die Produktliste zeigt den zugeordneten Namen aus der Kategorientabelle. Dort hat jede Kategorie genau eine Zeile. Beim Umbenennen änderst du nur diese Zeile.</p>
+                                <h3>Zwei Tabellen: Genre-Angaben nur einmal</h3>
+                                <DatabaseLabTable class="comparison-table comparison-table--genres" caption="genres"
+                                    :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
+                                <DatabaseLabTable class="comparison-table" caption="buecher · Zuordnung zum Genre"
+                                    :columns="step.bookColumns" :rows="step.books" />
+                                <p>In <code>genres</code> stehen Name und Beschreibung genau einmal. Beide Bücher verweisen mit <code>genre_id = {{ abenteuerGenre.id }}</code> auf diese Zeile. Beim Umbenennen änderst du nur diese eine Stelle.</p>
                             </section>
                         </div>
 
                         <div v-else-if="step.view === 'relation-introduction'" class="type-grid">
                             <section class="type-card">
-                                <h3>Kategorien im Shop</h3>
-                                <DatabaseLabTable class="comparison-table" caption="Kategorien"
-                                    :columns="step.categoryColumns" :rows="step.categories" :highlight="{ column: 'id' }" />
+                                <h3>Genres der Bibliothek</h3>
+                                <DatabaseLabTable class="comparison-table" caption="genres"
+                                    :columns="step.genreColumns" :rows="step.genres" :highlight="{ column: 'id' }" />
                             </section>
                             <section class="type-card">
                                 <h3>Primärschlüssel</h3>
-                                <p>Die ID <strong>10</strong> kennzeichnet genau die Zeile „Schreibwaren“. Die ID <strong>20</strong> kennzeichnet „Unterwegs“. Die Spalte <code>id</code> ist der Primärschlüssel der Kategorientabelle.</p>
+                                <p>Die ID <strong>{{ abenteuerGenre.id }}</strong> kennzeichnet „Abenteuer“. Die Spalte <code>id</code> ist der Primärschlüssel von <code>genres</code>.</p>
                             </section>
                         </div>
 
                         <div v-else-if="step.view === 'shop-relation'" class="relation-stage">
-                            <DatabaseLabTable :caption="step.cardinality ? 'kategorie · 1-Seite' : 'kategorie'"
-                                :columns="step.categoryColumns" :rows="step.categories" :highlight="step.categoryHighlight" />
+                            <DatabaseLabTable :caption="step.cardinality ? 'genres · 1-Seite' : 'genres'"
+                                :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
                             <div v-if="step.cardinality" class="relation-arrow relation-cardinality" role="img"
-                                aria-label="1 zu n: Jedes Produkt verweist auf eine Kategorie">
+                                aria-label="1 zu n: Jedes Buch verweist auf ein Genre">
                                 <span aria-hidden="true">1</span>
                                 <strong aria-hidden="true">←</strong>
                                 <span aria-hidden="true">n</span>
                             </div>
                             <div v-else class="relation-arrow"><span>verweist auf</span><strong aria-hidden="true">←</strong></div>
-                            <DatabaseLabTable :caption="step.cardinality ? 'produkt · n-Seite' : 'produkt'"
-                                :columns="step.productColumns" :rows="step.products" :highlight="step.productHighlight" />
+                            <DatabaseLabTable :caption="step.cardinality ? 'buecher · n-Seite' : 'buecher'"
+                                :columns="step.bookColumns" :rows="step.books" :highlight="step.bookHighlight" />
                             <div class="relation-legend">
-                                <p><code>kategorie.id</code><span>Primärschlüssel</span></p>
-                                <p><code>produkt.kategorie_id</code><span>Fremdschlüssel</span></p>
+                                <p><code>genres.id</code><span>Primärschlüssel</span></p>
+                                <p><code>buecher.genre_id</code><span>Fremdschlüssel</span></p>
                             </div>
                             <p v-if="step.cardinality" class="diagram-note">
-                                Wird „Schreibwaren“ umbenannt, verweist die <code>kategorie_id</code> der Produkte weiterhin auf die Kategorie <strong>10</strong>.
+                                Wird „Abenteuer“ umbenannt, verweist die <code>genre_id</code> der Bücher weiterhin auf das Genre <strong>{{ abenteuerGenre.id }}</strong>.
                             </p>
                             <p v-else class="diagram-note">
-                                Die Produkt-ID <strong>101</strong> kennzeichnet das Heft selbst. Seine Kategorie-ID <strong>10</strong> verweist auf „Schreibwaren“. Deshalb heißt <code>produkt.kategorie_id</code> Fremdschlüssel.
+                                Die Buch-ID <strong>3</strong> kennzeichnet „Der geheime Garten“. Seine Genre-ID <strong>{{ abenteuerGenre.id }}</strong> verweist auf „Abenteuer“. Deshalb heißt <code>buecher.genre_id</code> Fremdschlüssel.
                             </p>
                         </div>
 
                         <div v-else-if="step.view === 'relation-directions'" class="type-grid">
                             <section class="type-card">
-                                <h3>Zu welcher Kategorie gehört der Bleistift?</h3>
-                                <p>Lies beim Bleistift die <code>kategorie_id</code> <strong>10</strong> ab. Die Kategorie mit der ID 10 heißt „Schreibwaren“.</p>
+                                <h3>Zu welchem Genre gehört „Die Insel der Entdecker“?</h3>
+                                <p>Lies in <code>buecher</code> die <code>genre_id</code> <strong>{{ abenteuerGenre.id }}</strong> ab. In <code>genres</code> findest du unter dieser ID „Abenteuer“.</p>
                             </section>
                             <section class="type-card">
-                                <h3>Welche Produkte gehören zu „Schreibwaren“?</h3>
-                                <p>Suche alle Produkte mit <code>kategorie_id</code> <strong>10</strong>. Heft und Bleistift tragen beide diese ID. Die Trinkflasche hat die Kategorie-ID 20 und gehört zu „Unterwegs“.</p>
+                                <h3>Welche Bücher gehören zum Genre „Abenteuer“?</h3>
+                                <p>Suche alle Bücher mit <code>genre_id</code> <strong>{{ abenteuerGenre.id }}</strong>. „Der geheime Garten“ und „Die Insel der Entdecker“ tragen beide diese ID.</p>
                             </section>
                         </div>
 
                         <div v-else-if="step.view === 'join-column-names'" class="type-grid">
                             <section class="type-card">
                                 <h3>Der Punkt zeigt, aus welcher Tabelle die Spalte kommt</h3>
-                                <p>Bei <code>produkt.name</code> steht links vom Punkt die Tabelle <code>produkt</code> und rechts die Spalte <code>name</code>.</p>
+                                <p>Bei <code>buecher.titel</code> steht links vom Punkt die Tabelle <code>buecher</code> und rechts die Spalte <code>titel</code>.</p>
                                 <dl>
-                                    <div><dt><code>produkt.name</code></dt><dd>Name des Produkts, zum Beispiel „Heft“</dd></div>
-                                    <div><dt><code>kategorie.name</code></dt><dd>Name der Kategorie, zum Beispiel „Schreibwaren“</dd></div>
+                                    <div><dt><code>buecher.titel</code></dt><dd>Titel des Buchs, zum Beispiel „Der geheime Garten“</dd></div>
+                                    <div><dt><code>genres.name</code></dt><dd>Name des Genres, zum Beispiel „Abenteuer“</dd></div>
                                 </dl>
                             </section>
                             <section class="type-card">
                                 <h3>AS benennt die Spalte im Ergebnis</h3>
-                                <p>Ohne <code>AS</code> würden in der Ausgabe beide Spalten <code>name</code> heißen. Mit <code>AS</code> bekommen sie verständliche Überschriften.</p>
-                                <p><code>produkt.name AS produkt</code> zeigt den Produktnamen unter <strong>produkt</strong> an.</p>
-                                <p><code>kategorie.name AS kategorie</code> zeigt den Kategorienamen unter <strong>kategorie</strong> an. Die Spalten in den Tabellen heißen weiterhin <code>name</code>.</p>
+                                <p>Ohne <code>AS</code> hieße die zweite Ausgabespalte nur <code>name</code>. <code>genres.name AS genre</code> gibt ihr die klarere Überschrift <strong>genre</strong>.</p>
+                                <p>In der Tabelle <code>genres</code> heißt die Spalte weiterhin <code>name</code>. <code>AS</code> benennt sie nur im Ergebnis um.</p>
                             </section>
                         </div>
 
                         <template v-else-if="step.view === 'shop-join'">
-                            <ol v-if="!step.categories" class="design-instructions join-instructions">
-                                <li><code>FROM produkt</code> gibt an, aus welcher Tabelle wir starten.</li>
-                                <li><code>JOIN kategorie</code> nimmt die Tabelle <code>kategorie</code> dazu.</li>
-                                <li><code>ON produkt.kategorie_id = kategorie.id</code> prüft, ob die Kategorie-ID des Produkts zur ID der Kategorie passt. Beim Heft gilt <code>10 = 10</code>.</li>
-                                <li><code>SELECT</code> legt fest, welche Spalten im Ergebnis stehen. <code>AS</code> gibt ihnen die Namen <code>produkt</code> und <code>kategorie</code>.</li>
+                            <ol v-if="!step.genres" class="design-instructions join-instructions">
+                                <li><code>FROM buecher</code> gibt an, aus welcher Tabelle wir starten.</li>
+                                <li><code>JOIN genres</code> nimmt die Tabelle <code>genres</code> dazu.</li>
+                                <li><code>ON buecher.genre_id = genres.id</code> verknüpft passende Zeilen. Beim „Geheimen Garten“ gilt <code>{{ abenteuerGenre.id }} = {{ abenteuerGenre.id }}</code>.</li>
+                                <li><code>SELECT</code> wählt den Buchtitel und den Genre-Namen. <code>AS</code> benennt den Genre-Namen im Ergebnis als <code>genre</code>.</li>
                             </ol>
-                            <pre class="sql-code" aria-label="SQL-Abfrage mit JOIN"><code><b>SELECT</b> produkt.name AS produkt,
-       kategorie.name AS kategorie
-<b>FROM</b> produkt
-<b>JOIN</b> kategorie
-  <b>ON</b> produkt.kategorie_id = kategorie.id<template v-if="shopJoinCategory">
-<b>WHERE</b> kategorie.name = '{{ shopJoinCategory }}'</template>;</code></pre>
+                            <pre class="sql-code" aria-label="SQL-Abfrage mit JOIN"><code><b>SELECT</b> buecher.titel,
+       genres.name AS genre
+<b>FROM</b> buecher
+<b>JOIN</b> genres
+  <b>ON</b> buecher.genre_id = genres.id<template v-if="joinGenre">
+<b>WHERE</b> genres.name = '{{ joinGenre }}'</template>;</code></pre>
                             <div class="query-tables">
-                                <DatabaseLabTable caption="Ergebnis der JOIN-Abfrage" :columns="step.columns" :rows="shopJoinResults" />
-                                <p v-if="step.categories && shopJoinCategory === 'Schreibwaren'" class="diagram-note" role="status">
-                                    Gelöst. Heft und Bleistift gehören zu „Schreibwaren“.
+                                <DatabaseLabTable caption="Ergebnis der JOIN-Abfrage" :columns="step.columns" :rows="joinResults" />
+                                <p v-if="step.genres && joinGenre === 'Abenteuer'" class="diagram-note" role="status">
+                                    Gelöst. „Der geheime Garten“ und „Die Insel der Entdecker“ gehören zum Genre „Abenteuer“.
                                 </p>
                             </div>
                         </template>
@@ -462,45 +468,77 @@
                         </div>
 
                         <template v-else>
-                            <pre v-if="isSelecting" class="sql-code" aria-label="SQL-Baustein"><code><b>SELECT</b> {{ selectList }}</code></pre>
-                            <pre v-else-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
-<b>FROM</b> geraet<template v-if="whereClause">
-<b>WHERE</b> {{ whereClause }}</template>;</code></pre>
-                            <p v-if="isSelecting" class="scroll-hint">Im nächsten Schritt ergänzt du FROM. Dann ist die Abfrage ausführbar.</p>
-                            <p v-else-if="!isFiltering || resultColumns === deviceColumns" class="scroll-hint">Seitlich scrollen, um alle Spalten zu sehen.</p>
-                            <div class="query-tables" :class="{ 'split-result': (isSelecting || isFiltering) && resultColumns !== deviceColumns }">
-                                <DatabaseLabTable v-if="!isSelecting || resultColumns !== deviceColumns"
-                                    :caption="isFiltering || isSelecting ? 'Quelle · Ausschnitt aus geraet' : 'geraet · Gerätebestand'"
-                                    :columns="isFiltering || isSelecting ? filterColumns : deviceColumns" :rows="devices"
-                                    :match-ids="isFiltering ? matchIds : null" :wide="!isFiltering && !isSelecting" />
-                                <DatabaseLabTable v-if="isSelecting" caption="Vorschau der Ausgabespalten"
-                                    :columns="resultColumns" :rows="devices" :wide="resultColumns === deviceColumns" />
-                                <DatabaseLabTable v-else-if="isFiltering" :caption="`Ergebnis · ${results.length} von ${devices.length} Datensätzen`"
-                                    :columns="resultColumns" :rows="results" :wide="resultColumns === deviceColumns" />
+                            <pre v-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
+ <b>FROM</b> buecher<template v-if="whereClause">
+ <b>WHERE</b> {{ whereClause }}</template>;</code></pre>
+                            <p v-if="!isFiltering || resultColumns === bookColumns"
+                                class="scroll-hint scroll-hint--wide-table">Seitlich scrollen, um alle Spalten zu sehen.</p>
+                            <div class="query-tables" :class="{ 'split-result': isFiltering && resultColumns !== bookColumns }">
+                                <DatabaseLabTable :caption="isFiltering ? 'Quelle · Ausschnitt aus buecher' : 'buecher · Bücherbestand'"
+                                    :columns="isFiltering ? overviewColumns : bookColumns" :rows="books"
+                                    :match-ids="isFiltering ? matchIds : null" :wide="!isFiltering" />
+                                <DatabaseLabTable v-if="isFiltering" :caption="`Ergebnis · ${results.length} von ${books.length} Datensätzen`"
+                                    :columns="resultColumns" :rows="results" :wide="resultColumns === bookColumns" />
                             </div>
                         </template>
                     </div>
+
+                    <div v-if="step.view === 'where'" class="where-reference">
+                        <table>
+                            <caption>Operatoren und Bedingungen in WHERE</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Operator</th>
+                                    <th scope="col">Bedeutung</th>
+                                    <th scope="col">Beispiel</th>
+                                </tr>
+                            </thead>
+                            <tbody v-for="group in [
+                                { title: 'Vergleichsoperatoren', items: step.comparisons },
+                                { title: 'Weitere Bedingungen', items: step.predicates },
+                            ]" :key="group.title">
+                                <tr><th scope="rowgroup" colspan="3">{{ group.title }}</th></tr>
+                                <tr v-for="item in group.items" :key="item.operator">
+                                    <th scope="row"><code>{{ item.operator }}</code></th>
+                                    <td>{{ item.meaning }}</td>
+                                    <td><code>{{ item.example }}</code></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
 
-                <fieldset v-if="step.question" class="step-question">
-                    <legend>{{ step.question.prompt }}</legend>
-                    <div class="answer-options">
-                        <button v-for="(answer, index) in step.question.options" :key="answer.label" type="button" class="toggle"
-                            :aria-pressed="answers[step.title] === index" @click="answers[step.title] = index">
-                            {{ answer.label }}
-                        </button>
+                <div v-else class="design-reference">
+                    <div :key="animationRun" class="design-reference__content" :class="{ 'board-content--reveal': boardReveal }">
+                        <div class="design-reference__block">
+                            <h3>Namenskonventionen für Felder</h3>
+                            <p>
+                                Beginne klein. Schreibe mehrteilige Namen entweder ganz klein mit Unterstrichen
+                                (<code>first_name</code>) oder beginne jedes Folgewort mit einem Großbuchstaben
+                                (camelCase, z. B. <code>firstName</code>). Verwende keine Leerzeichen oder
+                                Sonderzeichen. Der Unterstrich ist bei der ersten Schreibweise die Ausnahme.
+                            </p>
+                            <p>
+                                Bleib in einer Tabelle und möglichst im ganzen Projekt bei derselben Schreibweise
+                                und Sprache. Wähle Deutsch oder Englisch. Englisch ist international leichter verständlich.
+                            </p>
+                        </div>
+                        <div class="design-reference__block">
+                            <h3>Zusammengesetzte Angaben aufteilen</h3>
+                            <p>Teile zusammengesetzte Angaben in elementare Felder auf. Speichere jeden Bestandteil in einer eigenen Spalte.</p>
+                            <dl>
+                                <div v-for="[label, fields] in step.fieldExamples" :key="label">
+                                    <dt><strong>{{ label }}</strong></dt>
+                                    <dd><span aria-hidden="true">→</span> {{ fields }}</dd>
+                                </div>
+                            </dl>
+                        </div>
                     </div>
-                    <p role="status" :class="{ correct: selectedAnswer?.correct }">
-                        {{ selectedAnswer?.feedback ?? 'Wähle eine Antwort, um weiterzugehen.' }}
-                    </p>
-                </fieldset>
-                <p v-if="step.view === 'challenge'" class="challenge-status" role="status">
-                    {{ querySolved ? '✓ Gelöst. Audio-Recorder erfüllt beide Bedingungen.' : 'Stell Kategorie, Gewicht und Ausgabe oben ein.' }}
-                </p>
+                </div>
 
                 <footer class="lesson-actions">
                     <button type="button" class="quiet-action" :disabled="chapterIndex === 0 && stepIndex === 0" @click="move(-1)">Zurück</button>
-                    <button type="button" class="primary" :disabled="!canMoveForward" @click="move(1)">{{ nextLabel }}</button>
+                    <button type="button" class="primary" @click="move(1)">{{ nextLabel }}</button>
                 </footer>
             </section>
             </Transition>
@@ -510,113 +548,128 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import fundamentalsPdf from './grundlagen-datenbanken.pdf?inline'
-import { chapters, datatypeExamples, designIntroduction, deviceColumns, devices, locations } from './databaseLearningLabData'
-import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
+import { abenteuerGenre, bookColumns, bookGenres, books, booksWithGenreIds, chapters, datatypeExamples, designIntroduction } from './databaseLearningLabData'
 
-const props = defineProps({ animatePageChanges: Boolean, pilotAvailable: Boolean, standalone: Boolean, v4: Boolean })
+const props = defineProps({
+    animatePageChanges: Boolean,
+    pilotAvailable: Boolean,
+    standalone: Boolean,
+    v4: Boolean,
+    locationQuery: { type: Object, default: null },
+    workshopLocation: { type: Object, default: null },
+})
+const emit = defineEmits(['navigate'])
 
 const designSections = [
-    { title: 'Einführung', steps: [designIntroduction] },
-    { title: 'Geräteverleih', nextLabel: 'Zum Geräteverleih', steps: chapters[1].steps },
-    { title: 'Schulkino-Festival', nextLabel: 'Zum Schulkino-Festival', steps: festivalSteps },
+    { slug: 'einfuehrung', title: 'Einführung', steps: [designIntroduction] },
+    { slug: 'buecher', title: 'Bücher', nextLabel: 'Zu den Büchern', steps: chapters[1].steps },
 ]
-const festivalPreviewColumns = festivalColumns.filter(column => ['id', 'titel', 'vorfuehrdatum'].includes(column.key))
 
-const exampleDevice = devices[1]
-const columnsByKey = Object.fromEntries(deviceColumns.map(column => [column.key, column]))
-const locationNames = Object.fromEntries(locations.map(location => [location.id, location.raum]))
-const overviewColumns = ['id', 'name', 'kategorie', 'gewicht_g'].map(key => columnsByKey[key])
-const articleTableCaption = 'Artikeldaten · Ausschnitt aus dem Gerätebestand'
-const searchColumns = computed(() => {
-    const deviceName = { key: 'name', heading: 'Gerät' }
-    const deviceNumber = { key: 'inventarnummer', heading: props.v4 ? 'Artikelnummer' : 'Inventarnummer' }
-    return [
-        { key: 'id', heading: 'ID' },
-        ...(props.v4 ? [deviceNumber, deviceName] : [deviceName, deviceNumber]),
-        { key: 'kategorie', heading: 'Kategorie' },
-        { key: 'standort', heading: 'Standort' },
-    ]
-})
-const searchRows = devices.slice(0, 3).map(({ id, name, inventarnummer, kategorie, standort_id }) => ({
-    id, name, inventarnummer, kategorie, standort: locationNames[standort_id],
-}))
-const searchHighlight = { row: exampleDevice.id, column: 'standort', wholeRow: true }
-const keyColumns = overviewColumns.slice(0, 2)
-const mappingColumns = ['id', 'inventarnummer', 'name'].map(key => columnsByKey[key])
-const loanItemColumns = [{ key: 'ausleihe_id' }, { key: 'geraet_id' }]
-const loanItems = [
-    { id: '17-102', ausleihe_id: 17, geraet_id: 102 },
-    { id: '17-103', ausleihe_id: 17, geraet_id: 103 },
-    { id: '18-102', ausleihe_id: 18, geraet_id: 102 },
+const exampleBook = books[1]
+const bookColumnsByKey = Object.fromEntries(bookColumns.map(column => [column.key, column]))
+const genreNames = Object.fromEntries(bookGenres.map(genre => [genre.id, genre.name]))
+const overviewColumns = ['id', 'titel', 'genre', 'seitenanzahl'].map(key => bookColumnsByKey[key])
+const bookTableCaption = 'buecher · Ausschnitt aus dem Bücherbestand'
+const searchColumns = [
+    { key: 'id', heading: 'ID' },
+    { key: 'exemplarnummer', heading: 'Exemplarnummer' },
+    { key: 'titel', heading: 'Titel' },
+    { key: 'genre', heading: 'Genre' },
+    { key: 'verfuegbar', heading: 'Verfügbar' },
 ]
-const filterColumns = overviewColumns.slice(1)
-const relationColumns = [...keyColumns, { key: 'standort_id' }]
-const locationColumns = [{ key: 'id' }, { key: 'raum' }]
+const searchRows = books.slice(0, 3).map(book => ({ ...book, verfuegbar: availabilityLabel(book) }))
+const searchHighlight = { row: exampleBook.id, column: 'verfuegbar', wholeRow: true }
+const keyColumns = overviewColumns.slice(0, 2)
+const mappingColumns = ['id', 'exemplarnummer', 'titel'].map(key => bookColumnsByKey[key])
+const loanItemColumns = [{ key: 'ausleihe_id' }, { key: 'buch_id' }]
+const loanItems = [
+    { id: '17-2', ausleihe_id: 17, buch_id: 2 },
+    { id: '17-3', ausleihe_id: 17, buch_id: 3 },
+    { id: '18-2', ausleihe_id: 18, buch_id: 2 },
+]
+const relationColumns = [...keyColumns, { key: 'genre_id' }]
+const genreColumns = [{ key: 'id' }, { key: 'name' }]
 const schemaColumns = [{ key: 'spalte' }, { key: 'datentyp' }, { key: 'regeln' }]
-const schemaRows = deviceColumns.map(column => ({
+const schemaRows = bookColumns.map(column => ({
     id: column.key,
     spalte: column.key,
     datentyp: column.type,
     regeln: column.rule ?? '–',
 }))
-const relationDevices = devices.slice(1, 4)
-const relationSketchDevices = [devices[0], devices[1], devices[3]]
-const categories = [...new Set(devices.map(device => device.kategorie))]
+const relationBooks = booksWithGenreIds.slice(2)
+const projectionOptions = [
+    { value: 'all', label: 'Alle Spalten' },
+    { value: 'details', label: 'Titel und Seitenzahl' },
+    { value: 'names', label: 'Nur Titel' },
+]
+const pageComparisons = {
+    '=': { label: 'gleich', matches: (value, limit) => value === limit },
+    '<>': { label: 'ungleich', matches: (value, limit) => value !== limit },
+    '<': { label: 'kleiner als', matches: (value, limit) => value < limit },
+    '<=': { label: 'höchstens', matches: (value, limit) => value <= limit },
+    '>': { label: 'größer als', matches: (value, limit) => value > limit },
+    '>=': { label: 'mindestens', matches: (value, limit) => value >= limit },
+}
 const tableConcepts = [
     {
         label: 'Tabelle',
-        definition: 'Alle Zeilen und Spalten zum Gerätebestand.',
-        explanation: 'Eine Tabelle ordnet Daten zu einem Thema in Zeilen und Spalten. Hier steht jedes Gerät in einer eigenen Zeile.',
+        definition: 'Alle Zeilen und Spalten zum Bücherbestand.',
+        explanation: 'Eine Tabelle ordnet Daten zu einem Thema in Zeilen und Spalten. Hier steht jedes Buchexemplar in einer eigenen Zeile.',
         highlight: {},
     },
     {
         label: 'Datensatz',
-        definition: 'Eine Zeile mit allen Angaben zu einem Gerät.',
-        explanation: 'Ein Datensatz ist eine Zeile mit den Angaben zu einem Gerät. Die markierte Zeile zeigt die ID, den Namen, die Kategorie und das Gewicht des Handmikrofons mit der ID 102.',
-        highlight: { row: exampleDevice.id },
+        definition: 'Eine Zeile mit allen Angaben zu einem Buch.',
+        explanation: 'Ein Datensatz ist eine Zeile mit den Angaben zu einem Buch. Die markierte Zeile zeigt ID, Titel, Genre und Seitenzahl des Exemplars mit der ID 2.',
+        highlight: { row: exampleBook.id },
     },
     {
         label: 'Spalte',
-        definition: 'Eine Angabe für jedes Gerät, hier das Gewicht in Gramm.',
-        explanation: 'In einer Spalte steht für jedes Gerät dieselbe Art von Angabe. In der markierten Spalte „gewicht_g“ stehen die Gewichte aller Geräte in Gramm.',
-        highlight: { column: 'gewicht_g' },
+        definition: 'Eine Angabe für jedes Buch, hier die Seitenzahl.',
+        explanation: 'In einer Spalte steht für jedes Buch dieselbe Art von Angabe. In „seitenanzahl“ stehen die Seitenzahlen aller Bücher.',
+        highlight: { column: 'seitenanzahl' },
     },
     {
         label: 'Feld',
-        definition: 'Eine einzelne Zelle. Der Feldwert ist hier 280.',
-        explanation: 'Ein Feld ist eine einzelne Zelle am Schnittpunkt einer Zeile und einer Spalte. Hier steht in der Zeile von Gerät 102 und in der Spalte „gewicht_g“ der Wert 280. Das Handmikrofon wiegt also 280 Gramm.',
-        highlight: { row: exampleDevice.id, column: 'gewicht_g' },
+        definition: `Eine einzelne Zelle. Der Feldwert ist hier ${exampleBook.seitenanzahl}.`,
+        explanation: 'Ein Feld ist eine einzelne Zelle am Schnittpunkt einer Zeile und einer Spalte. '
+            + `Für das Buch mit der ID ${exampleBook.id} steht in „seitenanzahl“ der Wert ${exampleBook.seitenanzahl}.`,
+        highlight: { row: exampleBook.id, column: 'seitenanzahl' },
     },
 ]
 
-const chapterIndex = ref(0)
-const designSectionIndex = ref(0)
-const stepIndex = ref(0)
+const initialLocation = resolveLessonLocation(props.locationQuery)
+const chapterIndex = ref(initialLocation.chapter)
+const designSectionIndex = ref(initialLocation.section)
+const stepIndex = ref(initialLocation.step)
 const animationRun = ref(0)
 const boardReveal = ref(true)
 const stepHeading = ref(null)
-const answers = ref({})
 const searched = ref(false)
 const concept = ref(null)
-const relationDevice = ref(relationDevices[0])
-const category = ref('Ton')
-const maxWeight = ref(0)
+const relationBook = ref(relationBooks[0])
+const genre = ref('Abenteuer')
+const whereConnector = ref('AND')
+const wherePageOperator = ref('<=')
+const wherePageCount = ref('')
 const projection = ref('details')
-const shopCategoryFilter = ref('')
+const joinGenreFilter = ref('')
 const datatypeExample = ref(datatypeExamples[0])
 const datatypeExampleSql = computed(() => {
     const { name, type } = datatypeExample.value
-    return `CREATE TABLE beispiel (\n    ${name} ${type}\n);`
+    return `CREATE TABLE buecher (\n    ${name} ${type}\n);`
 })
 
 const isDesign = computed(() => chapterIndex.value === 1)
 const steps = computed(() => isDesign.value ? designSections[designSectionIndex.value].steps : chapters[chapterIndex.value].steps)
 const step = computed(() => steps.value[stepIndex.value])
+const usesExampleLayout = computed(() => (isDesign.value && step.value.view !== 'design-introduction')
+    || ['datentypen', 'selektionsabfragen', 'beziehungen'].includes(chapters[chapterIndex.value].slug))
 const pageKey = computed(() => `${chapterIndex.value}:${isDesign.value ? designSectionIndex.value : 0}:${stepIndex.value}`)
 const nextChapter = computed(() => chapters[chapterIndex.value + 1])
 const nextDesignSection = computed(() => isDesign.value ? designSections[designSectionIndex.value + 1] : undefined)
@@ -624,44 +677,96 @@ const nextLabel = computed(() => {
     if (stepIndex.value < steps.value.length - 1) return 'Weiter'
     return nextDesignSection.value?.nextLabel ?? nextChapter.value?.nextLabel ?? 'Von vorne beginnen'
 })
-const selectedAnswer = computed(() => step.value.question?.options[answers.value[step.value.title]])
-const canMoveForward = computed(() => !step.value.question || selectedAnswer.value?.correct === true)
-const relationLocation = computed(() => locationNames[relationDevice.value.standort_id])
-const isQuery = computed(() => ['from', 'where', 'select', 'challenge'].includes(step.value.view))
+const isQuery = computed(() => ['from', 'where', 'select'].includes(step.value.view))
 const isSelecting = computed(() => step.value.view === 'select')
-const isFiltering = computed(() => ['where', 'challenge'].includes(step.value.view))
-const canProject = computed(() => isSelecting.value || step.value.view === 'challenge')
+const isFiltering = computed(() => step.value.view === 'where')
+const wherePageCountInvalid = computed(() => wherePageCount.value !== ''
+    && (!Number.isSafeInteger(wherePageCount.value) || wherePageCount.value < 0))
+const filterConnector = computed(() => whereConnector.value === 'OR' ? 'OR' : 'AND')
 const resultColumns = computed(() => {
-    if (projection.value === 'all') return deviceColumns
-    if (projection.value === 'names') return [columnsByKey.name]
-    return [columnsByKey.name, columnsByKey.gewicht_g]
+    if (projection.value === 'all') return bookColumns
+    if (projection.value === 'names') return [bookColumnsByKey.titel]
+    return [bookColumnsByKey.titel, bookColumnsByKey.seitenanzahl]
 })
-const selectList = computed(() => resultColumns.value === deviceColumns
+const selectList = computed(() => resultColumns.value === bookColumns
     ? '*' : resultColumns.value.map(column => column.key).join(', '))
-const whereClause = computed(() => {
-    if (!isFiltering.value) return ''
+const filterConditions = computed(() => {
+    if (!isFiltering.value) return []
+
+    const genreName = genre.value
     const conditions = []
-    if (category.value) conditions.push(`kategorie = '${category.value}'`)
-    if (maxWeight.value) conditions.push(`gewicht_g <= ${maxWeight.value}`)
-    return conditions.join(' AND ')
+    if (genreName) {
+        conditions.push({ sql: `genre = '${genreName}'`, matches: book => book.genre === genreName })
+    }
+    if (wherePageCount.value !== '' && !wherePageCountInvalid.value) {
+        const operator = wherePageOperator.value
+        const limit = wherePageCount.value
+        conditions.push({
+            sql: `seitenanzahl ${operator} ${limit}`,
+            matches: book => pageComparisons[operator].matches(book.seitenanzahl, limit),
+        })
+    }
+    return conditions
 })
-const results = computed(() => devices.filter(device =>
-    (!category.value || device.kategorie === category.value) && (!maxWeight.value || device.gewicht_g <= maxWeight.value),
-))
-const matchIds = computed(() => results.value.map(device => device.id))
-const querySolved = computed(() => category.value === 'Ton' && maxWeight.value === 250 && projection.value === 'names')
-const shopJoinCategory = computed(() => step.value.categories ? shopCategoryFilter.value : '')
-const shopJoinResults = computed(() => shopJoinCategory.value
-    ? step.value.rows.filter(product => product.kategorie === shopJoinCategory.value)
+const whereClause = computed(() => filterConditions.value.map(condition => condition.sql).join(` ${filterConnector.value} `))
+const results = computed(() => {
+    const conditions = filterConditions.value
+    if (!conditions.length) return books
+
+    return books.filter(book => filterConnector.value === 'OR'
+        ? conditions.some(condition => condition.matches(book))
+        : conditions.every(condition => condition.matches(book)))
+})
+const matchIds = computed(() => results.value.map(book => book.id))
+const joinGenre = computed(() => step.value.genres ? joinGenreFilter.value : '')
+const joinResults = computed(() => joinGenre.value
+    ? step.value.rows.filter(book => book.genre === joinGenre.value)
     : step.value.rows)
+
+function availabilityLabel(book) {
+    return book.verfuegbar ? 'Ja' : 'Nein'
+}
+
+watch(() => props.locationQuery, (query) => {
+    if (!query) return
+
+    const location = resolveLessonLocation(query)
+    if (location.chapter === chapterIndex.value && location.step === stepIndex.value
+        && (!isDesign.value || location.section === designSectionIndex.value)) return
+
+    showStep(location.chapter, location.step, location.section)
+})
+
+function resolveLessonLocation(query) {
+    const chapter = Math.max(0, chapters.findIndex(item => item.slug === query?.chapter))
+    const section = chapter === 1 ? Math.max(0, designSections.findIndex(item => item.slug === query?.section)) : 0
+    const steps = chapter === 1 ? designSections[section].steps : chapters[chapter].steps
+    const stepSlug = chapters[chapter].slug === 'selektionsabfragen' && query?.step === 'sql-ausprobieren' ? 'where' : query?.step
+    const step = Math.max(0, steps.findIndex(item => item.slug === stepSlug))
+
+    return { chapter, section, step }
+}
 
 function replay() {
     boardReveal.value = true
     animationRun.value++
 }
 
-async function goToStep(chapter, index) {
+function goToStep(chapter, index, section = designSectionIndex.value) {
+    showStep(chapter, index, section)
+    if (!props.locationQuery) return
+
+    const designSection = chapter === 1 ? designSections[section] : null
+    emit('navigate', {
+        chapter: chapters[chapter].slug,
+        section: designSection?.slug,
+        step: (designSection?.steps ?? chapters[chapter].steps)[index].slug,
+    })
+}
+
+async function showStep(chapter, index, section) {
     chapterIndex.value = chapter
+    if (chapter === 1) designSectionIndex.value = section
     stepIndex.value = index
     if (step.value.view === 'structure') concept.value = null
     boardReveal.value = !props.animatePageChanges
@@ -676,8 +781,7 @@ function finishLessonEntrance(lesson) {
 }
 
 function goToDesignSection(section, index = 0) {
-    designSectionIndex.value = section
-    return goToStep(1, index)
+    return goToStep(1, index, section)
 }
 
 function goToChapter(chapter) {
@@ -685,8 +789,6 @@ function goToChapter(chapter) {
 }
 
 function move(direction) {
-    if (direction > 0 && !canMoveForward.value) return
-
     const next = stepIndex.value + direction
     if (next < 0) {
         if (isDesign.value && designSectionIndex.value > 0) {
@@ -696,21 +798,22 @@ function move(direction) {
         const previousIndex = chapterIndex.value - 1
         const previous = chapters[previousIndex]
         if (!previous) return
-        if (previousIndex === 1) return goToDesignSection(designSectionIndex.value, designSections[designSectionIndex.value].steps.length - 1)
+        if (previousIndex === 1) return goToDesignSection(designSections.length - 1, designSections.at(-1).steps.length - 1)
         return goToStep(previousIndex, previous.steps.length - 1)
     }
     if (next < steps.value.length) return goToStep(chapterIndex.value, next)
     if (nextDesignSection.value) return goToDesignSection(designSectionIndex.value + 1)
     if (nextChapter.value) return goToChapter(chapterIndex.value + 1)
 
-    answers.value = {}
     designSectionIndex.value = 0
     searched.value = false
-    relationDevice.value = relationDevices[0]
-    category.value = 'Ton'
-    maxWeight.value = 0
+    relationBook.value = relationBooks[0]
+    genre.value = 'Abenteuer'
+    whereConnector.value = 'AND'
+    wherePageOperator.value = '<='
+    wherePageCount.value = ''
     projection.value = 'details'
-    shopCategoryFilter.value = ''
+    joinGenreFilter.value = ''
     datatypeExample.value = datatypeExamples[0]
     return goToStep(0, 0)
 }
@@ -819,6 +922,20 @@ function move(direction) {
 .lesson-header p { padding-top: 6px; max-width: 66ch; color: var(--muted); }
 .lesson-header p + p { padding-top: 12px; }
 .lesson-header ul { margin: 4px 0 0; padding-inline-start: 1.35em; list-style: disc; color: var(--muted); }
+.where-logic { margin-top: 16px; }
+.where-logic h3 { font-size: 1.05rem; font-weight: 730; }
+.where-logic dl { display: grid; gap: 10px; margin-block: 8px; }
+.where-logic dt { color: var(--accent); font-weight: 750; }
+.where-logic dd, .where-logic > p { color: var(--muted); font-size: .88rem; }
+.where-expression {
+    display: block;
+    margin-top: 4px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    background: #e9f1f8;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
 .lesson--split-cards .lesson-header {
     margin-bottom: 14px;
     padding: clamp(14px, 1.5vw, 22px);
@@ -827,6 +944,9 @@ function move(direction) {
     background: #f5f8fa;
 }
 .lab-board { min-width: 0; border: 1px solid #afc5d2; border-radius: 10px; background: #f4f8fa; container-type: inline-size; }
+.lab-board--plain { border: 0; border-radius: 0; background: transparent; }
+.lab-board--plain > .board-content { padding: 0; }
+.lab-board--plain > .query-controls { padding: 0; margin-bottom: 10px; }
 .board-toolbar {
     display: flex;
     align-items: center;
@@ -839,8 +959,6 @@ function move(direction) {
     color: white;
     font-weight: 750;
 }
-.board-toolbar .quiet-action { color: white; border-color: #7a9cac; background: transparent; }
-.board-toolbar .quiet-action:hover { background: #30566c; }
 .board-content { padding: clamp(9px, 2vw, 17px); }
 @media (prefers-reduced-motion: no-preference) {
     .board-content--reveal { animation: reveal-board 250ms ease-out both; }
@@ -866,11 +984,10 @@ function move(direction) {
     from { opacity: .55; transform: translateY(3px); }
     to { opacity: 1; transform: translateY(0); }
 }
-.control-bar, .answer-options { display: flex; flex-wrap: wrap; gap: 6px; }
-.control-bar { padding: 10px clamp(9px, 2vw, 17px) 0; }
+.control-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px clamp(9px, 2vw, 17px) 0; }
 .query-controls { gap: 7px 12px; }
 .query-controls label { display: grid; gap: 3px; max-width: 100%; font-size: .81rem; font-weight: 700; }
-.query-controls select {
+.query-controls :is(select, input) {
     min-width: 0;
     min-height: 44px;
     padding: 5px 8px;
@@ -880,6 +997,8 @@ function move(direction) {
     background: white;
     color: var(--ink);
 }
+.query-controls input { inline-size: 8rem; }
+.query-input-error { flex-basis: 100%; color: #983a32; font-size: .88rem; }
 .toggle, .primary, .quiet-action {
     max-width: 100%;
     min-height: 44px;
@@ -956,9 +1075,9 @@ function move(direction) {
     gap: 10px 6px;
 }
 .relation-sketch__heading { color: var(--accent); font-weight: 750; overflow-wrap: anywhere; }
-.relation-sketch__heading--devices { grid-column: 1; grid-row: 1; }
-.relation-sketch__heading--locations { grid-column: 3; grid-row: 1; }
-.relation-sketch__device, .relation-sketch__room {
+.relation-sketch__heading--books { grid-column: 1; grid-row: 1; }
+.relation-sketch__heading--genres { grid-column: 3; grid-row: 1; }
+.relation-sketch__book, .relation-sketch__genre {
     min-width: 0;
     height: 100%;
     padding: 8px 10px;
@@ -969,8 +1088,8 @@ function move(direction) {
     font-weight: 650;
     overflow-wrap: anywhere;
 }
-.relation-sketch__device { grid-column: 1; display: flex; align-items: center; }
-.relation-sketch__room {
+.relation-sketch__book { grid-column: 1; display: flex; align-items: center; }
+.relation-sketch__genre {
     grid-column: 3;
     display: flex;
     align-items: center;
@@ -980,8 +1099,8 @@ function move(direction) {
     color: #075454;
     text-align: center;
 }
-.relation-sketch__room--shared { grid-row: 2 / span 2; }
-.relation-sketch__room--studio { grid-row: 4; }
+.relation-sketch__genre--shared { grid-row: 2 / span 2; }
+.relation-sketch__genre--single { grid-row: 4; }
 .relation-sketch__arrow {
     position: relative;
     grid-column: 2;
@@ -1005,6 +1124,7 @@ function move(direction) {
 .type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .comparison-table { width: 100%; }
 .comparison-table :deep(table) { table-layout: fixed; }
+.comparison-table--genres :deep(th:first-child) { width: 3rem; }
 .type-grid .key-note { margin-top: 6px; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
 .type-card, .decimal-stage {
     min-width: 0;
@@ -1038,7 +1158,26 @@ function move(direction) {
 .design-instructions { color: var(--muted); font-size: .88rem; }
 .database-lab .join-instructions { margin-bottom: 10px; }
 .design-instructions .design-instruction-note { margin-top: 6px; }
-.design-field-notes { display: grid; align-content: start; gap: 10px; }
+.lesson--design-intro .lesson-header > p { max-width: none; }
+.design-intro-steps { margin-bottom: 14px; }
+.design-intro-steps h3, .design-reference h3 { color: var(--accent); font-size: 1.05rem; font-weight: 730; line-height: 1.3; }
+.design-intro-steps .design-instructions { margin-top: 10px; gap: 10px; font-size: .95rem; line-height: 1.55; }
+.design-intro-steps, .design-reference {
+    min-width: 0;
+    padding: clamp(14px, 1.5vw, 22px);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #f5f8fa;
+}
+.design-reference { display: flex; flex-direction: column; }
+.design-reference__content { min-width: 0; display: grid; gap: 16px; }
+.design-reference__block { min-width: 0; display: grid; justify-items: start; gap: 9px; }
+.design-reference__block + .design-reference__block { padding-top: 16px; border-top: 1px solid var(--line); }
+.design-reference p, .design-reference dt, .design-reference dd { color: var(--muted); font-size: .95rem; line-height: 1.55; }
+.design-reference code { overflow-wrap: anywhere; }
+.design-reference dl { display: grid; gap: 8px; }
+.design-reference dl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
+.design-reference dd { min-width: 0; overflow-wrap: anywhere; }
 .datatype-example { display: grid; gap: 4px; max-width: 100%; font-weight: 650; }
 .datatype-example select { min-height: 44px; max-width: 100%; padding-inline: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .datatype-settings .sql-code { max-width: 100%; }
@@ -1061,24 +1200,6 @@ function move(direction) {
 .digit-groups p { max-width: 13ch; padding-top: 3px; color: var(--muted); font-size: .76rem; line-height: 1.25; }
 .decimal-separator { align-self: start; font-size: 1.1rem; }
 .decimal-examples { display: grid; gap: 5px; }
-.festival-schema { display: grid; gap: 1px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--line); }
-.festival-schema > div {
-    display: grid;
-    grid-template-columns: minmax(0, .85fr) minmax(0, 1.6fr) minmax(0, 1fr);
-    align-items: start;
-    gap: 4px 12px;
-    padding: 7px 10px;
-    background: white;
-    overflow-wrap: anywhere;
-    font-size: .86rem;
-}
-.festival-schema dt { font-weight: 720; }
-.festival-type { display: inline-block; padding: 2px 5px; border-radius: 3px; background: var(--active); color: #075454; }
-.festival-schema .festival-type-description { margin-top: 4px; color: var(--muted); font-size: .88rem; line-height: 1.4; }
-.festival-value { border-inline-start: 2px solid #b1c9d4; padding-inline-start: 8px; }
-.board-content > .festival-scroll { margin-bottom: 5px; color: var(--muted); font-size: .82rem; }
-.festival-records-table { padding-bottom: 12px; }
-.festival-records-table :deep(tbody td) { padding-block: 10px; }
 .sql-code {
     padding: 9px 11px;
     border-radius: 7px;
@@ -1090,42 +1211,82 @@ function move(direction) {
 }
 .sql-code b { color: #9fe3d6; }
 .query-tables { display: grid; gap: 10px; }
+.selection-preview {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #eaf2f6;
+}
+.selection-preview .query-controls { padding: 0; }
+.selection-preview__output { display: grid; gap: 7px; min-width: 0; }
+.where-reference {
+    margin-top: 14px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    overflow: hidden;
+    background: white;
+}
+.where-reference table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: .87rem; }
+.where-reference caption { padding: 8px 10px; text-align: left; font-weight: 730; }
+.where-reference :is(th, td) { padding: 5px clamp(4px, .7vw, 10px); border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.where-reference thead th { background: #e9f0f4; }
+.where-reference thead th:first-child { width: 23%; }
+.where-reference thead th:nth-child(2) { width: 42%; }
+.where-reference th[scope='rowgroup'] { background: #f5f8fa; color: var(--accent); }
 .sql-code + .query-tables, .scroll-hint + .query-tables { margin-top: 8px; }
 .scroll-hint { display: none; color: var(--muted); padding-top: 6px; font-size: .8rem; }
-.step-question {
-    min-inline-size: 0;
-    margin: 15px 0 0;
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: #f5f8fa;
-}
-.step-question legend { max-width: 100%; padding-inline: 5px; font-size: .93rem; font-weight: 740; }
-.step-question p { padding-top: 4px; color: var(--muted); font-size: .88rem; }
-.step-question p.correct { color: #075950; font-weight: 700; }
-.challenge-status { padding-top: 8px; color: var(--accent); font-weight: 680; }
 .lesson-actions { display: flex; justify-content: space-between; gap: 7px; padding-top: 14px; }
 
 @container lab-lesson (min-width: 1120px) {
-    .lesson--split-cards {
+    .lesson--split-cards, .lesson--example-cards {
         display: grid;
         grid-template-columns: clamp(17rem, 27%, 24rem) minmax(0, 1fr);
         align-items: stretch;
         column-gap: clamp(20px, 2vw, 36px);
     }
     .lesson--split-cards .lesson-header { margin-bottom: 0; }
-    .lesson--split-cards .lesson-actions { grid-column: 1 / -1; }
+    .lesson--split-cards .lesson-actions,
+    .lesson--example-cards .lesson-actions { grid-column: 1 / -1; }
+    .lesson--example-cards .lesson-header {
+        padding: clamp(14px, 1.5vw, 22px);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #f5f8fa;
+    }
+    .lesson--example-cards .lab-board {
+        padding: clamp(9px, 2vw, 17px);
+        border: 1px solid #afc5d2;
+        border-radius: 10px;
+        background: #f4f8fa;
+    }
+    .lesson--example-cards .mapping-stage { grid-template-columns: minmax(0, 17rem) auto minmax(0, 1fr); }
+}
+
+@container lab-lesson (min-width: 900px) {
+    .lesson--design-intro {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+        align-items: stretch;
+        column-gap: clamp(20px, 2vw, 36px);
+    }
+    .lesson--design-intro .design-intro-steps { margin-bottom: 0; }
+    .lesson--design-intro :is(.lesson-header, .lesson-actions) { grid-column: 1 / -1; }
 }
 
 @container (max-width: 650px) {
     .scroll-hint { display: block; }
+}
+@container (max-width: 54rem) {
+    .scroll-hint--wide-table { display: block; }
 }
 @container (min-width: 730px) {
     .split-result { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; }
 }
 @container (max-width: 550px) {
     .mapping-stage, .relation-stage, .type-grid { grid-template-columns: minmax(0, 1fr); }
-    .festival-schema > div { grid-template-columns: minmax(0, 1fr); }
     .relation-arrow, .mapping-arrow { justify-self: center; }
     .relation-arrow strong, .mapping-arrow { transform: rotate(90deg); }
     .relation-cardinality { flex-direction: column; }

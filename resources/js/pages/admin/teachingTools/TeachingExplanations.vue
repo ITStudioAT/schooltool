@@ -37,23 +37,25 @@
             </div>
         </template>
         <template v-else-if="inDatabaseView">
-            <RouterLink v-if="inDatabaseWorkshop" to="/admin/teaching-tools/explanations/databases" class="explanations__back">
+            <RouterLink v-if="inDatabaseWorkshop" :to="labLocation" class="explanations__back">
                 ← Zu den Lernteilen im Datenbank-Labor
             </RouterLink>
             <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <dialog ref="focusDialog" class="database-focus-dialog" aria-labelledby="database-lab-title" @close="handleFocusDialogClose">
+            <dialog ref="focusDialog" class="database-focus-dialog" aria-labelledby="database-lab-title"
+                @cancel.prevent="closeFocusMode" @close="handleFocusDialogClose">
                 <header class="database-focus-toolbar">
                     <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
                         <v-icon icon="mdi-fullscreen-exit" size="20" aria-hidden="true" />Fokusmodus beenden
                     </button>
                 </header>
             </dialog>
-            <Teleport :to="focusDialog" :disabled="!focusModeOpen">
+            <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
                 <KeepAlive>
                     <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
                         :v4="v4"
                         :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
-                        :pilot-available="admin.config?.database_lab_pilot_available === true" />
+                        :pilot-available="admin.config?.database_lab_pilot_available === true"
+                        :location-query="labLocationQuery" :workshop-location="workshopLocation" @navigate="navigateLab" />
                 </KeepAlive>
             </Teleport>
             <template v-if="inDatabaseWorkshop">
@@ -68,7 +70,8 @@
             <v-card class="explanation-student-preview">
                 <header class="explanation-preview-toolbar"><span>Schüleransicht</span><button type="button" class="explanation-action" aria-label="Erklärung schließen" title="Erklärung schließen" @click="previewOpened = false"><v-icon icon="mdi-close" size="22" aria-hidden="true" />Vorschau beenden</button></header>
                 <div class="explanation-preview-content">
-                    <component :is="teachingExplanationComponent(previewKey)" v-if="previewOpened" :key="previewKey" v-bind="previewProps" />
+                    <component :is="teachingExplanationComponent(previewKey)" v-if="previewOpened" :key="previewKey"
+                        v-bind="previewProps" @navigate="navigateLabPreview" />
                 </div>
             </v-card>
         </v-dialog>
@@ -106,7 +109,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -117,6 +120,7 @@ const props = defineProps({ category: { type: String, default: null }, explanati
 const admin = useAdminStore()
 const router = useRouter()
 const route = useRoute()
+const labPath = '/admin/teaching-tools/explanations/databases'
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
 const inDatabaseWorkshop = computed(() => props.category === 'database-workshop')
 const inDatabaseView = computed(() => props.category === 'databases' || inDatabaseWorkshop.value)
@@ -129,53 +133,82 @@ const previewKey = computed(() => {
     if (inDatabaseWorkshop.value) return 'database-workshop'
     return inDatabaseView.value ? 'database-fundamentals' : null
 })
+const labLocationQuery = computed(() => ({
+    chapter: route.query.chapter,
+    section: route.query.section,
+    step: route.query.step,
+}))
+const previewLocationQuery = computed(() => ({
+    chapter: route.query.previewChapter,
+    section: route.query.previewSection,
+    step: route.query.previewStep,
+}))
+const labLocation = computed(() => labDestination(labPath))
+const workshopLocation = computed(() => labDestination(`${labPath}/workshop`))
 const previewProps = computed(() => previewKey.value === 'database-fundamentals'
-    ? { standalone: true }
+    ? { standalone: true, locationQuery: previewLocationQuery.value }
     : currentExplanation.value?.previewProps ?? {})
 const previewOpened = computed({
     get: () => Boolean(previewKey.value) && route.query.preview === '1',
     set(opened) {
-        const query = { ...route.query }
-        if (opened) query.preview = '1'
-        else delete query.preview
-        void router.push({ query, hash: route.hash })
+        const query = inDatabaseView.value ? labDestination(route.path).query : { ...route.query }
+        query.preview = opened ? '1' : undefined
+        pushQuery(query)
     },
 })
 const focusModeAvailable = computed(() => props.v4 && props.category === 'databases'
     && !previewOpened.value && !currentExplanation.value)
-const focusModeOpen = ref(false)
+const focusModeOpen = computed(() => focusModeAvailable.value && route.query.focus === '1')
 const focusDialog = ref(null)
 const focusEntryButton = ref(null)
 const focusExitButton = ref(null)
 
+function labDestination(path) {
+    const query = { ...route.query }
+    for (const key of ['focus', 'preview', 'previewChapter', 'previewSection', 'previewStep']) {
+        delete query[key]
+    }
+
+    return { path, query, hash: route.hash }
+}
+
+function pushQuery(query) {
+    void router.push({ query, hash: route.hash })
+}
+
+function navigateLab(location) {
+    pushQuery({ ...route.query, ...location })
+}
+
+function navigateLabPreview({ chapter, section, step }) {
+    if (previewKey.value !== 'database-fundamentals') return
+
+    pushQuery({ ...route.query, previewChapter: chapter, previewSection: section, previewStep: step })
+}
+
 function openFocusMode() {
     if (!focusModeAvailable.value || focusModeOpen.value) return
-    focusModeOpen.value = true
-    void nextTick(() => {
-        const dialog = focusDialog.value
-        if (!focusModeOpen.value || !dialog || dialog.open) return
-        dialog.showModal()
-        focusExitButton.value?.focus()
-    })
+    pushQuery({ ...route.query, focus: '1' })
 }
 
 function closeFocusMode() {
-    const dialog = focusDialog.value
-    if (!focusModeOpen.value && !dialog?.open) return
-    if (dialog?.open) dialog.close()
-    else handleFocusDialogClose()
+    if (!focusModeOpen.value) return
+    pushQuery({ ...route.query, focus: undefined })
 }
 
 function handleFocusDialogClose() {
-    focusModeOpen.value = false
-    void nextTick(() => {
-        if (!focusModeOpen.value) focusEntryButton.value?.focus()
-    })
+    if (focusDialog.value && !focusDialog.value.open) closeFocusMode()
 }
 
-watch([focusModeAvailable, previewOpened], ([available, preview]) => {
-    if (focusModeOpen.value && (!available || preview)) closeFocusMode()
-})
+watch([focusModeOpen, focusDialog], ([open, dialog], [wasOpen]) => {
+    if (open && dialog && !dialog.open) {
+        dialog.showModal()
+        focusExitButton.value?.focus()
+    } else if (!open) {
+        if (dialog?.open) dialog.close()
+        if (wasOpen) focusEntryButton.value?.focus()
+    }
+}, { flush: 'post' })
 
 onBeforeUnmount(() => {
     if (focusDialog.value?.open) focusDialog.value.close()

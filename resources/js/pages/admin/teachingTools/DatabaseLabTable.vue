@@ -19,7 +19,8 @@
                 }">
                     <td v-for="column in columns" :key="column.key" :class="{
                         'marked-axis': highlight.column === column.key && !highlight.row,
-                        'marked-field': highlight.column === column.key && highlight.row === row.id,
+                        'marked-field': (highlight.column === column.key && highlight.row === row.id)
+                            || highlight.cells?.[row.id]?.includes(column.key),
                     }">{{ row[column.key] }}</td>
                     <td v-if="matchIds" class="match-cell">
                         <span v-if="matchIds.includes(row.id)" role="img" aria-label="Treffer">✓</span>
@@ -72,12 +73,22 @@ th {
 td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 tr:last-child td { border-bottom: 0; }
 .wide-table :is(th, td) { white-space: nowrap; padding-inline: 9px; }
-.matched-row td, .marked-row td { background: #e4f3ef; }
+.matched-row td { background: #cbeae3; color: #134b43; font-weight: 700; }
+.marked-row td { background: #e4f3ef; }
 .marked-row td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .marked-axis { background: #dfedf9; color: #224b70; }
 td.marked-field { background: #fff0cd; color: #6b4004; box-shadow: inset 0 0 0 2px #ac761a; font-weight: 800; }
 .match-cell { width: 1%; text-align: center; white-space: nowrap; overflow-wrap: normal; }
 .match-cell span { font-weight: 800; }
-.matched-row .match-cell { color: #075950; }
+.matched-row .match-cell span {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.375rem;
+    block-size: 1.375rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: white;
+    line-height: 1;
+}
 .empty-result { color: #4b6172; }
 </style>

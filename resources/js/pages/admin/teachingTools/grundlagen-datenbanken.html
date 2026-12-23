@@ -27,7 +27,13 @@
         .diagram .device, .diagram .room { border: .7pt solid #cddbe4; }
         .diagram .room { background: #e0f3f0; font-weight: bold; }
         .arrow { width: 20%; text-align: center; color: #006b70; font: bold 13pt/1 "DejaVu Sans", sans-serif; }
-        .rdbms { margin-top: 5pt; }
+        .relation-example { margin-top: 5pt; }
+        .stand { margin-top: 4pt; color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .legal-notes { margin-top: 8pt; page-break-inside: avoid; color: #4a6374; }
+        .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
+        .legal-notes a { color: #006b70; text-decoration: underline; }
+        .nowrap { white-space: nowrap; }
+        .page-break { break-before: page; page-break-before: always; }
         .footer { margin-top: 9pt; padding-top: 5pt; border-top: .7pt solid #cddbe4; color: #4a6374; font-size: 8.5pt; }
     </style>
 </head>
@@ -35,54 +41,62 @@
     <header class="hero">
         <p class="course">Schooltool · Datenbank-Labor</p>
         <h1>Grundlagen von Datenbanken</h1>
-        <p class="lede">Ein Merkblatt am Beispiel eines Geräteverleihs</p>
+        <p class="lede">Ein Merkblatt am Beispiel einer Bibliothek</p>
     </header>
+    <p class="stand">Stand: 23.12.2026, 15:22:53 Uhr</p>
 
     <section>
         <h2><span class="number">1</span>Was ist eine Datenbank?</h2>
         <p>Eine Datenbank verwaltet zusammengehörige Daten. Das heißt: Man kann Daten hinzufügen, suchen, ändern und löschen.</p>
-        <p class="example">Ein Geschäft speichert beispielsweise seine Kundendaten in einer Tabelle und seine Artikeldaten in einer anderen Tabelle.</p>
+        <p class="example">Eine Bibliothek speichert beispielsweise ihre Bücher in der Tabelle <code>buecher</code> und ihre Genres in einer eigenen Tabelle <code>genres</code>.</p>
     </section>
 
     <section>
         <h2><span class="number">2</span>Tabelle, Datensatz, Spalte und Feld</h2>
-        <p>Eine <strong>Tabelle</strong> ordnet Daten zu einem Thema in Zeilen und Spalten.</p>
+        <p>Eine <strong>Tabelle</strong> ordnet Daten zu einem Thema in Zeilen und Spalten. Der Bestand der Bibliothek steht in der Tabelle <code>buecher</code>:</p>
         <table class="inventory">
             <thead>
-                <tr><th scope="col">ID</th><th scope="col">Artikelnummer</th><th scope="col">Gerät</th><th scope="col">Gewicht</th><th scope="col">Standort</th></tr>
+                <tr><th scope="col">ID</th><th scope="col">Exemplarnummer</th><th scope="col">Titel</th><th scope="col">Genre</th><th scope="col">Seiten</th><th scope="col">Verfügbar</th></tr>
             </thead>
             <tbody>
-                <tr><td>101</td><td>AV-0241</td><td>Kompaktkamera</td><td>390 g</td><td>Medienraum</td></tr>
-                <tr><td>102</td><td>AV-0242</td><td>Handmikrofon</td><td class="marked">280 g</td><td>Medienraum</td></tr>
-                <tr><td>103</td><td>AV-0260</td><td>Handmikrofon</td><td>620 g</td><td>Studio</td></tr>
+                <tr><td>1</td><td>B-0001</td><td>Spuren im Wald</td><td>Krimi</td><td>160</td><td>Ja</td></tr>
+                <tr><td>2</td><td>B-0002</td><td>Das Rätsel am See</td><td>Krimi</td><td>192</td><td class="marked">Nein</td></tr>
+                <tr><td>3</td><td>B-0003</td><td>Der geheime Garten</td><td>Abenteuer</td><td>224</td><td>Ja</td></tr>
+                <tr><td>4</td><td>B-0004</td><td>Die Insel der Entdecker</td><td>Abenteuer</td><td>312</td><td>Ja</td></tr>
+                <tr><td>5</td><td>B-0005</td><td>Sterne über der Stadt</td><td>Roman</td><td>288</td><td>Nein</td></tr>
             </tbody>
         </table>
         <div class="terms">
-            <p><strong>Datensatz:</strong> Eine Zeile mit allen Angaben zu einem Gerät, etwa zu Gerät 102.</p>
-            <p><strong>Spalte:</strong> Dieselbe Art von Angabe für jedes Gerät, zum Beispiel das Gewicht.</p>
-            <p><strong>Feld:</strong> Eine einzelne Zelle. Gerät 102 wiegt laut markiertem Feld 280 g.</p>
+            <p><strong>Datensatz:</strong> Eine Zeile mit allen Angaben zu einem Exemplar, etwa zur Zeile mit der ID 2.</p>
+            <p><strong>Spalte:</strong> Dieselbe Art von Angabe für jedes Buch, zum Beispiel die Seitenzahl.</p>
+            <p><strong>Feld:</strong> Eine einzelne Zelle. Im markierten Feld steht „Nein“: Exemplar B-0002 (ID 2) ist nicht verfügbar.</p>
         </div>
     </section>
 
-    <section>
+    <section class="page-break">
         <h2><span class="number">3</span>Was ist ein Primärschlüssel?</h2>
-        <p>Ein Primärschlüssel identifiziert einen Datensatz eindeutig. Die beiden Handmikrofone haben denselben Namen, aber unterschiedliche IDs: 102 und 103.</p>
-        <p class="example">Auch eine eindeutige, unveränderliche Artikelnummer ist geeignet. Eine interne ID ist praktisch, weil sie gleich bleibt, selbst wenn sich die Artikelnummer ändert.</p>
+        <p>Ein Primärschlüssel identifiziert einen Datensatz eindeutig. „Spuren im Wald“ und „Das Rätsel am See“ sind beide Krimis, haben aber unterschiedliche Seitenzahlen (160 und 192) und unterschiedliche IDs: 1 und 2.</p>
+        <p class="example">Auch eine eindeutige, unveränderliche Exemplarnummer wie B-0001 oder B-0002 ist geeignet. Eine interne ID ist praktisch, weil sie gleich bleibt, selbst wenn sich die Exemplarnummer ändert.</p>
     </section>
 
     <section>
         <h2><span class="number">4</span>Wie hängen Tabellen zusammen?</h2>
-        <p>Eine <strong>Relation</strong> ist in einer relationalen Datenbank eine Tabelle. Eine <strong>Beziehung</strong> zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören.</p>
+        <p>Das <strong>relationale Datenbankmodell (RDBM)</strong> beschreibt, wie Daten in Tabellen mit Zeilen und Spalten organisiert und miteinander verknüpft werden.</p>
         <table class="diagram">
-            <thead><tr><th scope="col">Tabelle: Geräte</th><th></th><th scope="col">Tabelle: Standorte</th></tr></thead>
+            <thead><tr><th scope="col">Tabelle: buecher</th><th></th><th scope="col">Tabelle: genres</th></tr></thead>
             <tbody>
-                <tr><td class="device">Kompaktkamera</td><td class="arrow">→</td><td class="room" rowspan="2">Medienraum</td></tr>
-                <tr><td class="device">Handmikrofon</td><td class="arrow">→</td></tr>
-                <tr><td class="device">Audio-Recorder</td><td class="arrow">→</td><td class="room">Studio</td></tr>
+                <tr><td class="device">Buch 3: Der geheime Garten</td><td class="arrow">→</td><td class="room" rowspan="2">Abenteuer</td></tr>
+                <tr><td class="device">Buch 4: Die Insel der Entdecker</td><td class="arrow">→</td></tr>
+                <tr><td class="device">Buch 5: Sterne über der Stadt</td><td class="arrow">→</td><td class="room">Roman</td></tr>
             </tbody>
         </table>
-        <p class="rdbms">Ein <strong>relationales Datenbankmanagementsystem (RDBMS)</strong> ist die Software, die Tabellen verwaltet und zusammengehörige Informationen aus mehreren Tabellen abrufen lässt.</p>
+        <p class="relation-example">Eine Beziehung zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören. In der normalisierten Variante verweist der Fremdschlüssel <code>buecher.genre_id</code> mit identischen Werten auf den Primärschlüssel <code>genres.id</code>: Bücher 3 und 4 haben den <code>genre_id</code>-Wert 1 und gehören zu Abenteuer, Buch 5 hat den <code>genre_id</code>-Wert 3 und gehört zu Roman. In <code>genres</code> stehen 1 Abenteuer, 2 Krimi und 3 Roman.</p>
     </section>
+
+    <div class="legal-notes">
+        <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+        <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+    </div>
 
     <p class="footer">Datenbank-Labor · 4 Grundlagen auf einen Blick</p>
 </body>

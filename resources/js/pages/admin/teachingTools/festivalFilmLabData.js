@@ -52,22 +52,3 @@ export const films = [
         eingereicht_am: '2026-05-08 08:42:11', untertitel_sprachen: ['de'], vorschaubild: 'PNG-Bild · 19 KB',
     },
 ]
-
-export const festivalFilms = films.map(film => Object.fromEntries(
-    Object.entries(film).map(([field, value]) => [field, formatValue(value)]),
-))
-
-export const festivalSteps = [
-    { view: 'festival-draft', title: 'Filme für ein Schulkino-Festival', tab: 'Einreichungen',
-        summary: 'Jede Zeile enthält einen eingereichten Film. Beim Einfügen vergibt die Datenbank die id automatisch.' },
-    { view: 'festival-schema', title: '18 Felder und ihre Datentypen', tab: 'Schema und Typen',
-        summary: 'Das Schema legt fest, welche Werte in jede Spalte passen. Die Beispiele stammen aus dem Film „Nach dem Gong“.' },
-    { view: 'festival-records', title: 'Die eingereichten Filme', tab: 'Befüllte Filmtabelle',
-        summary: 'NULL kennzeichnet einen noch offenen Termin. Beim BLOB siehst du einen Hinweis auf die gespeicherte Bilddatei.' },
-]
-
-function formatValue(value) {
-    if (value === null) return 'NULL'
-    if (Array.isArray(value)) return JSON.stringify(value)
-    return value
-}
