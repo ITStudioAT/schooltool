@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.31
+
+- Aktualisiert die Tabellenbibliothek OpenSpout auf die Sicherheitsversion 5.16.1. Dieser Patch enthält auch die Änderungen aus 3.58.30.
+
 ## 3.58.30
 
 - Das Datenbank-Labor erklärt Tabellenentwurf, Datentypen, Abfragen und Beziehungen durchgehend am selben Bücherbestand. Das PDF-Merkblatt verwendet dasselbe Beispiel.
