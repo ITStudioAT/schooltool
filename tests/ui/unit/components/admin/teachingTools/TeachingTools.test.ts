@@ -8,6 +8,7 @@ import { roomPlanPracticalScore, roomPlanTaskSteps } from '@/pages/admin/teachin
 import { formatPoints } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { teachingExplanationCategories, teachingExplanations } from '@/helpers/teachingExplanations'
 import DatabaseWorkshop from '@/pages/admin/teachingTools/DatabaseWorkshop.vue'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 
 vi.mock('@/pages/admin/teachingTools/MultipleChoiceWorkspace.vue', () => ({
     default: { template: '<div data-test="mc-workspace">Vorhandener MC-Workflow</div>' },
@@ -1498,10 +1499,22 @@ describe('Teaching tools navigation', () => {
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
         expect(button('Zurück').attributes()).toHaveProperty('disabled')
-        expect(lab.get('table').findAll('th').map(cell => cell.text())).toEqual(['ID', 'Gerät', 'Standort'])
+        expect(lab.get('table caption').text()).toBe('Artikeldaten · Ausschnitt aus dem Gerätebestand')
+        const firstTable = lab.get('table')
+        const firstTableHeadings = firstTable.findAll('th').map(cell => cell.text())
+        const firstTableRows = firstTable.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(firstTableHeadings).toEqual(
+            tileNavigation
+                ? ['ID', 'Artikelnummer', 'Gerät', 'Kategorie', 'Standort']
+                : ['ID', 'Gerät', 'Inventarnummer', 'Kategorie', 'Standort'],
+        )
         expect(lab.find('.marked-row').exists()).toBe(false)
         await button('Gerät 102 suchen').trigger('click')
-        expect(lab.get('.marked-row').findAll('td').map(cell => cell.text())).toEqual(['102', 'Handmikrofon', 'Medienraum'])
+        expect(lab.get('.marked-row').findAll('td').map(cell => cell.text())).toEqual(
+            tileNavigation
+                ? ['102', 'AV-0242', 'Handmikrofon', 'Ton', 'Medienraum']
+                : ['102', 'Handmikrofon', 'AV-0242', 'Ton', 'Medienraum'],
+        )
         expect(lab.get('.marked-field').text()).toBe('Medienraum')
         expect(lab.get('[role="status"]').text()).toContain('Standort: Medienraum')
         await button('Weiter').trigger('click')
@@ -1511,17 +1524,34 @@ describe('Teaching tools navigation', () => {
         await button('Datensatz').trigger('click')
         expect(lab.get('[aria-label="Tabellenbegriffe"] button[aria-pressed="true"]').text()).toBe('Datensatz')
         expect(lab.get('tr.marked-row').text()).toContain('Handmikrofon')
+        const explanation = () => lab.get(tileNavigation ? 'header [role="status"]' : '.lab-board [role="status"]').text()
+        expect(explanation()).toContain(tileNavigation ? 'Handmikrofons mit der ID 102' : 'allen Angaben zu einem Gerät')
         await button('Spalte').trigger('click')
         expect(lab.get('th.marked-axis').text()).toBe('gewicht_g')
         await button('Feld').trigger('click')
         expect(lab.get('td.marked-field').text()).toBe('280')
+        expect(explanation()).toContain(tileNavigation ? '280 Gramm' : 'Der Feldwert ist hier 280')
         await button('Weiter').trigger('click')
         expect(button('Weiter').attributes()).toHaveProperty('disabled')
         expect(lab.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
-        const compositeKeyExample = lab.findAll('table').find(table => table.get('caption').text().startsWith('ausleihposition'))!
-        expect(compositeKeyExample.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
-            ['17', '102'], ['17', '103'], ['18', '102'],
-        ])
+        const keyTable = lab.findAll('table')[0]
+        const keyTableRows = keyTable.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(keyTable.findAll('th').map(cell => cell.text())).toEqual(
+            tileNavigation ? firstTableHeadings : ['id', 'name'],
+        )
+        expect(keyTableRows).toEqual(
+            tileNavigation ? firstTableRows : [['102', 'Handmikrofon'], ['103', 'Handmikrofon']],
+        )
+        expect(keyTable.findAll('th.marked-axis').map(cell => cell.text())).toEqual([tileNavigation ? 'ID' : 'id'])
+        expect(keyTable.findAll('td.marked-axis').map(cell => cell.text())).toEqual(keyTableRows.map(row => row[0]))
+        if (tileNavigation) {
+            expect(lab.findAll('table')).toHaveLength(1)
+        } else {
+            const compositeKeyExample = lab.findAll('table').find(table => table.get('caption').text().startsWith('ausleihposition'))!
+            expect(compositeKeyExample.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+                ['17', '102'], ['17', '103'], ['18', '102'],
+            ])
+        }
         await button('Zurück').trigger('click')
         expect(lab.find('[aria-label="Tabellenbegriffe"] button[aria-pressed="true"]').exists()).toBe(false)
         await button('Weiter').trigger('click')
@@ -1531,16 +1561,50 @@ describe('Teaching tools navigation', () => {
         await button('id').trigger('click')
         await button('Weiter').trigger('click')
         expect(lab.get('h2').text()).toBe('Wie hängen Tabellen zusammen?')
-        expect(lab.findAll('table')[0].findAll('th').map(cell => cell.text())).toEqual(['id', 'name', 'standort_id'])
-        expect(lab.get('[role="status"]').text()).toContain('Medienraum')
-        await button('Gerät 103').trigger('click')
-        expect(lab.get('[role="status"]').text()).toContain('Studio')
-        expect(lab.findAll('td.marked-field').map(cell => cell.text())).toEqual(['2', '2'])
+        if (tileNavigation) {
+            const lessonSection = lab.get('.lesson')
+            expect(lessonSection.classes()).toContain('lesson--split-cards')
+            expect(lessonSection.text()).toContain('Eine Relation ist in einer relationalen Datenbank eine Tabelle.')
+            expect(lessonSection.text()).toContain('relationales Datenbankmanagementsystem (RDBMS)')
+            expect(lessonSection.text()).toContain('zusammengehörige Informationen aus mehreren Tabellen abrufen lässt')
+            expect(lessonSection.text()).not.toContain('Primärschlüssel')
+            expect(lessonSection.text()).not.toContain('Fremdschlüssel')
+            expect(lessonSection.text()).not.toContain('standort_id')
+            expect(lab.findAll('table')).toHaveLength(0)
+            expect(lab.find('[aria-label="Gerät für die Beziehung wählen"]').exists()).toBe(false)
+            expect(button('Wiederholen')).toBeUndefined()
+            const sketch = lessonSection.get('figure')
+            const visualGrid = sketch.get('[aria-hidden="true"]')
+            expect(visualGrid.text()).toContain('Tabelle: Geräte')
+            expect(visualGrid.text()).toContain('Tabelle: Standorte')
+            expect(visualGrid.text()).toContain('Kompaktkamera')
+            expect(visualGrid.text()).toContain('Handmikrofon')
+            expect(visualGrid.text()).toContain('Audio-Recorder')
+            expect(visualGrid.text()).toContain('Medienraum')
+            expect(visualGrid.text()).toContain('Studio')
+            expect(sketch.text()).not.toContain('101')
+            expect(sketch.text()).not.toContain('102')
+            expect(sketch.text()).not.toContain('104')
+            expect(sketch.get('figcaption').text()).toBe(
+                'Kompaktkamera und Handmikrofon stehen beide im Medienraum, der Audio-Recorder steht im Studio.',
+            )
+        } else {
+            expect(lab.findAll('table')[0].findAll('th').map(cell => cell.text())).toEqual(['id', 'name', 'standort_id'])
+            expect(lab.get('[role="status"]').text()).toContain('Medienraum')
+            await button('Gerät 103').trigger('click')
+            expect(lab.get('[role="status"]').text()).toContain('Studio')
+            expect(lab.findAll('td.marked-field').map(cell => cell.text())).toEqual(['2', '2'])
+        }
         await button('Zum Tabellenentwurf').trigger('click')
         expect(lab.get('h2').text()).toBe('Wie entwirft man eine Tabelle?')
         await button('Zurück').trigger('click')
-        await button('Wiederholen').trigger('click')
-        expect(button('Gerät 103').attributes('aria-pressed')).toBe('true')
+        expect(lab.get('h2').text()).toBe('Wie hängen Tabellen zusammen?')
+        if (tileNavigation) {
+            expect(lab.get('figcaption').text()).toContain('Medienraum')
+        } else {
+            await button('Wiederholen').trigger('click')
+            expect(button('Gerät 103').attributes('aria-pressed')).toBe('true')
+        }
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
@@ -1590,6 +1654,126 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.fullPath).toBe(path)
         expect(wrapper.get('#database-lab-step').text()).toBe(previousLesson)
         expect(wrapper.get('.database-lab a[href*="/workshop"]').exists()).toBe(true)
+    })
+
+    const focusModeEntry = (wrapper) => wrapper.get('.explanation-tools').findAll('button')
+        .find(button => button.text().trim() === 'Fokusmodus')
+
+    it('offers the database focus mode only in the V4 lab view, not in classic, workshop or student preview', async () => {
+        const classic = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', 42, ['teacher'], false)
+        expect(focusModeEntry(classic.wrapper)).toBeUndefined()
+        expect((classic.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+
+        const workshop = await renderTools('/admin/teaching-tools/explanations/databases/workshop', 'mailpit', 42, ['teacher'], true)
+        expect(focusModeEntry(workshop.wrapper)).toBeUndefined()
+        expect((workshop.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+
+        const studentPreview = await renderTools('/admin/teaching-tools/explanations/databases?preview=1', 'mailpit', 42, ['teacher'], true)
+        expect(focusModeEntry(studentPreview.wrapper)).toBeUndefined()
+        expect((studentPreview.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        expect(studentPreview.wrapper.find('dialog[open]').exists()).toBe(false)
+
+        const v4Lab = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', 42, ['teacher'], true)
+        const entry = focusModeEntry(v4Lab.wrapper)
+        expect(entry).toBeDefined()
+        expect(entry!.attributes('aria-haspopup')).toBe('dialog')
+        expect((v4Lab.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+    })
+
+    it('opens and closes V4 focus mode natively without losing lab progress or changing the route', async () => {
+        const path = '/admin/teaching-tools/explanations/databases?quelle=kurs#labor'
+        const { wrapper, router } = await renderTools(path, 'mailpit', 42, ['teacher'], true)
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const labElement = lab.element
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        await button('Gerät 102 suchen').trigger('click')
+        await button('Weiter').trigger('click')
+        await button('Datensatz').trigger('click')
+        const lessonTitle = lab.get('#database-lab-step').text()
+        expect(lab.find('tr.marked-row').exists()).toBe(true)
+
+        const entry = focusModeEntry(wrapper)!
+        await entry.trigger('click')
+        await flushPromises()
+
+        const dialogWrapper = wrapper.get('dialog')
+        const dialogElement = dialogWrapper.element as HTMLDialogElement
+        expect(dialogElement.open).toBe(true)
+        expect(dialogElement.getAttribute('aria-labelledby')).toBe('database-lab-title')
+        expect(router.currentRoute.value.fullPath).toBe(path)
+        expect(dialogElement.contains(labElement)).toBe(true)
+        expect(wrapper.findAll('article[aria-labelledby="database-lab-title"]')).toHaveLength(1)
+        expect(wrapper.findAll('#database-lab-title')).toHaveLength(1)
+        expect(new DOMWrapper(dialogElement).get('#database-lab-step').text()).toBe(lessonTitle)
+        expect(new DOMWrapper(dialogElement).find('tr.marked-row').exists()).toBe(true)
+
+        const exitButton = dialogWrapper.findAll('button').find(button => button.text().trim() === 'Fokusmodus beenden')!
+        expect(exitButton).toBeDefined()
+        expect(document.activeElement).toBe(exitButton.element)
+
+        await exitButton.trigger('click')
+        await flushPromises()
+        expect(dialogElement.open).toBe(false)
+        expect(dialogElement.contains(labElement)).toBe(false)
+        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').element).toBe(labElement)
+        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
+        expect(wrapper.find('tr.marked-row').exists()).toBe(true)
+        expect(document.activeElement).toBe(entry.element)
+
+        await entry.trigger('click')
+        await flushPromises()
+        expect(dialogElement.open).toBe(true)
+        dialogElement.dispatchEvent(new Event('cancel', { cancelable: true }))
+        dialogElement.close()
+        await flushPromises()
+        expect(dialogElement.open).toBe(false)
+        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').element).toBe(labElement)
+        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
+        expect(document.activeElement).toBe(entry.element)
+        expect(router.currentRoute.value.fullPath).toBe(path)
+    })
+
+    it('closes focus mode without modal leftovers on workshop navigation, student preview or V4 off', async () => {
+        const labPath = '/admin/teaching-tools/explanations/databases'
+        const { wrapper, router } = await renderTools(labPath, 'mailpit', 42, ['teacher'], true)
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        const lessonTitle = lab.get('#database-lab-step').text()
+
+        await focusModeEntry(wrapper)!.trigger('click')
+        await flushPromises()
+        const dialogElement = wrapper.get('dialog').element as HTMLDialogElement
+        expect(dialogElement.open).toBe(true)
+
+        await new DOMWrapper(dialogElement).get(`a[href="${labPath}/workshop"]`).trigger('click')
+        await flushPromises()
+        await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
+        expect(dialogElement.open).toBe(false)
+        expect(document.querySelector('dialog[open]')).toBeNull()
+        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').isVisible()).toBe(false)
+
+        await router.push(labPath)
+        await flushPromises()
+        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').isVisible()).toBe(true)
+        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
+
+        await focusModeEntry(wrapper)!.trigger('click')
+        await flushPromises()
+        expect(dialogElement.open).toBe(true)
+        await router.push({ query: { preview: '1' } })
+        await flushPromises()
+        expect(dialogElement.open).toBe(false)
+        expect(wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG')
+
+        await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
+        await flushPromises()
+        await focusModeEntry(wrapper)!.trigger('click')
+        await flushPromises()
+        expect(dialogElement.open).toBe(true)
+        useAdminStore().config.admin_tile_navigation_enabled = false
+        await flushPromises()
+        expect(dialogElement.open).toBe(false)
+        expect(focusModeEntry(wrapper)).toBeUndefined()
     })
 
     it('opens the SQL workshop preview with a workspace separate from the teacher account', async () => {

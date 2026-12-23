@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.29
+
+- Das Datenbank-Labor in Admin V4 hat einen Fokusmodus, der den Browserbereich für die Erklärung nutzt und die Schooltool-Menüs ausblendet. Beim Beenden bleibt der aktuelle Lernschritt erhalten.
+- Die Datenbank-Grundlagen zeigen Erklärung und Beispieltabelle auf breiten Flächen nebeneinander. Eine Pfeilskizze erklärt Beziehungen zwischen Tabellen; alle vier Grundlagen-Schritte gibt es auch als PDF-Merkblatt.
+
 ## 3.58.28
 
 - Aktualisiert Axios auf 1.23.0 und es-toolkit auf 1.54.0. Dieser Sicherheitspatch enthält die Änderungen aus 3.58.26 und 3.58.27.

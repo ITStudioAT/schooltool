@@ -7,6 +7,9 @@
             <TeachingExplanationAccess v-if="currentExplanation || currentCategory || inDatabaseWorkshop"
                 :key="currentExplanation?.key ?? category" :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
                 :category="currentCategory?.title" />
+            <button v-if="focusModeAvailable" ref="focusEntryButton" type="button" class="explanation-action" aria-haspopup="dialog" @click="openFocusMode">
+                <v-icon icon="mdi-fullscreen" size="20" aria-hidden="true" />Fokusmodus
+            </button>
         </div>
         <template v-if="currentExplanation">
             <div class="explanation-detail">
@@ -38,11 +41,21 @@
                 ← Zu den Lernteilen im Datenbank-Labor
             </RouterLink>
             <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <KeepAlive>
-                <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
-                    :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
-                    :pilot-available="admin.config?.database_lab_pilot_available === true" />
-            </KeepAlive>
+            <dialog ref="focusDialog" class="database-focus-dialog" aria-labelledby="database-lab-title" @close="handleFocusDialogClose">
+                <header class="database-focus-toolbar">
+                    <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
+                        <v-icon icon="mdi-fullscreen-exit" size="20" aria-hidden="true" />Fokusmodus beenden
+                    </button>
+                </header>
+            </dialog>
+            <Teleport :to="focusDialog" :disabled="!focusModeOpen">
+                <KeepAlive>
+                    <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
+                        :v4="v4"
+                        :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
+                        :pilot-available="admin.config?.database_lab_pilot_available === true" />
+                </KeepAlive>
+            </Teleport>
             <template v-if="inDatabaseWorkshop">
                 <KeepAlive :max="1">
                     <component :is="teachingExplanationComponent('database-workshop')" v-if="!previewOpened && admin.config?.user?.id"
@@ -93,7 +106,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -127,6 +140,45 @@ const previewOpened = computed({
         else delete query.preview
         void router.push({ query, hash: route.hash })
     },
+})
+const focusModeAvailable = computed(() => props.v4 && props.category === 'databases'
+    && !previewOpened.value && !currentExplanation.value)
+const focusModeOpen = ref(false)
+const focusDialog = ref(null)
+const focusEntryButton = ref(null)
+const focusExitButton = ref(null)
+
+function openFocusMode() {
+    if (!focusModeAvailable.value || focusModeOpen.value) return
+    focusModeOpen.value = true
+    void nextTick(() => {
+        const dialog = focusDialog.value
+        if (!focusModeOpen.value || !dialog || dialog.open) return
+        dialog.showModal()
+        focusExitButton.value?.focus()
+    })
+}
+
+function closeFocusMode() {
+    const dialog = focusDialog.value
+    if (!focusModeOpen.value && !dialog?.open) return
+    if (dialog?.open) dialog.close()
+    else handleFocusDialogClose()
+}
+
+function handleFocusDialogClose() {
+    focusModeOpen.value = false
+    void nextTick(() => {
+        if (!focusModeOpen.value) focusEntryButton.value?.focus()
+    })
+}
+
+watch([focusModeAvailable, previewOpened], ([available, preview]) => {
+    if (focusModeOpen.value && (!available || preview)) closeFocusMode()
+})
+
+onBeforeUnmount(() => {
+    if (focusDialog.value?.open) focusDialog.value.close()
 })
 </script>
 
@@ -191,6 +243,10 @@ const previewOpened = computed({
 .explanation-preview-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
 .explanation-preview-toolbar { position: sticky; top: 0; z-index: 5; padding: 16px 24px; background: #fff; border-bottom: 1px solid #c8d5e5; }
 .explanation-preview-content { padding: clamp(16px, 3vw, 32px); }
+.database-focus-dialog { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #f5f8fa; color: #173458; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.database-focus-dialog::backdrop { background: #f5f8fa; }
+.database-focus-toolbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: flex-end; align-items: center; padding: 6px 16px; background: #fff; border-bottom: 1px solid #c8d5e5; }
+.database-focus-dialog :deep(.database-lab) { width: 100%; max-width: none; margin: 0; border-inline: 0; border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .explanation-tile { transition: none; } }
 @media (max-width: 560px) {
     .explanations { padding: 12px 4px 28px; }

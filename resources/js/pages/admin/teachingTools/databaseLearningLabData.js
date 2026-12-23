@@ -102,7 +102,15 @@ const shopJoin = {
 export const chapters = [
     { title: 'Grundlagen von Datenbanken', steps: [
         { view: 'database', title: 'Was ist eine Datenbank?', tab: 'Datenbank',
-            summary: 'Eine Datenbank speichert zusammengehörige Daten. Ein Verleih kann darin Geräte finden und Angaben wie Standort oder Verfügbarkeit ändern.' },
+            summary: 'Eine Datenbank speichert zusammengehörige Daten. Ein Verleih kann darin Geräte finden und Angaben wie Standort oder Verfügbarkeit ändern.',
+            v4Introduction: {
+                definition: 'Eine Datenbank verwaltet zusammengehörige Daten. Das heißt: Man kann Daten hinzufügen, suchen, ändern und löschen.',
+                example: 'Ein Geschäft nutzt zum Beispiel zwei Tabellen:',
+                items: [
+                    'Die Kundendaten speichert es in einer Tabelle.',
+                    'Die Artikeldaten speichert es in einer anderen Tabelle.',
+                ],
+            } },
         { view: 'structure', title: 'Tabelle, Datensatz, Spalte und Feld', tab: 'Aufbau einer Tabelle',
             summary: 'Wähle einen Begriff. Die Markierung zeigt dir, welcher Teil der Tabelle gemeint ist.' },
         { view: 'key', title: 'Was ist ein Primärschlüssel?', tab: 'Primärschlüssel',
@@ -116,7 +124,11 @@ export const chapters = [
             },
         },
         { view: 'relations', title: 'Wie hängen Tabellen zusammen?', tab: 'Beziehungen',
-            summary: 'Im relationalen Modell verbinden Werte passende Zeilen. Der Fremdschlüssel verweist auf den Schlüssel einer anderen Tabelle.' },
+            summary: 'Im relationalen Modell verbinden Werte passende Zeilen. Der Fremdschlüssel verweist auf den Schlüssel einer anderen Tabelle.',
+            v4Introduction: {
+                definition: 'Eine Relation ist in einer relationalen Datenbank eine Tabelle. Eine Beziehung zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören.',
+                example: 'Ein relationales Datenbankmanagementsystem (RDBMS) ist die Software, die Daten in Tabellen verwaltet und zusammengehörige Informationen aus mehreren Tabellen abrufen lässt.',
+            } },
     ] },
     { title: 'Tabellenentwurf', nextLabel: 'Zum Tabellenentwurf', steps: [
         { view: 'mapping', title: 'Vom Geräteetikett zur Tabelle', tab: 'Felder festlegen',

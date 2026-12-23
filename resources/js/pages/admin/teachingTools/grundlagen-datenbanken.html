@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>Grundlagen von Datenbanken – Datenbank-Labor</title>
+    <style>
+        @page { margin: 15mm 17mm; }
+        body { margin: 0; font: 10.4pt/1.36 Helvetica, sans-serif; color: #193247; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 11pt 0 13pt; }
+        .course { color: #006b70; font-weight: bold; }
+        .lede { color: #4a6374; margin-top: 5pt; }
+        section { margin-top: 13pt; page-break-inside: avoid; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 4pt; }
+        .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
+        .example { margin-top: 4pt; color: #4a6374; }
+        .inventory { width: 100%; margin-top: 6pt; border-collapse: collapse; font-size: 9.5pt; }
+        .inventory th, .inventory td { padding: 3pt 6pt; border: .65pt solid #cddbe4; text-align: left; }
+        .inventory th { background: #e9f2f4; }
+        .inventory .marked { background: #e0f3f0; font-weight: bold; }
+        .terms { margin-top: 5pt; }
+        .terms p { margin-top: 2pt; }
+        .diagram { width: 100%; border-collapse: collapse; margin: 5pt 0; font-size: 9.5pt; }
+        .diagram th { color: #006b70; text-align: left; font-size: 9pt; }
+        .diagram th, .diagram td { padding: 2pt 6pt; }
+        .diagram .device, .diagram .room { border: .7pt solid #cddbe4; }
+        .diagram .room { background: #e0f3f0; font-weight: bold; }
+        .arrow { width: 20%; text-align: center; color: #006b70; font: bold 13pt/1 "DejaVu Sans", sans-serif; }
+        .rdbms { margin-top: 5pt; }
+        .footer { margin-top: 9pt; padding-top: 5pt; border-top: .7pt solid #cddbe4; color: #4a6374; font-size: 8.5pt; }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <p class="course">Schooltool · Datenbank-Labor</p>
+        <h1>Grundlagen von Datenbanken</h1>
+        <p class="lede">Ein Merkblatt am Beispiel eines Geräteverleihs</p>
+    </header>
+
+    <section>
+        <h2><span class="number">1</span>Was ist eine Datenbank?</h2>
+        <p>Eine Datenbank verwaltet zusammengehörige Daten. Das heißt: Man kann Daten hinzufügen, suchen, ändern und löschen.</p>
+        <p class="example">Ein Geschäft speichert beispielsweise seine Kundendaten in einer Tabelle und seine Artikeldaten in einer anderen Tabelle.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">2</span>Tabelle, Datensatz, Spalte und Feld</h2>
+        <p>Eine <strong>Tabelle</strong> ordnet Daten zu einem Thema in Zeilen und Spalten.</p>
+        <table class="inventory">
+            <thead>
+                <tr><th scope="col">ID</th><th scope="col">Artikelnummer</th><th scope="col">Gerät</th><th scope="col">Gewicht</th><th scope="col">Standort</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>101</td><td>AV-0241</td><td>Kompaktkamera</td><td>390 g</td><td>Medienraum</td></tr>
+                <tr><td>102</td><td>AV-0242</td><td>Handmikrofon</td><td class="marked">280 g</td><td>Medienraum</td></tr>
+                <tr><td>103</td><td>AV-0260</td><td>Handmikrofon</td><td>620 g</td><td>Studio</td></tr>
+            </tbody>
+        </table>
+        <div class="terms">
+            <p><strong>Datensatz:</strong> Eine Zeile mit allen Angaben zu einem Gerät, etwa zu Gerät 102.</p>
+            <p><strong>Spalte:</strong> Dieselbe Art von Angabe für jedes Gerät, zum Beispiel das Gewicht.</p>
+            <p><strong>Feld:</strong> Eine einzelne Zelle. Gerät 102 wiegt laut markiertem Feld 280 g.</p>
+        </div>
+    </section>
+
+    <section>
+        <h2><span class="number">3</span>Was ist ein Primärschlüssel?</h2>
+        <p>Ein Primärschlüssel identifiziert einen Datensatz eindeutig. Die beiden Handmikrofone haben denselben Namen, aber unterschiedliche IDs: 102 und 103.</p>
+        <p class="example">Auch eine eindeutige, unveränderliche Artikelnummer ist geeignet. Eine interne ID ist praktisch, weil sie gleich bleibt, selbst wenn sich die Artikelnummer ändert.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">4</span>Wie hängen Tabellen zusammen?</h2>
+        <p>Eine <strong>Relation</strong> ist in einer relationalen Datenbank eine Tabelle. Eine <strong>Beziehung</strong> zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören.</p>
+        <table class="diagram">
+            <thead><tr><th scope="col">Tabelle: Geräte</th><th></th><th scope="col">Tabelle: Standorte</th></tr></thead>
+            <tbody>
+                <tr><td class="device">Kompaktkamera</td><td class="arrow">→</td><td class="room" rowspan="2">Medienraum</td></tr>
+                <tr><td class="device">Handmikrofon</td><td class="arrow">→</td></tr>
+                <tr><td class="device">Audio-Recorder</td><td class="arrow">→</td><td class="room">Studio</td></tr>
+            </tbody>
+        </table>
+        <p class="rdbms">Ein <strong>relationales Datenbankmanagementsystem (RDBMS)</strong> ist die Software, die Tabellen verwaltet und zusammengehörige Informationen aus mehreren Tabellen abrufen lässt.</p>
+    </section>
+
+    <p class="footer">Datenbank-Labor · 4 Grundlagen auf einen Blick</p>
+</body>
+</html>

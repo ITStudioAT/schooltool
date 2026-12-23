@@ -5,9 +5,13 @@
                 <h1 id="database-lab-title">Datenbank-Labor</h1>
                 <p>Geräteverleih und Schulkino-Festival</p>
             </div>
-            <RouterLink v-if="!standalone" class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
-                SQL-Werkstatt
-            </RouterLink>
+            <div class="lab-header-actions">
+                <RouterLink v-if="!standalone" class="primary workshop-link" to="/admin/teaching-tools/explanations/databases/workshop">
+                    SQL-Werkstatt
+                </RouterLink>
+                <a v-if="v4 && !standalone && chapterIndex === 0" class="quiet-action pdf-download" :href="fundamentalsPdf"
+                    download="grundlagen-datenbanken.pdf">Grundlagen als PDF</a>
+            </div>
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
@@ -47,14 +51,42 @@
                 @before-enter="lesson => { lesson.inert = true }"
                 @enter-cancelled="lesson => { lesson.inert = false }"
                 @after-enter="finishLessonEntrance">
-            <section :key="animatePageChanges ? pageKey : undefined" class="lesson" aria-labelledby="database-lab-step">
+            <section :key="animatePageChanges ? pageKey : undefined" class="lesson"
+                :class="{ 'lesson--split-cards': v4 && ['database', 'structure', 'key', 'relations'].includes(step.view) }"
+                aria-labelledby="database-lab-step">
                 <header class="lesson-header">
                     <h2 id="database-lab-step" ref="stepHeading" tabindex="-1">{{ step.title }}</h2>
-                    <p>{{ step.summary }}</p>
+                    <template v-if="v4 && step.v4Introduction">
+                        <p>{{ step.v4Introduction.definition }}</p>
+                        <p>{{ step.v4Introduction.example }}</p>
+                        <ul v-if="step.v4Introduction.items">
+                            <li v-for="item in step.v4Introduction.items" :key="item">{{ item }}</li>
+                        </ul>
+                    </template>
+                    <p v-else>{{ step.summary }}</p>
+                    <div v-if="v4 && step.view === 'structure'" class="concept-explanation" role="status">
+                        <template v-if="concept">
+                            <h3>{{ concept.label }}</h3>
+                            <p>{{ concept.explanation }}</p>
+                        </template>
+                    </div>
+                    <div v-if="v4 && step.view === 'key'" class="concept-explanation">
+                        <h3>Ein Schlüsselfeld</h3>
+                        <p>
+                            In der Artikeltabelle identifiziert die <code>ID</code> jedes Gerät eindeutig – auch wenn zwei Geräte gleich heißen.
+                            Sie hat hier den Datentyp <code>INT UNSIGNED</code> für ganze Zahlen ab 0.
+                        </p>
+                        <h3>Warum die ID statt der Artikelnummer?</h3>
+                        <p>
+                            Auch die Artikelnummer eignet sich als Primärschlüssel, wenn jedes Gerät eine eindeutige Artikelnummer hat
+                            und diese sich nie ändert. Eine interne <code>ID</code> ist praktisch: Sie ist kurz und bleibt gleich,
+                            auch wenn ein Gerät später eine neue Artikelnummer bekommt.
+                        </p>
+                    </div>
                 </header>
 
                 <div class="lab-board">
-                    <div class="board-toolbar">
+                    <div v-if="!v4 || !['database', 'relations'].includes(step.view)" class="board-toolbar">
                         <p>{{ isQuery || step.view === 'shop-join' ? 'SQL-Labor' : 'Lerntafel' }}</p>
                         <button type="button" class="quiet-action" @click="replay">Wiederholen</button>
                     </div>
@@ -65,7 +97,7 @@
                             {{ item.label }}
                         </button>
                     </div>
-                    <div v-if="step.view === 'relations'" class="control-bar" aria-label="Gerät für die Beziehung wählen">
+                    <div v-if="!v4 && step.view === 'relations'" class="control-bar" aria-label="Gerät für die Beziehung wählen">
                         <button v-for="device in relationDevices" :key="device.id" type="button"
                             class="toggle" :aria-pressed="relationDevice.id === device.id" @click="relationDevice = device; replay()">
                             Gerät {{ device.id }}
@@ -114,7 +146,7 @@
                                 <strong>Wo steht das Handmikrofon mit der ID {{ exampleDevice.id }}?</strong>
                                 <button type="button" class="primary" @click="searched = true">Gerät {{ exampleDevice.id }} suchen</button>
                             </div>
-                            <DatabaseLabTable caption="Gerätebestand · Ausschnitt" :columns="searchColumns"
+                            <DatabaseLabTable :caption="articleTableCaption" :columns="searchColumns"
                                 :rows="searchRows" :highlight="searched ? searchHighlight : undefined" />
                             <div class="search-result" role="status">
                                 <template v-if="searched">
@@ -125,24 +157,41 @@
                         </div>
 
                         <template v-else-if="step.view === 'structure'">
-                            <div v-if="concept" class="concept-description" role="status">
+                            <div v-if="!v4 && concept" class="concept-description" role="status">
                                 <strong>{{ concept.label }}</strong><span>{{ concept.definition }}</span>
                             </div>
                             <DatabaseLabTable caption="geraet · Ausschnitt" :columns="overviewColumns" :rows="devices.slice(0, 3)"
                                 :highlight="concept?.highlight" :class="{ 'marked-table': concept?.label === 'Tabelle' }" />
                         </template>
 
-                        <div v-else-if="step.view === 'key'" class="type-grid">
+                        <div v-else-if="step.view === 'key'" :class="{ 'type-grid': !v4 }">
                             <div>
-                                <DatabaseLabTable caption="geraet · Ein Schlüsselfeld" :columns="keyColumns" :rows="devices.slice(1, 3)"
+                                <DatabaseLabTable :caption="v4 ? articleTableCaption : 'geraet · Ein Schlüsselfeld'"
+                                    :columns="v4 ? searchColumns : keyColumns" :rows="v4 ? searchRows : devices.slice(1, 3)"
                                     :highlight="{ column: 'id' }" />
-                                <p class="key-note"><code>id</code> ist eindeutig. Der Typ <code>INT UNSIGNED</code> speichert ganze Nummern ab 0.</p>
+                                <p v-if="!v4" class="key-note"><code>id</code> ist eindeutig. Der Typ <code>INT UNSIGNED</code> speichert ganze Nummern ab 0.</p>
                             </div>
-                            <div>
+                            <div v-if="!v4">
                                 <DatabaseLabTable caption="ausleihposition · Zwei Schlüsselfelder" :columns="loanItemColumns" :rows="loanItems" />
                                 <p class="key-note"><code>ausleihe_id</code> und <code>geraet_id</code> dürfen sich einzeln wiederholen. Zusammen ist jedes Wertepaar eindeutig.</p>
                             </div>
                         </div>
+
+                        <figure v-else-if="step.view === 'relations' && v4" class="relation-sketch">
+                            <div class="relation-sketch__grid" aria-hidden="true">
+                                <span class="relation-sketch__heading relation-sketch__heading--devices">Tabelle: Geräte</span>
+                                <span class="relation-sketch__heading relation-sketch__heading--locations">Tabelle: Standorte</span>
+                                <template v-for="(device, index) in relationSketchDevices" :key="device.id">
+                                    <span class="relation-sketch__device" :style="{ gridRow: index + 2 }">{{ device.name }}</span>
+                                    <span class="relation-sketch__arrow" :style="{ gridRow: index + 2 }" />
+                                </template>
+                                <span class="relation-sketch__room relation-sketch__room--shared">{{ locationNames[1] }}</span>
+                                <span class="relation-sketch__room relation-sketch__room--studio">{{ locationNames[2] }}</span>
+                            </div>
+                            <figcaption>
+                                Kompaktkamera und Handmikrofon stehen beide im Medienraum, der Audio-Recorder steht im Studio.
+                            </figcaption>
+                        </figure>
 
                         <div v-else-if="step.view === 'relations'" class="relation-stage">
                             <DatabaseLabTable caption="geraet" :columns="relationColumns" :rows="relationDevices"
@@ -465,10 +514,11 @@ import { computed, nextTick, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
+import fundamentalsPdf from './grundlagen-datenbanken.pdf?inline'
 import { chapters, datatypeExamples, designIntroduction, deviceColumns, devices, locations } from './databaseLearningLabData'
 import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
 
-const props = defineProps({ animatePageChanges: Boolean, pilotAvailable: Boolean, standalone: Boolean })
+const props = defineProps({ animatePageChanges: Boolean, pilotAvailable: Boolean, standalone: Boolean, v4: Boolean })
 
 const designSections = [
     { title: 'Einführung', steps: [designIntroduction] },
@@ -481,8 +531,20 @@ const exampleDevice = devices[1]
 const columnsByKey = Object.fromEntries(deviceColumns.map(column => [column.key, column]))
 const locationNames = Object.fromEntries(locations.map(location => [location.id, location.raum]))
 const overviewColumns = ['id', 'name', 'kategorie', 'gewicht_g'].map(key => columnsByKey[key])
-const searchColumns = [{ key: 'id', heading: 'ID' }, { key: 'name', heading: 'Gerät' }, { key: 'standort', heading: 'Standort' }]
-const searchRows = devices.slice(0, 3).map(({ id, name, standort_id }) => ({ id, name, standort: locationNames[standort_id] }))
+const articleTableCaption = 'Artikeldaten · Ausschnitt aus dem Gerätebestand'
+const searchColumns = computed(() => {
+    const deviceName = { key: 'name', heading: 'Gerät' }
+    const deviceNumber = { key: 'inventarnummer', heading: props.v4 ? 'Artikelnummer' : 'Inventarnummer' }
+    return [
+        { key: 'id', heading: 'ID' },
+        ...(props.v4 ? [deviceNumber, deviceName] : [deviceName, deviceNumber]),
+        { key: 'kategorie', heading: 'Kategorie' },
+        { key: 'standort', heading: 'Standort' },
+    ]
+})
+const searchRows = devices.slice(0, 3).map(({ id, name, inventarnummer, kategorie, standort_id }) => ({
+    id, name, inventarnummer, kategorie, standort: locationNames[standort_id],
+}))
 const searchHighlight = { row: exampleDevice.id, column: 'standort', wholeRow: true }
 const keyColumns = overviewColumns.slice(0, 2)
 const mappingColumns = ['id', 'inventarnummer', 'name'].map(key => columnsByKey[key])
@@ -503,12 +565,33 @@ const schemaRows = deviceColumns.map(column => ({
     regeln: column.rule ?? '–',
 }))
 const relationDevices = devices.slice(1, 4)
+const relationSketchDevices = [devices[0], devices[1], devices[3]]
 const categories = [...new Set(devices.map(device => device.kategorie))]
 const tableConcepts = [
-    { label: 'Tabelle', definition: 'Alle Zeilen und Spalten zum Gerätebestand.', highlight: {} },
-    { label: 'Datensatz', definition: 'Eine Zeile mit allen Angaben zu einem Gerät.', highlight: { row: exampleDevice.id } },
-    { label: 'Spalte', definition: 'Eine Angabe für jedes Gerät, hier das Gewicht in Gramm.', highlight: { column: 'gewicht_g' } },
-    { label: 'Feld', definition: 'Eine einzelne Zelle. Der Feldwert ist hier 280.', highlight: { row: exampleDevice.id, column: 'gewicht_g' } },
+    {
+        label: 'Tabelle',
+        definition: 'Alle Zeilen und Spalten zum Gerätebestand.',
+        explanation: 'Eine Tabelle ordnet Daten zu einem Thema in Zeilen und Spalten. Hier steht jedes Gerät in einer eigenen Zeile.',
+        highlight: {},
+    },
+    {
+        label: 'Datensatz',
+        definition: 'Eine Zeile mit allen Angaben zu einem Gerät.',
+        explanation: 'Ein Datensatz ist eine Zeile mit den Angaben zu einem Gerät. Die markierte Zeile zeigt die ID, den Namen, die Kategorie und das Gewicht des Handmikrofons mit der ID 102.',
+        highlight: { row: exampleDevice.id },
+    },
+    {
+        label: 'Spalte',
+        definition: 'Eine Angabe für jedes Gerät, hier das Gewicht in Gramm.',
+        explanation: 'In einer Spalte steht für jedes Gerät dieselbe Art von Angabe. In der markierten Spalte „gewicht_g“ stehen die Gewichte aller Geräte in Gramm.',
+        highlight: { column: 'gewicht_g' },
+    },
+    {
+        label: 'Feld',
+        definition: 'Eine einzelne Zelle. Der Feldwert ist hier 280.',
+        explanation: 'Ein Feld ist eine einzelne Zelle am Schnittpunkt einer Zeile und einer Spalte. Hier steht in der Zeile von Gerät 102 und in der Spalte „gewicht_g“ der Wert 280. Das Handmikrofon wiegt also 280 Gramm.',
+        highlight: { row: exampleDevice.id, column: 'gewicht_g' },
+    },
 ]
 
 const chapterIndex = ref(0)
@@ -687,7 +770,9 @@ function move(direction) {
 .lab-chapters button[aria-current] { color: white; border-color: var(--accent); background: var(--accent); }
 .design-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
+.lab-header-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .workshop-link { display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; text-decoration: none; }
+.pdf-download { display: inline-flex; align-items: center; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
 .lab-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .step-nav {
@@ -721,7 +806,7 @@ function move(direction) {
     word-break: normal;
 }
 .step-nav button[aria-current] { background: var(--active); border-color: #9dcac5; color: #155654; }
-.lesson-stage { min-width: 0; overflow: clip; }
+.lesson-stage { min-width: 0; overflow: clip; container: lab-lesson / inline-size; }
 .lesson { min-width: 0; padding: clamp(12px, 2.2vw, 26px); border: 1px solid var(--line); border-radius: 13px; background: white; }
 .lesson-header { padding-bottom: 14px; }
 .lesson-header h2 {
@@ -732,6 +817,15 @@ function move(direction) {
     letter-spacing: -.025em;
 }
 .lesson-header p { padding-top: 6px; max-width: 66ch; color: var(--muted); }
+.lesson-header p + p { padding-top: 12px; }
+.lesson-header ul { margin: 4px 0 0; padding-inline-start: 1.35em; list-style: disc; color: var(--muted); }
+.lesson--split-cards .lesson-header {
+    margin-bottom: 14px;
+    padding: clamp(14px, 1.5vw, 22px);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #f5f8fa;
+}
 .lab-board { min-width: 0; border: 1px solid #afc5d2; border-radius: 10px; background: #f4f8fa; container-type: inline-size; }
 .board-toolbar {
     display: flex;
@@ -820,6 +914,7 @@ function move(direction) {
 .concept-description { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; padding: 0 0 10px; }
 .concept-description strong { color: var(--accent); }
 .concept-description span, .diagram-note { color: var(--muted); font-size: .9rem; }
+.lesson-header .concept-explanation h3 { margin-top: 16px; color: var(--accent); font-size: 1.15rem; }
 .marked-table { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mapping-stage, .relation-stage {
     display: grid;
@@ -847,6 +942,65 @@ function move(direction) {
 .relation-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; }
 .relation-legend p { display: grid; font-size: .85rem; padding: 4px 8px; border-inline-start: 2px solid #aa731c; background: #fff3d8; }
 .relation-legend span { color: #654d1e; font-size: .79rem; }
+.relation-sketch {
+    padding: clamp(12px, 2vw, 20px);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: white;
+}
+.relation-sketch__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 4rem) minmax(0, 1fr);
+    grid-template-rows: auto repeat(3, minmax(3.25rem, auto));
+    align-items: center;
+    gap: 10px 6px;
+}
+.relation-sketch__heading { color: var(--accent); font-weight: 750; overflow-wrap: anywhere; }
+.relation-sketch__heading--devices { grid-column: 1; grid-row: 1; }
+.relation-sketch__heading--locations { grid-column: 3; grid-row: 1; }
+.relation-sketch__device, .relation-sketch__room {
+    min-width: 0;
+    height: 100%;
+    padding: 8px 10px;
+    border: 1px solid #b7cbd8;
+    border-radius: 7px;
+    background: #f4f8fa;
+    box-sizing: border-box;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+.relation-sketch__device { grid-column: 1; display: flex; align-items: center; }
+.relation-sketch__room {
+    grid-column: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-color: #8dbdb9;
+    background: var(--active);
+    color: #075454;
+    text-align: center;
+}
+.relation-sketch__room--shared { grid-row: 2 / span 2; }
+.relation-sketch__room--studio { grid-row: 4; }
+.relation-sketch__arrow {
+    position: relative;
+    grid-column: 2;
+    height: 2px;
+    margin-inline: 4px 10px;
+    background: var(--accent);
+}
+.relation-sketch__arrow::after {
+    content: '';
+    position: absolute;
+    right: -1px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    border-top: 2px solid var(--accent);
+    border-right: 2px solid var(--accent);
+    transform: translateY(-50%) rotate(45deg);
+}
+.relation-sketch figcaption { margin-top: 12px; color: var(--muted); font-size: .92rem; line-height: 1.45; }
 .board-content > .diagram-note { margin-top: 8px; }
 .type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .comparison-table { width: 100%; }
@@ -952,6 +1106,17 @@ function move(direction) {
 .challenge-status { padding-top: 8px; color: var(--accent); font-weight: 680; }
 .lesson-actions { display: flex; justify-content: space-between; gap: 7px; padding-top: 14px; }
 
+@container lab-lesson (min-width: 1120px) {
+    .lesson--split-cards {
+        display: grid;
+        grid-template-columns: clamp(17rem, 27%, 24rem) minmax(0, 1fr);
+        align-items: stretch;
+        column-gap: clamp(20px, 2vw, 36px);
+    }
+    .lesson--split-cards .lesson-header { margin-bottom: 0; }
+    .lesson--split-cards .lesson-actions { grid-column: 1 / -1; }
+}
+
 @container (max-width: 650px) {
     .scroll-hint { display: block; }
 }
@@ -977,7 +1142,7 @@ function move(direction) {
 @media (max-width: 550px) {
     .lab-chapters { grid-template-columns: minmax(0, 1fr); }
     .lab-header { margin-bottom: 9px; }
-    .lesson-header p { font-size: .92rem; }
+    .lesson-header :is(p, ul) { font-size: .92rem; }
     .search-flow { gap: 3px 7px; }
 }
 </style>
