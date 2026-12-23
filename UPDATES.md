@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.32
+
+- Aktualisiert die von Passkeys verwendete Zertifikatsbibliothek auf die Sicherheitsversion 1.6.5. Dieser Patch enthält auch die Änderungen aus 3.58.31.
+
 ## 3.58.31
 
 - Aktualisiert die Tabellenbibliothek OpenSpout auf die Sicherheitsversion 5.16.1. Dieser Patch enthält auch die Änderungen aus 3.58.30.
