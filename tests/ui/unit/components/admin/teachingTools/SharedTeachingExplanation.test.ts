@@ -32,7 +32,7 @@ it.each([
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe(title))
     expect(wrapper.get('input').element.value).toBe(initialInput)
     expect(wrapper.text()).not.toContain('Veröffentlichen')
-    expect(wrapper.text()).not.toContain('Schüleransicht testen')
+    expect(wrapper.findAll('button').map(button => button.text())).not.toContain('Vorschau')
 })
 
 it.each([

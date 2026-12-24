@@ -102,6 +102,11 @@ class TeachingExplanationCatalog
                 'title' => 'SQL-Werkstatt',
                 'category' => 'Datenbanken',
             ],
+            'raspberry-pi' => [
+                'key' => 'raspberry-pi',
+                'title' => 'Raspberry Pi',
+                'category' => 'Raspberry Pi',
+            ],
         ];
     }
 

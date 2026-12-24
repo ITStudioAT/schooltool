@@ -46,8 +46,7 @@ describe('admin routes', () => {
         ['/admin/teaching-tools/tests/networks', { section: 'tests', testPage: 'networks' }],
         ['/admin/teaching-tools/tests/networks/build-network', { section: 'tests', testPage: 'build-network' }],
         ['/admin/teaching-tools/tests/networks/build-network/room-plan/1', { section: 'tests', testPage: 'room-plan', roomPlanNumber: 1 }],
-        ['/admin/teaching-tools/tests/networks/device-questions', { section: 'tests', testPage: 'device-questions' }],
-        ['/admin/teaching-tools/tests/networks/additional-questions', { section: 'tests', testPage: 'additional-questions' }],
+        ['/admin/teaching-tools/tests/networks/questions', { section: 'tests', testPage: 'questions' }],
         ['/admin/teaching-tools/games', { section: 'games' }],
         ['/admin/teaching-tools/explanations', { section: 'explanations' }],
         ['/admin/teaching-tools/explanations/number-systems', { section: 'explanations', category: 'number-systems' }],
@@ -81,6 +80,17 @@ describe('admin routes', () => {
         const path = '/admin/teaching-tools/simulator'
 
         expect(router.resolve(path).matched[0].redirect).toBe('/admin/teaching-tools/multiple-choice')
+        expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'teaching' })
+    })
+
+    it.each([
+        '/admin/teaching-tools/tests/networks/device-questions',
+        '/admin/teaching-tools/tests/networks/additional-questions',
+    ])('redirects the former questions address %s to the combined questions page with teaching access', (path) => {
+        const legacyRoute = routes.find(route => route.path === path)
+
+        expect(legacyRoute?.redirect).toBe('/admin/teaching-tools/tests/networks/questions')
+        expect(router.resolve(path).matched[0].redirect).toBe('/admin/teaching-tools/tests/networks/questions')
         expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'teaching' })
     })
 

@@ -1,7 +1,7 @@
 <template>
     <form class="workshop-form" @submit.prevent="emit('create', preview.sql, name.trim())">
         <h3>Neue Tabelle</h3>
-        <label class="field">Tabellenname<input v-model="name" required maxlength="80" placeholder="z. B. festivalfilme" /></label>
+        <label class="field">Tabellenname<input v-model="name" required maxlength="80" placeholder="z. B. buecher" /></label>
         <fieldset v-for="(column, index) in columns" :key="column.key" class="column-form">
             <legend>Feld {{ index + 1 }}</legend>
             <div class="column-inputs">

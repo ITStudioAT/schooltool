@@ -11,7 +11,7 @@
         </v-btn>
         <template v-else>
             <p v-if="uninitializedSchools.length" class="text-body-2 text-medium-emphasis mb-3">
-                Die Grundfragen für {{ uninitializedSchools.join(', ') }} werden beim Öffnen der jeweiligen Einzelschulansicht bereitgestellt.
+                Einige Fragen für {{ uninitializedSchools.join(', ') }} werden erst in der jeweiligen Einzelschulansicht bereitgestellt.
             </p>
             <v-btn v-if="!draft && canAdd" ref="addQuestionButton" color="primary" prepend-icon="mdi-plus" height="44" class="text-none mb-4"
                 :disabled="busy || pendingDelete !== null" @click="edit()">
@@ -91,8 +91,6 @@ import * as deviceQuestionRoutes from '@/routes/admin/teaching-tools/network-dev
 import * as additionalQuestionRoutes from '@/routes/admin/teaching-tools/network-test-questions'
 import { useTeachingToolsSchools } from './teachingToolsSchools'
 
-const props = defineProps({ device: Boolean })
-const routes = props.device ? deviceQuestionRoutes : additionalQuestionRoutes
 const { scope: schoolScope, schoolName, lockSchoolFilter } = useTeachingToolsSchools()
 const scoped = computed(() => schoolScope.value.query !== null)
 const questions = ref([])
@@ -101,10 +99,9 @@ const questionInput = ref(null)
 const addQuestionButton = ref(null)
 const deleteCancelButton = ref(null)
 const schoolId = ref(null)
-const manageableSchoolIds = ref([])
-const targetSchools = computed(() => schoolScope.value.targetSchools.filter(school => !props.device || manageableSchoolIds.value.includes(school.id)))
-const canAdd = computed(() => scoped.value ? targetSchools.value.length > 0
-    : !props.device || manageableSchoolIds.value.includes(schoolId.value))
+const deviceManagementSchoolIds = ref([])
+const targetSchools = computed(() => schoolScope.value.targetSchools)
+const canAdd = computed(() => !scoped.value || targetSchools.value.length > 0)
 const uninitializedSchoolIds = ref([])
 const uninitializedSchools = computed(() => uninitializedSchoolIds.value.map(schoolName).filter(Boolean))
 const pendingDelete = ref(null)
@@ -132,12 +129,19 @@ async function load() {
     loading.value = true
     error.value = ''
     try {
-        const { data } = await window.axios.get(routes.index.url(scoped.value ? { query: schoolScope.value.query } : undefined))
+        const options = scoped.value ? { query: schoolScope.value.query } : undefined
+        const [{ data: devicePool }, { data: additionalQuestions }] = await Promise.all([
+            window.axios.get(deviceQuestionRoutes.index.url(options)),
+            window.axios.get(additionalQuestionRoutes.index.url(options)),
+        ])
         if (generation !== loadGeneration) return
-        questions.value = props.device ? data.questions : data
-        schoolId.value = props.device ? data.school_id : null
-        manageableSchoolIds.value = props.device ? data.manageable_school_ids ?? [] : []
-        uninitializedSchoolIds.value = props.device ? data.uninitialized_school_ids ?? [] : []
+        questions.value = [
+            ...devicePool.questions.map(entry => ({ ...entry, isDeviceQuestion: true })),
+            ...additionalQuestions,
+        ].sort((first, second) => first.id - second.id)
+        schoolId.value = devicePool.school_id
+        deviceManagementSchoolIds.value = devicePool.manageable_school_ids ?? []
+        uninitializedSchoolIds.value = devicePool.uninitialized_school_ids ?? []
         cancel()
         status.value = ''
         loaded.value = true
@@ -151,7 +155,9 @@ async function load() {
 }
 
 function canEdit(entry) {
-    return scoped.value ? targetSchools.value.some(school => school.id === entry.school_id) : canAdd.value
+    if (scoped.value && !targetSchools.value.some(school => school.id === entry.school_id)) return false
+
+    return !entry.isDeviceQuestion || deviceManagementSchoolIds.value.includes(scoped.value ? entry.school_id : schoolId.value)
 }
 
 async function edit(entry = null) {
@@ -176,20 +182,20 @@ function cancel() {
 async function save() {
     if (busy.value || stale.value || !canSave.value) return
 
-    const { id, question, answer, revision, school_id: targetSchoolId } = draft.value
+    const { id, question, answer, revision, school_id: targetSchoolId, isDeviceQuestion } = draft.value
+    const routes = isDeviceQuestion ? deviceQuestionRoutes : additionalQuestionRoutes
     const payload = { question: question.trim(), answer: answer.trim() }
     if (scoped.value) payload.target_school_id = targetSchoolId
-    if (id === null && props.device) payload.school_id = targetSchoolId ?? schoolId.value
     busy.value = true
     error.value = ''
     status.value = ''
     try {
         const { data } = id === null
-            ? await window.axios.post(routes.store.url(), payload)
+            ? await window.axios.post(additionalQuestionRoutes.store.url(), payload)
             : await window.axios.put(routes.update.url({ question: id }), { ...payload, revision })
         questions.value = id === null
             ? [...questions.value, data]
-            : questions.value.map(entry => entry.id === id ? data : entry)
+            : questions.value.map(entry => entry.id === id ? { ...data, isDeviceQuestion } : entry)
         draft.value = null
         status.value = 'Frage gespeichert.'
     } catch (failure) {
@@ -219,7 +225,8 @@ function restoreDeleteFocus() {
 async function remove() {
     if (busy.value || loading.value || stale.value || !pendingDelete.value) return
 
-    const { id, revision, school_id: targetSchoolId } = pendingDelete.value
+    const { id, revision, school_id: targetSchoolId, isDeviceQuestion } = pendingDelete.value
+    const routes = isDeviceQuestion ? deviceQuestionRoutes : additionalQuestionRoutes
     busy.value = true
     error.value = ''
     status.value = ''

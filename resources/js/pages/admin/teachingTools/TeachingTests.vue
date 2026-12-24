@@ -28,10 +28,7 @@
                 <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
             </li>
             <li>
-                <TeachingToolCard title="Fragen zu Geräten" heading-tag="h2" :to="networkDeviceQuestionsPath" />
-            </li>
-            <li>
-                <TeachingToolCard title="Weitere Fragen" heading-tag="h2" :to="networkAdditionalQuestionsPath" />
+                <TeachingToolCard title="Fragen" heading-tag="h2" :to="networkQuestionsPath" />
             </li>
         </ul>
         <ul v-else-if="page === 'build-network'" class="teaching-tool-card-grid">
@@ -39,8 +36,7 @@
                 <TeachingToolCard :title="`Raumplan ${planNumber}`" heading-tag="h2" :to="networkRoomPlanPath(planNumber)" />
             </li>
         </ul>
-        <NetworkQuestions v-else-if="page === 'device-questions' || page === 'additional-questions'"
-            :key="`${page}:${schoolId}`" :device="page === 'device-questions'" />
+        <NetworkQuestions v-else-if="page === 'questions'" :key="`questions:${schoolId}`" />
         <component :is="roomPlanEditor" v-else-if="isGroundFloorPlan" :key="roomPlanDraftKey" :draft-key="roomPlanDraftKey" />
     </section>
 </template>
@@ -53,7 +49,7 @@ import NetworkTests from './NetworkTests.vue'
 import TeachingToolCard from './TeachingToolCard.vue'
 import { networkRoomPlanEditor } from './networkRoomPlanEditors'
 import {
-    networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
+    networkBuildPath, networkQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
     networkTasksPath, networkTestsPath,
 } from './networkRoomPlans'
 import './teachingToolCards.css'
@@ -81,8 +77,7 @@ const pages = {
     networks: { title: 'Netzwerke', back: backToTests },
     'network-tasks': { title: 'Aufgabenbereiche', back: backToTests },
     'build-network': { title: 'Netzwerk bauen', back: backToTasks },
-    'device-questions': { title: 'Fragen zu Geräten', back: backToTasks },
-    'additional-questions': { title: 'Weitere Fragen', back: backToTasks },
+    questions: { title: 'Fragen', back: backToTasks },
 }
 const currentPage = computed(() => props.page === 'room-plan'
     ? { title: `Raumplan ${props.roomPlanNumber}`, back: { to: networkBuildPath, label: 'Zu den Raumplänen' } }

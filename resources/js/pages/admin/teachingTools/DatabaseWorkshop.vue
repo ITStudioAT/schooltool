@@ -3,20 +3,20 @@
         <header class="workshop-header">
             <div>
                 <h1 id="workshop-title">SQL-Werkstatt</h1>
-                <p>Tabellen und Abfragen mit SQLite</p>
+                <p>{{ ready && bytes ? 'Tabellen und Abfragen mit SQLite' : 'Arbeitsbereich für SQLite-Datenbanken' }}</p>
             </div>
             <nav class="file-actions" aria-label="Datenbankdatei">
                 <button class="control" type="button" :disabled="!ready || busy" @click="importInput?.click()">Importieren</button>
                 <input ref="importInput" type="file" accept=".sqlite,.sqlite3,.db,.db3,application/vnd.sqlite3"
                     hidden @change="queueImport" />
-                <button class="control" type="button" :disabled="!bytes || busy" @click="exportDatabase">Exportieren</button>
+                <button v-if="bytes && (ready || error)" class="control" type="button" :disabled="busy"
+                    @click="exportDatabase">Exportieren</button>
             </nav>
         </header>
 
-        <div class="workshop-status" :class="{ 'status-warning': unsaved }" role="status">
+        <div v-show="storageStatus || status" class="workshop-status" :class="{ 'status-warning': bytes && unsaved }" role="status">
             <span class="storage-dot" aria-hidden="true"></span>
-            {{ unsaved ? 'Der aktuelle Stand ist nicht im Browser gesichert. Exportiere die Datei vor dem Schließen.'
-                : ready ? 'Speichert in diesem Browser' : 'SQLite wird geladen …' }}
+            {{ storageStatus }}
             <span v-if="status" class="status-message">{{ status }}</span>
         </div>
         <p v-if="error && !structureField" class="workshop-error" role="alert">{{ error }}</p>
@@ -25,7 +25,7 @@
             <button v-if="bytes" class="control" type="button" :disabled="busy" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
         </div>
 
-        <section v-if="replacement" class="replacement" aria-label="Datenbank ersetzen">
+        <section v-if="replacement && bytes" class="replacement" aria-label="Datenbank ersetzen">
             <strong>{{ replacement.action === 'import' ? `Datei importieren: ${replacement.file.name}` : 'Aktuelle Datenbank ersetzen?' }}</strong>
             <p>Der bisherige Stand wird ersetzt. Über „Exportieren“ kannst du ihn vorher als Datei sichern.</p>
             <div class="form-actions">
@@ -35,40 +35,43 @@
         </section>
 
         <div v-if="ready" class="workbench" :aria-busy="busy">
-            <aside class="table-list" aria-label="Datenbank und Tabellen">
-                <section class="database-selection" aria-labelledby="database-selection-heading">
-                    <h2 id="database-selection-heading">Datenbank auswählen</h2>
-                    <div class="database-actions">
-                        <button class="control" type="button" :disabled="busy" @click="queueReplacement('example', 'Geräteverleih laden')">Geräteverleih laden</button>
-                        <button class="control" type="button" :disabled="busy" @click="queueReplacement('festival', 'Schulkino-Festival laden')">Schulkino-Festival laden</button>
-                        <button class="control" type="button" :disabled="busy || !bytes" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
-                    </div>
-                </section>
-                <div class="list-heading"><h2>Tabellen</h2><span>{{ workspace.objects.length }}</span></div>
-                <ul v-if="workspace.objects.length">
-                    <li v-for="object in workspace.objects" :key="object.name">
-                        <button type="button" :disabled="busy" :aria-pressed="workspace.table?.name === object.name"
-                            @click="openTable(object.name)">
-                            <span class="table-symbol" aria-hidden="true">{{ object.type === 'view' ? '▤' : '▦' }}</span>
-                            <code>{{ object.name }}</code>
-                            <span v-if="object.type === 'view'" class="view-label">Ansicht</span>
-                        </button>
-                    </li>
-                </ul>
-                <p v-else class="hint">Noch keine Tabellen.</p>
-                <button class="control new-table" type="button" :disabled="busy" @click="showPanel('builder')">
-                    <span aria-hidden="true">＋</span> Neue Tabelle
-                </button>
+            <aside class="table-list" aria-labelledby="workshop-databases-heading">
+                <h2 id="workshop-databases-heading">Datenbanken</h2>
+                <template v-if="bytes">
+                    <button class="control" type="button" :disabled="busy"
+                        @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
+                    <div class="list-heading"><h2>Tabellen</h2><span>{{ workspace.objects.length }}</span></div>
+                    <ul v-if="workspace.objects.length">
+                        <li v-for="object in workspace.objects" :key="object.name">
+                            <button type="button" :disabled="busy" :aria-pressed="workspace.table?.name === object.name"
+                                @click="openTable(object.name)">
+                                <span class="table-symbol" aria-hidden="true">{{ object.type === 'view' ? '▤' : '▦' }}</span>
+                                <code>{{ object.name }}</code>
+                                <span v-if="object.type === 'view'" class="view-label">Ansicht</span>
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-else class="hint">Noch keine Tabellen.</p>
+                    <button class="control new-table" type="button" :disabled="busy" @click="showPanel('builder')">
+                        <span aria-hidden="true">＋</span> Neue Tabelle
+                    </button>
+                </template>
+                <button v-else type="button" class="control primary" :disabled="busy" @click="createDatabase">Datenbank anlegen</button>
             </aside>
 
             <section class="workbench-main" aria-label="Arbeitsbereich">
-                <nav class="panel-nav" aria-label="Ansichten der Werkstatt">
+                <nav v-if="bytes" class="panel-nav" aria-label="Ansichten der Werkstatt">
                     <button class="control" type="button" :aria-pressed="panel === 'records'" :disabled="busy" @click="showPanel('records')">Datensätze</button>
                     <button class="control" type="button" :aria-pressed="panel === 'structure'" :disabled="busy" @click="showPanel('structure')">Struktur</button>
                     <button class="control" type="button" :aria-pressed="panel === 'sql'" :disabled="busy" @click="showPanel('sql')">SQL</button>
                 </nav>
 
-                <DatabaseWorkshopTableForm v-if="panel === 'builder'" :busy="busy"
+                <section v-if="!bytes" class="empty-workbench">
+                    <h2>Noch keine Datenbank</h2>
+                    <p>Lege eine SQLite-Datenbank an oder importiere eine vorhandene Datei.</p>
+                </section>
+
+                <DatabaseWorkshopTableForm v-else-if="panel === 'builder'" :busy="busy"
                     @create="createTable" @cancel="showPanel('records')" />
 
                 <section v-else-if="panel === 'sql'" class="sql-panel" aria-labelledby="workshop-sql-heading">
@@ -83,7 +86,7 @@
                     </div>
                     <label class="sr-only" for="workshop-sql">SQL-Anweisungen</label>
                     <textarea id="workshop-sql" v-model="sql" class="sql-editor" spellcheck="false" autocapitalize="off"
-                        placeholder="SELECT * FROM geraet;" @keydown.ctrl.enter.prevent="executeSql" @keydown.meta.enter.prevent="executeSql" />
+                         placeholder="SELECT 1;" @keydown.ctrl.enter.prevent="executeSql" @keydown.meta.enter.prevent="executeSql" />
                     <div class="form-actions sql-actions">
                         <button class="control primary" type="button" :disabled="busy || !sql.trim()" @click="executeSql">SQL ausführen</button>
                         <button v-if="executing" class="control" type="button" @click="stop">Abbrechen</button>
@@ -190,9 +193,10 @@
 
                 <section v-else class="empty-workbench">
                     <h2>Eine leere Datenbank</h2>
-                    <p>Wähle unter „Datenbank auswählen“ ein Beispiel oder entwirf hier deine eigene Tabelle.</p>
+                    <p>Entwirf deine erste Tabelle oder lege sie mit einer SQL-Anweisung an.</p>
                     <div class="form-actions">
-                        <button type="button" class="control primary" :disabled="busy" @click="showPanel('builder')">Tabelle entwerfen</button>
+                        <button ref="tableEntryButton" type="button" class="control primary" :disabled="busy"
+                            @click="showPanel('builder')">Tabelle entwerfen</button>
                     </div>
                 </section>
             </section>
@@ -212,6 +216,13 @@ const props = defineProps({ accountId: { type: [String, Number], default: null }
 const { workspace, queryResult, bytes, ready, busy, executing, error, status, unsaved, perform, initialize, stop } =
     useDatabaseWorkshop(props.accountId === null ? null : String(props.accountId))
 const importInput = ref(null)
+const tableEntryButton = ref(null)
+const storageStatus = computed(() => {
+    if (!ready.value) return busy.value || !error.value ? 'Werkstatt wird geöffnet …' : 'Werkstatt nicht verfügbar'
+    if (!bytes.value) return busy.value ? 'Datenbank wird vorbereitet …' : ''
+    return unsaved.value ? 'Der aktuelle Stand ist nicht im Browser gesichert. Exportiere die Datei vor dem Schließen.'
+        : 'Speichert in diesem Browser'
+})
 const panel = ref('records')
 const sql = ref('')
 const replacement = shallowRef(null)
@@ -224,10 +235,6 @@ const pendingDelete = shallowRef(null)
 let formToken = 0
 
 const sqlExamples = [
-    { label: 'Filtern und sortieren · Geräteverleih', sql: "SELECT name, gewicht_g\nFROM geraet\nWHERE kategorie = 'Ton'\nORDER BY gewicht_g;" },
-    { label: 'Gruppieren · Geräteverleih', sql: 'SELECT kategorie, COUNT(*) AS anzahl, ROUND(AVG(gewicht_g)) AS durchschnitt_g\nFROM geraet\nGROUP BY kategorie;' },
-    { label: 'JOIN · Geräteverleih', sql: 'SELECT g.name, s.raum\nFROM geraet AS g\nJOIN standort AS s ON s.id = g.standort_id\nORDER BY s.raum, g.name;' },
-    { label: 'Rang mit Fensterfunktion · Geräteverleih', sql: 'SELECT name, kategorie, gewicht_g,\n       RANK() OVER (PARTITION BY kategorie ORDER BY gewicht_g) AS rang\nFROM geraet;' },
     { label: 'CTE und JSON', sql: `WITH filme(daten) AS (\n    VALUES ('{"titel":"Licht im Hof","sprachen":["de","en"]}')\n)\nSELECT json_extract(daten, '$.titel') AS titel,\n       json_array_length(daten, '$.sprachen') AS sprachen\nFROM filme;` },
     { label: 'Tabelle und automatisch vergebene IDs', sql: "CREATE TABLE filme (\n    id INTEGER PRIMARY KEY,\n    titel TEXT NOT NULL\n);\nINSERT INTO filme (titel) VALUES ('Licht im Hof'), ('Spätschicht');\nSELECT * FROM filme;" },
 ]
@@ -263,6 +270,14 @@ async function saveStructure(changes) {
 
 async function openTable(table) {
     if (await perform('inspect', { table, offset: 0 })) showPanel('records')
+}
+
+async function createDatabase() {
+    replacement.value = null
+    if (!await perform('reset', { offset: 0 }, 'Datenbank angelegt.')) return
+    showPanel('records')
+    await nextTick()
+    tableEntryButton.value?.focus()
 }
 
 async function createTable(sqlText, createdTable) {
@@ -342,8 +357,7 @@ async function replaceDatabase() {
             error.value = 'Die Datei konnte nicht gelesen werden.'
         }
     } else {
-        const messages = { example: 'Geräteverleih geladen.', festival: 'Schulkino-Festival geladen.', reset: 'Leere Datenbank gestartet.' }
-        replaced = await perform(request.action, { offset: 0 }, messages[request.action])
+        replaced = await perform('reset', { offset: 0 }, 'Leere Datenbank gestartet.')
     }
     if (!replaced) return
     ready.value = true
@@ -398,7 +412,7 @@ function exportDatabase() {
 .workbench { display: grid; grid-template-columns: minmax(185px, .26fr) minmax(0, 1fr); min-width: 0; border: 1px solid var(--line); background: white; border-radius: 11px; }
 .table-list { min-width: 0; display: flex; flex-direction: column; padding: 14px; gap: 9px; background: #eaf3f3; border-inline-end: 1px solid var(--line); border-radius: 10px 0 0 10px; }
 .list-heading { display: flex; align-items: center; justify-content: space-between; }
-.database-selection h2, .list-heading h2, .editor-heading h2, .empty-workbench h2 { font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
+.table-list h2, .editor-heading h2, .empty-workbench h2 { font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
 .list-heading span { font-size: .8rem; color: var(--muted); }
 .table-list ul { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; }
 .table-list li button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; text-align: left; }
@@ -407,8 +421,6 @@ function exportDatabase() {
 .table-list code { overflow-wrap: anywhere; }
 .table-symbol { color: var(--accent); font-size: 1.2rem; line-height: 1; }
 .view-label { margin-inline-start: auto; font-size: .74rem; color: var(--muted); }
-.database-selection { display: grid; gap: 9px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.database-actions { display: grid; gap: 6px; }
 .workbench-main { min-width: 0; }
 .panel-nav { padding: 8px 12px; border-bottom: 1px solid var(--line); border-radius: 0 10px 0 0; background: #fafcfc; }
 .panel-nav .control { border-color: transparent; background: transparent; }
@@ -463,7 +475,7 @@ function exportDatabase() {
 @media (max-width: 720px) {
     .workbench { grid-template-columns: minmax(0, 1fr); }
     .table-list { border-inline-end: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }
-    .table-list ul, .database-actions { display: flex; flex-wrap: wrap; }
+    .table-list ul { display: flex; flex-wrap: wrap; }
     .table-list li button { background: #f8fbfb; border-color: var(--line); }
     .table-list .new-table { align-self: flex-start; }
     .editor-heading .example-selector { width: 100%; }

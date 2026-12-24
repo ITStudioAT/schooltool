@@ -21,13 +21,16 @@ vi.mock('@/pages/admin/teachingTools/NumberSystemsGame.vue', () => ({
 const wrappers = []
 const examsEndpoint = '/api/admin/teaching-tools/tests/networks/exams'
 const simulatorEndpoint = '/api/admin/teaching-simulator'
+const deviceQuestionsEndpoint = '/api/admin/teaching-tools/tests/networks/device-questions'
+const additionalQuestionsEndpoint = '/api/admin/teaching-tools/tests/networks/additional-questions'
+const networkQuestionsPath = '/admin/teaching-tools/tests/networks/questions'
 const networkExamSettings = { courses: [], room_plans: [], pool_sizes: { device: 5, additional: 0 }, timezone: 'Europe/Vienna', tests: [] }
 beforeEach(() => {
     vi.stubGlobal('axios', {
         get: vi.fn(async (url: string) => {
             if (url === examsEndpoint) return { data: networkExamSettings }
-            if (url === '/api/admin/teaching-tools/tests/networks/device-questions') return { data: { questions: [], devices: [] } }
-            if (url === '/api/admin/teaching-tools/tests/networks/additional-questions') return { data: [] }
+            if (url === deviceQuestionsEndpoint) return { data: { school_id: 21, manageable_school_ids: [21], questions: [] } }
+            if (url === additionalQuestionsEndpoint) return { data: [] }
             return { data: {} }
         }),
         post: vi.fn(), delete: vi.fn(),
@@ -95,6 +98,31 @@ async function renderTools(path, deliveryMode = 'mailpit', userId?: number, role
 async function selectOptionByText(select, label: string) {
     const option = select.findAll('option').find(item => item.text() === label)!
     await select.setValue(option.attributes('value'))
+}
+
+function stubQuestionAxios({ deviceGet, additionalGet, schools = [], ...methods }: Record<string, any>) {
+    return {
+        get: vi.fn((url: string) => {
+            const path = url.split('?')[0]
+            if (url.includes('school_options=1')) return Promise.resolve({ data: { schools } })
+            if (path === deviceQuestionsEndpoint) return deviceGet(url)
+            if (path === additionalQuestionsEndpoint) return additionalGet(url)
+            if (url === examsEndpoint) return Promise.resolve({ data: networkExamSettings })
+            return Promise.resolve({ data: {} })
+        }),
+        post: vi.fn(),
+        put: vi.fn(),
+        delete: vi.fn(),
+        ...methods,
+    }
+}
+
+function expectSingleQuestionsView(wrapper) {
+    expect(wrapper.get('h1').text()).toBe('Fragen')
+    expect(wrapper.find('nav[aria-label="Fragenbereiche"]').exists()).toBe(false)
+    expect(wrapper.find('[role="tablist"], .v-tabs').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Fragen zu Geräten')
+    expect(wrapper.text()).not.toContain('Weitere Fragen')
 }
 
 async function measureRoomPlan(wrapper) {
@@ -879,135 +907,279 @@ describe('Teaching tools navigation', () => {
         expect(axios.get).not.toHaveBeenCalled()
     })
 
+    it('loads both question pools in parallel into one sorted list without tabs or categories', async () => {
+        const deviceQuestions = [
+            { id: 40, question: 'Gerätefrage vierzig?', answer: 'Antwort vierzig.', revision: 0 },
+            { id: 5, question: 'Gerätefrage fünf?', answer: 'Antwort fünf.', revision: 1 },
+        ]
+        const additionalQuestions = [
+            { id: 25, question: 'Eigene Frage fünfundzwanzig?', answer: 'Antwort fünfundzwanzig.', revision: 0 },
+            { id: 12, question: 'Eigene Frage zwölf?', answer: 'Antwort zwölf.', revision: 2 },
+        ]
+        const deviceRequest = Promise.withResolvers()
+        const additionalRequest = Promise.withResolvers()
+        const deviceGet = vi.fn(() => deviceRequest.promise)
+        const additionalGet = vi.fn(() => additionalRequest.promise)
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet }))
+
+        const { wrapper, router } = await renderTools(networkQuestionsPath)
+
+        expect(deviceGet).toHaveBeenCalledTimes(1)
+        expect(additionalGet).toHaveBeenCalledTimes(1)
+        expect(wrapper.text()).not.toContain('Gerätefrage fünf?')
+        expect(wrapper.text()).not.toContain('Eigene Frage zwölf?')
+
+        deviceRequest.resolve({ data: { school_id: 21, manageable_school_ids: [21], questions: deviceQuestions } })
+        additionalRequest.resolve({ data: additionalQuestions })
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(networkQuestionsPath)
+        expect(router.currentRoute.value.matched[0].props.default).toEqual({ section: 'tests', testPage: 'questions' })
+        expectSingleQuestionsView(wrapper)
+        expect(wrapper.findAll('.network-questions h2').map(heading => heading.text())).toEqual([
+            'Gerätefrage fünf?', 'Eigene Frage zwölf?', 'Eigene Frage fünfundzwanzig?', 'Gerätefrage vierzig?',
+        ])
+        expect(wrapper.findAll('.network-questions__answer').map(answer => answer.text())).toEqual([
+            'Antwort fünf.', 'Antwort zwölf.', 'Antwort fünfundzwanzig.', 'Antwort vierzig.',
+        ])
+        expect(wrapper.findAll('button').filter(button => button.text() === 'Frage hinzufügen')).toHaveLength(1)
+    })
+
     it.each([
-        { section: 'device-questions', title: 'Fragen zu Geräten', device: true },
-        { section: 'additional-questions', title: 'Weitere Fragen', device: false },
-    ])('creates, reloads, edits and deletes a single question in $title', async ({ section, title, device }) => {
-        const overview = '/admin/teaching-tools/tests/networks/tasks'
-        const page = `/admin/teaching-tools/tests/networks/${section}`
-        const endpoint = `/api${page}`
-        const existing = { id: 10, question: 'Was macht ein Router?', answer: 'Verbindet IP-Netzwerke.', revision: 0 }
-        const original = device ? [existing] : []
-        const initial = { id: 15, question: 'Was ist ein LAN?', answer: 'Ein lokales Netzwerk.', revision: 0 }
-        const revised = { ...initial, question: 'Was ist ein WLAN?', answer: 'Ein drahtloses lokales Netzwerk.', revision: 1 }
-        const response = (questions: typeof original) => ({ data: device ? { school_id: 21, questions, manageable_school_ids: [21] } : questions })
-        const deletion = Promise.withResolvers()
-        const questionGet = vi.fn().mockResolvedValueOnce(response(original)).mockResolvedValueOnce(response([...original, initial]))
-        const request = {
-            get: vi.fn((url: string) => url === examsEndpoint ? Promise.resolve({ data: networkExamSettings }) : questionGet(url)),
-            post: vi.fn().mockResolvedValue({ data: initial }),
-            put: vi.fn().mockResolvedValue({ data: revised }),
-            delete: vi.fn().mockReturnValue(deletion.promise),
+        { pool: 'device', endpoint: deviceQuestionsEndpoint },
+        { pool: 'additional', endpoint: additionalQuestionsEndpoint },
+    ])('edits and deletes $pool questions through their pool API with revision', async ({ pool, endpoint }) => {
+        const deviceQuestion = { id: 12, question: 'Was macht ein Router?', answer: 'Verbindet IP-Netzwerke.', revision: 2 }
+        const ownQuestion = { id: 34, question: 'Was ist ein LAN?', answer: 'Ein lokales Netzwerk.', revision: 1 }
+        const target = pool === 'device' ? deviceQuestion : ownQuestion
+        const other = pool === 'device' ? ownQuestion : deviceQuestion
+        const revised = {
+            ...target,
+            question: `${target.question} (überarbeitet)`,
+            answer: `${target.answer} Aktualisiert.`,
+            revision: target.revision + 1,
         }
-        vi.stubGlobal('axios', request)
-        const { wrapper, router } = await renderTools(overview)
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21, manageable_school_ids: [21], questions: [deviceQuestion],
+        } })
+        const additionalGet = vi.fn().mockResolvedValue({ data: [ownQuestion] })
+        const deletion = Promise.withResolvers()
+        const put = vi.fn().mockResolvedValue({ data: revised })
+        const remove = vi.fn().mockReturnValue(deletion.promise)
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet, put, delete: remove }))
+        const { wrapper } = await renderTools(networkQuestionsPath)
         const action = (text: string) => wrapper.findAll('button').filter(button => button.text() === text).at(-1)!
 
-        await wrapper.get(`li a[href="${page}"]`).trigger('click')
-        await flushPromises()
-        expect(router.currentRoute.value.path).toBe(page)
-        expect(wrapper.get('h1').text()).toBe(title)
-        expect(request.get).toHaveBeenCalledWith(endpoint)
+        expectSingleQuestionsView(wrapper)
+        expect(wrapper.text()).toContain(deviceQuestion.question)
+        expect(wrapper.text()).toContain(ownQuestion.question)
+        expect(deviceGet).toHaveBeenCalledTimes(1)
+        expect(additionalGet).toHaveBeenCalledTimes(1)
 
-        await action('Frage hinzufügen').trigger('click')
-        await wrapper.get('#network-question').setValue(initial.question)
-        await wrapper.get('#network-answer').setValue(initial.answer)
-        await wrapper.get('form').trigger('submit')
+        await wrapper.get(`button[aria-label="Frage „${target.question}“ bearbeiten"]`).trigger('click')
         await flushPromises()
-        expect(request.post).toHaveBeenCalledWith(endpoint, {
-            question: initial.question, answer: initial.answer, ...(device ? { school_id: 21 } : {}),
-        })
-        expect(wrapper.text()).toContain(initial.question)
-
-        await router.push(overview)
-        await router.push(page)
-        await flushPromises()
-        expect(questionGet).toHaveBeenCalledTimes(2)
-        expect(wrapper.text()).toContain(initial.question)
-
-        await wrapper.get(`button[aria-label="Frage „${initial.question}“ bearbeiten"]`).trigger('click')
         await wrapper.get('#network-question').setValue(revised.question)
         await wrapper.get('#network-answer').setValue(revised.answer)
         await wrapper.get('form').trigger('submit')
         await flushPromises()
-        expect(request.put).toHaveBeenCalledWith(`${endpoint}/15`, {
-            question: revised.question, answer: revised.answer, revision: initial.revision,
+
+        expect(put).toHaveBeenCalledTimes(1)
+        expect(put).toHaveBeenCalledWith(`${endpoint}/${target.id}`, {
+            question: revised.question, answer: revised.answer, revision: target.revision,
         })
         expect(wrapper.text()).toContain(revised.answer)
+        expect(wrapper.text()).toContain(other.question)
 
-        const deleteIcon = wrapper.get(`button[aria-label="Frage „${revised.question}“ löschen"]`)
-        await deleteIcon.trigger('click')
+        await wrapper.get(`button[aria-label="Frage „${revised.question}“ löschen"]`).trigger('click')
         const dialog = wrapper.get('[role="dialog"]')
         expect(dialog.text()).toContain(revised.question)
         expect(dialog.attributes()).toHaveProperty('persistent')
-        expect(request.delete).not.toHaveBeenCalled()
+        expect(remove).not.toHaveBeenCalled()
         await action('Abbrechen').trigger('click')
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(wrapper.text()).toContain(revised.question)
-        expect(request.delete).not.toHaveBeenCalled()
+        expect(remove).not.toHaveBeenCalled()
 
-        await deleteIcon.trigger('click')
+        await wrapper.get(`button[aria-label="Frage „${revised.question}“ löschen"]`).trigger('click')
         const confirmDelete = action('Löschen')
         await confirmDelete.trigger('click')
         await confirmDelete.trigger('click')
-        expect(request.delete).toHaveBeenCalledTimes(1)
-        expect(request.delete).toHaveBeenCalledWith(`${endpoint}/15`, { data: { revision: revised.revision } })
+        expect(remove).toHaveBeenCalledTimes(1)
+        expect(remove).toHaveBeenCalledWith(`${endpoint}/${target.id}`, { data: { revision: revised.revision } })
         deletion.resolve({})
         await flushPromises()
+
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(wrapper.text()).not.toContain(revised.question)
-        expect(wrapper.text()).toContain(device ? existing.question : 'Noch keine Fragen vorhanden.')
+        expect(wrapper.text()).toContain(other.question)
+    })
+
+    it('creates new questions only in the additional pool through the single add action and reloads on revisit', async () => {
+        const overview = '/admin/teaching-tools/tests/networks/tasks'
+        const deviceQuestion = { id: 10, question: 'Was macht ein Router?', answer: 'Verbindet IP-Netzwerke.', revision: 0 }
+        const initial = { id: 15, question: 'Was ist ein WLAN?', answer: 'Ein drahtloses lokales Netzwerk.', revision: 0 }
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21, manageable_school_ids: [21], questions: [deviceQuestion],
+        } })
+        const additionalGet = vi.fn()
+            .mockResolvedValueOnce({ data: [] })
+            .mockResolvedValue({ data: [initial] })
+        const post = vi.fn().mockResolvedValue({ data: initial })
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet, post }))
+        const { wrapper, router } = await renderTools(overview)
+
+        await wrapper.get(`li a[href="${networkQuestionsPath}"]`).trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(networkQuestionsPath)
+        expectSingleQuestionsView(wrapper)
+        const addButtons = wrapper.findAll('button').filter(button => button.text() === 'Frage hinzufügen')
+        expect(addButtons).toHaveLength(1)
+        expect(wrapper.text()).toContain(deviceQuestion.question)
+
+        await addButtons[0].trigger('click')
+        await flushPromises()
+        expect(wrapper.find('form').exists()).toBe(true)
+        await wrapper.get('#network-question').setValue(initial.question)
+        await wrapper.get('#network-answer').setValue(initial.answer)
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+
+        expect(post).toHaveBeenCalledTimes(1)
+        expect(post).toHaveBeenCalledWith(additionalQuestionsEndpoint, {
+            question: initial.question, answer: initial.answer,
+        })
+        expect(wrapper.text()).toContain(initial.question)
+        expect(wrapper.text()).toContain(initial.answer)
+        expect(wrapper.text()).toContain(deviceQuestion.question)
+
+        await router.push(overview)
+        await router.push(networkQuestionsPath)
+        await flushPromises()
+
+        expect(deviceGet.mock.calls.length).toBeGreaterThan(1)
+        expect(additionalGet.mock.calls.length).toBeGreaterThan(1)
+        expect(wrapper.text()).toContain(initial.question)
+        expect(wrapper.text()).toContain(deviceQuestion.question)
+    })
+
+    it('sends target_school_id without school_id when adding a question with an active school selection', async () => {
+        const schools = [
+            { id: 21, name: 'Schule Nord', can_target: true },
+            { id: 22, name: 'Schule Süd', can_target: false },
+        ]
+        window.localStorage.setItem('schooltool:teaching-tools:schools:7:21', JSON.stringify(['all']))
+        const initial = { id: 31, question: 'Was ist ein Switch?', answer: 'Verbindet Geräte im LAN.', revision: 0, school_id: 21 }
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: null, manageable_school_ids: [21], questions: [],
+        } })
+        const additionalGet = vi.fn().mockResolvedValue({ data: [] })
+        const post = vi.fn().mockResolvedValue({ data: initial })
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet, schools, post }))
+        const { wrapper } = await renderTools(networkQuestionsPath, 'mailpit', 7)
+        await vi.waitFor(() => expect(wrapper.findAll('button').some(button => button.text() === 'Frage hinzufügen')).toBe(true))
+
+        expect(deviceGet).toHaveBeenCalledWith(expect.stringContaining('school_scope=all'))
+        expect(additionalGet).toHaveBeenCalledWith(expect.stringContaining('school_scope=all'))
+        await wrapper.findAll('button').find(button => button.text() === 'Frage hinzufügen')!.trigger('click')
+        await wrapper.get('#network-question').setValue(initial.question)
+        await wrapper.get('#network-answer').setValue(initial.answer)
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+
+        expect(post).toHaveBeenCalledTimes(1)
+        expect(post).toHaveBeenCalledWith(additionalQuestionsEndpoint, {
+            question: initial.question, answer: initial.answer, target_school_id: 21,
+        })
+        expect(wrapper.text()).toContain(initial.question)
     })
 
     it('keeps a conflicting device-question draft visible until the teacher reloads it', async () => {
-        const page = '/admin/teaching-tools/tests/networks/device-questions'
         const original = { id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0 }
         const newer = { ...original, answer: 'Verbindet Geräte im lokalen Netzwerk.', revision: 1 }
-        const get = vi.fn()
+        const deviceGet = vi.fn()
             .mockResolvedValueOnce({ data: { school_id: 21, questions: [original], manageable_school_ids: [21] } })
             .mockResolvedValueOnce({ data: { school_id: 21, questions: [newer], manageable_school_ids: [21] } })
+        const additionalGet = vi.fn().mockResolvedValue({ data: [] })
         const put = vi.fn().mockRejectedValue({ response: { status: 409 } })
-        vi.stubGlobal('axios', { get, put })
-        const { wrapper } = await renderTools(page)
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet, put }))
+        const { wrapper } = await renderTools(networkQuestionsPath)
         const action = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
 
+        expectSingleQuestionsView(wrapper)
         await wrapper.get(`button[aria-label="Frage „${original.question}“ bearbeiten"]`).trigger('click')
         await wrapper.get('#network-answer').setValue('Meine neue Antwort')
         await wrapper.get('form').trigger('submit')
         await flushPromises()
 
+        expect(put).toHaveBeenCalledWith(`${deviceQuestionsEndpoint}/15`, {
+            question: original.question, answer: 'Meine neue Antwort', revision: 0,
+        })
         expect(wrapper.get<HTMLTextAreaElement>('#network-answer').element.value).toBe('Meine neue Antwort')
         expect(wrapper.get('[role="alert"]').text()).toContain('Der gespeicherte Stand hat sich geändert.')
         await action('Gespeicherten Stand laden').trigger('click')
         await flushPromises()
         expect(wrapper.find('form').exists()).toBe(false)
         expect(wrapper.get('.network-questions__answer').text()).toBe(newer.answer)
+        expect(deviceGet).toHaveBeenCalledTimes(2)
+        expect(additionalGet).toHaveBeenCalledTimes(2)
     })
 
-    it('shows shared device questions without management controls when the account can only read them', async () => {
-        const page = '/admin/teaching-tools/tests/networks/device-questions'
-        const get = vi.fn().mockResolvedValue({ data: {
-            school_id: 21,
-            manageable_school_ids: [],
-            questions: [{ id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0 }],
+    it('shows shared device questions without edit or delete while keeping global add and own controls', async () => {
+        const deviceQuestion = { id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0, school_id: 21 }
+        const ownQuestion = { id: 22, question: 'Was ist ein VLAN?', answer: 'Ein virtuelles LAN.', revision: 0, school_id: 21 }
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21, manageable_school_ids: [], questions: [deviceQuestion],
         } })
-        vi.stubGlobal('axios', { get })
-        const { wrapper } = await renderTools(page)
+        const additionalGet = vi.fn().mockResolvedValue({ data: [ownQuestion] })
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet }))
+        const { wrapper } = await renderTools(networkQuestionsPath)
 
-        expect(wrapper.text()).toContain('Was macht ein Switch?')
-        expect(wrapper.text()).not.toContain('Frage hinzufügen')
-        expect(wrapper.find('[title="Frage bearbeiten"]').exists()).toBe(false)
-        expect(wrapper.find('[title="Frage löschen"]').exists()).toBe(false)
+        expectSingleQuestionsView(wrapper)
+        expect(wrapper.text()).toContain(deviceQuestion.question)
+        expect(wrapper.text()).toContain(ownQuestion.question)
+        expect(wrapper.findAll('button').filter(button => button.text() === 'Frage hinzufügen')).toHaveLength(1)
+        expect(wrapper.find(`button[aria-label="Frage „${deviceQuestion.question}“ bearbeiten"]`).exists()).toBe(false)
+        expect(wrapper.find(`button[aria-label="Frage „${deviceQuestion.question}“ löschen"]`).exists()).toBe(false)
+        expect(wrapper.get(`button[aria-label="Frage „${ownQuestion.question}“ bearbeiten"]`).exists()).toBe(true)
+        expect(wrapper.get(`button[aria-label="Frage „${ownQuestion.question}“ löschen"]`).exists()).toBe(true)
+    })
+
+    it.each([
+        '/admin/teaching-tools/tests/networks/device-questions',
+        '/admin/teaching-tools/tests/networks/additional-questions',
+    ])('redirects the legacy address %s to the single questions view', async legacyPath => {
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21,
+            manageable_school_ids: [21],
+            questions: [{ id: 8, question: 'Gerätefrage?', answer: 'Geräteantwort.', revision: 0 }],
+        } })
+        const additionalGet = vi.fn().mockResolvedValue({ data: [
+            { id: 3, question: 'Eigene Frage?', answer: 'Eigene Antwort.', revision: 0 },
+        ] })
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet }))
+        const { wrapper, router } = await renderTools(legacyPath)
+
+        expect(router.currentRoute.value.path).toBe(networkQuestionsPath)
+        expect(router.currentRoute.value.matched[0].props.default).toEqual({ section: 'tests', testPage: 'questions' })
+        expectSingleQuestionsView(wrapper)
+        expect(deviceGet).toHaveBeenCalledTimes(1)
+        expect(additionalGet).toHaveBeenCalledTimes(1)
+        expect(wrapper.findAll('.network-questions h2').map(heading => heading.text())).toEqual([
+            'Eigene Frage?', 'Gerätefrage?',
+        ])
     })
 
     it('keeps deletion errors in the dialog and reloads the current question after a conflict', async () => {
-        const page = '/admin/teaching-tools/tests/networks/additional-questions'
         const original = { id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0 }
         const newer = { ...original, question: 'Was ist die Aufgabe eines Switchs?', revision: 1 }
-        const get = vi.fn().mockResolvedValueOnce({ data: [original] }).mockResolvedValueOnce({ data: [newer] })
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21, manageable_school_ids: [], questions: [],
+        } })
+        const additionalGet = vi.fn().mockResolvedValueOnce({ data: [original] }).mockResolvedValueOnce({ data: [newer] })
         const remove = vi.fn().mockRejectedValueOnce({ response: { status: 503 } }).mockRejectedValueOnce({ response: { status: 409 } })
-        vi.stubGlobal('axios', { get, delete: remove })
-        const { wrapper } = await renderTools(page)
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet, delete: remove }))
+        const { wrapper } = await renderTools(networkQuestionsPath)
 
         await wrapper.get(`button[aria-label="Frage „${original.question}“ löschen"]`).trigger('click')
         const dialog = wrapper.get('[role="dialog"]')
@@ -1026,6 +1198,37 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(wrapper.text()).toContain(newer.question)
         expect(remove).toHaveBeenCalledTimes(2)
+        expect(remove).toHaveBeenNthCalledWith(1, `${additionalQuestionsEndpoint}/15`, { data: { revision: 0 } })
+        expect(remove).toHaveBeenNthCalledWith(2, `${additionalQuestionsEndpoint}/15`, { data: { revision: 0 } })
+    })
+
+    it.each(['device', 'additional'])('shows no partial list and retries both requests when the %s request fails', async failingPool => {
+        const deviceQuestion = { id: 9, question: 'Gerätefrage eins?', answer: 'Antwort eins.', revision: 0 }
+        const ownQuestion = { id: 21, question: 'Eigene Frage zwei?', answer: 'Antwort zwei.', revision: 0 }
+        const deviceGet = vi.fn().mockResolvedValue({ data: {
+            school_id: 21, manageable_school_ids: [21], questions: [deviceQuestion],
+        } })
+        const additionalGet = vi.fn().mockResolvedValue({ data: [ownQuestion] })
+        if (failingPool === 'device') deviceGet.mockRejectedValueOnce(new Error('device pool failed'))
+        else additionalGet.mockRejectedValueOnce(new Error('additional pool failed'))
+        vi.stubGlobal('axios', stubQuestionAxios({ deviceGet, additionalGet }))
+        const { wrapper } = await renderTools(networkQuestionsPath)
+
+        expect(wrapper.get('[role="alert"]').text()).toBe('Die Fragen konnten nicht geladen werden.')
+        expect(wrapper.text()).not.toContain(deviceQuestion.question)
+        expect(wrapper.text()).not.toContain(ownQuestion.question)
+        expect(wrapper.findAll('button').some(button => button.text() === 'Frage hinzufügen')).toBe(false)
+
+        const retry = wrapper.findAll('button').find(button => button.text() === 'Erneut laden')!
+        await retry.trigger('click')
+        await flushPromises()
+
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+        expect(deviceGet).toHaveBeenCalledTimes(2)
+        expect(additionalGet).toHaveBeenCalledTimes(2)
+        expect(wrapper.findAll('.network-questions h2').map(heading => heading.text())).toEqual([
+            deviceQuestion.question, ownQuestion.question,
+        ])
     })
 
     it('shows the network test areas and opens the only room plan', async () => {
@@ -1053,9 +1256,8 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.path).toBe(tasksPath)
         expect(wrapper.get('h1').text()).toBe('Aufgabenbereiche')
         const sections = wrapper.findAll('li')
-        expect(sections.map(section => section.get('h2').text())).toEqual([
-            'Netzwerk bauen', 'Fragen zu Geräten', 'Weitere Fragen',
-        ])
+        expect(sections.map(section => section.get('h2').text())).toEqual(['Netzwerk bauen', 'Fragen'])
+        expect(sections[1].get('a').attributes('href')).toBe(`${networksPath}/questions`)
         await sections[0].get(`a[href="${buildPath}"]`).trigger('click')
         await flushPromises()
 
@@ -1134,7 +1336,7 @@ describe('Teaching tools navigation', () => {
 
     it.each([
         ['/admin/teaching-tools/tests/networks', 'Netzwerke', 0],
-        ['/admin/teaching-tools/tests/networks/tasks', 'Aufgabenbereiche', 3],
+        ['/admin/teaching-tools/tests/networks/tasks', 'Aufgabenbereiche', 2],
         ['/admin/teaching-tools/tests/networks/build-network', 'Netzwerk bauen', 1],
     ])('renders %s directly', async (path, title, cardCount) => {
         const { wrapper } = await renderTools(path)
@@ -1227,7 +1429,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('a[href="/admin/teaching-tools/explanations"]').attributes('aria-pressed')).toBe('true')
         expect(wrapper.get('h1').text()).toBe('Erklärungen')
         expect(wrapper.find('[aria-label="Dezimal auf Dual öffnen"]').exists()).toBe(false)
-        expect(wrapper.get('[aria-label="Verfügbare Kategorien"]').findAll('a')).toHaveLength(4)
+        expect(wrapper.get('[aria-label="Verfügbare Kategorien"]').findAll('a')).toHaveLength(5)
         await wrapper.get('[aria-label="Zahlensysteme öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/number-systems')
@@ -1243,7 +1445,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.find('.binary-explanation').exists()).toBe(false)
         expect(wrapper.find('img[alt="QR-Code zur freigegebenen Erklärung"]').exists()).toBe(false)
         expect(window.axios.post).not.toHaveBeenCalled()
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] input').element.value).toBe('13'))
         expect(wrapper.get('[role="dialog"]').text()).not.toContain('Veröffentlichen')
@@ -1265,7 +1467,7 @@ describe('Teaching tools navigation', () => {
 
     it('restores the student preview from the URL and preserves unrelated parameters and history', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/network-media?other=kept#section')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Übertragungsmedien, LAN und WLAN'))
         expect(router.currentRoute.value.query.preview).toBe('1')
@@ -1333,7 +1535,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('h1').text()).toBe('Wie ein neuronales Netz lernt')
         expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/artificial-intelligence')
 
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] iframe').attributes('title')).toBe('Wie ein neuronales Netz lernt'))
         expect(wrapper.get('[role="dialog"] iframe').attributes('sandbox')).toBe('allow-scripts')
         expect(window.axios.post).not.toHaveBeenCalled()
@@ -1342,9 +1544,10 @@ describe('Teaching tools navigation', () => {
     it('starts the table design lesson with a question and reveals the book and its fields in order', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/table-design')
         expect(wrapper.get('h1').text()).toBe('Tabellenentwurf')
-        expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/databases')
+        expect(wrapper.get('.explanations__back').text()).toContain('Zur Kategorie Datenbanken')
+        expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/databases/overview')
 
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h2').text()).toBe('Welche Informationen sind wichtig?'))
         const dialog = wrapper.get('[role="dialog"]')
         const click = async (label: string) => {
@@ -1498,12 +1701,17 @@ describe('Teaching tools navigation', () => {
 
     it.each([['classic', false], ['V4', true]] as const)('teaches table concepts and relations through the book inventory in %s', async (_view, tileNavigation) => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations', 'mailpit', undefined, ['teacher'], tileNavigation)
-        await wrapper.get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
+        await wrapper.get('[aria-label="Datenbanken öffnen"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases/overview')
+
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
-        expect(lab.get('a.workshop-link').text()).toBe('SQL-Werkstatt')
+        expect(lab.find('a.workshop-link').exists()).toBe(false)
+        expect(lab.find('a[href*="/workshop"]').exists()).toBe(false)
         expect(lab.get('nav[aria-label="Lernteile"]').findAll('button')).toHaveLength(6)
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
@@ -1604,47 +1812,111 @@ describe('Teaching tools navigation', () => {
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
-    it.each([false, true])('opens the SQL workshop from the database lab and returns to the previous lesson (V4 = %s)', async (v4) => {
+    it.each([false, true])('opens the database lab and SQL workshop via the database overview and returns to the selection (V4 = %s)', async (v4) => {
         const labPath = '/admin/teaching-tools/explanations/databases'
-        const { wrapper, router } = await renderTools(`${labPath}?chapter=tabellenentwurf&section=buecher&step=dezimalzahlen`, 'mailpit', 42, ['teacher'], v4)
+        const overviewPath = `${labPath}/overview`
+        const workshopPath = `${labPath}/workshop`
+        const lessonQuery = { chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen' }
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations', 'mailpit', 42, ['teacher'], v4)
         const navigation = wrapper.get('.teaching-nav')
+
+        const overviewTile = wrapper.get('[aria-label="Datenbanken öffnen"]')
+        expect(router.resolve(overviewTile.attributes('href')!).path).toBe(overviewPath)
+        await overviewTile.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+        expect(wrapper.get('h1').text()).toBe('Datenbanken')
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        expect(cards.findAll('li')).toHaveLength(2)
+        expect(cards.findAll('a')).toHaveLength(2)
+        expect(cards.get('[aria-label="Datenbank Labor öffnen"]').attributes('href')).toBe(labPath)
+        expect(cards.get('[aria-label="SQL-Werkstätte öffnen"]').attributes('href')).toBe(workshopPath)
+
+        await router.push({
+            path: overviewPath,
+            query: { ...lessonQuery, focus: '1', preview: '1' },
+            hash: '#labor',
+        })
+        await flushPromises()
+
+        const labCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]')
+        const labTarget = router.resolve(labCard.attributes('href')!)
+        expect(labTarget.path).toBe(labPath)
+        expect(labTarget.query).toMatchObject(lessonQuery)
+        expect(labTarget.query.focus).toBeUndefined()
+        expect(labTarget.query.preview).toBeUndefined()
+        expect(labTarget.hash).toBe('#labor')
+        await labCard.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(labPath)
+        expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
+        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(router.currentRoute.value.query.preview).toBeUndefined()
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
+
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         await vi.waitFor(() => expect(lab.get('#database-lab-step').text()).toBe('Einen Ersatzpreis centgenau speichern'))
         const lesson = lab.get('#database-lab-step').text()
+        expect(lab.find('a.workshop-link').exists()).toBe(false)
+        expect(lab.find('a[href*="/workshop"]').exists()).toBe(false)
 
-        const workshopLink = lab.get('a.workshop-link')
-        const workshopTarget = router.resolve(workshopLink.attributes('href')!)
-        expect(workshopTarget.path).toBe(`${labPath}/workshop`)
-        expect(workshopTarget.query).toMatchObject({ chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen' })
+        const labBackLink = wrapper.get('a.explanations__back')
+        const labBackTarget = router.resolve(labBackLink.attributes('href')!)
+        expect(labBackTarget.path).toBe(overviewPath)
+        expect(labBackTarget.query).toMatchObject(lessonQuery)
+        expect(labBackTarget.query.focus).toBeUndefined()
+        expect(labBackTarget.query.preview).toBeUndefined()
+        await labBackLink.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+        expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
+
+        const workshopCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="SQL-Werkstätte öffnen"]')
+        const workshopTarget = router.resolve(workshopCard.attributes('href')!)
+        expect(workshopTarget.path).toBe(workshopPath)
+        expect(workshopTarget.query).toMatchObject(lessonQuery)
         expect(workshopTarget.query.focus).toBeUndefined()
         expect(workshopTarget.query.preview).toBeUndefined()
-
-        await workshopLink.trigger('click')
+        expect(workshopTarget.hash).toBe('#labor')
+        await workshopCard.trigger('click')
         await flushPromises()
-
-        expect(router.currentRoute.value.path).toBe(`${labPath}/workshop`)
-        expect(router.currentRoute.value.query.focus).toBeUndefined()
-        expect(router.currentRoute.value.query.preview).toBeUndefined()
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
-        expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
-        expect(lab.isVisible()).toBe(false)
         await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
 
-        const backLink = wrapper.get('a.explanations__back')
-        const backTarget = router.resolve(backLink.attributes('href')!)
-        expect(backTarget.path).toBe(labPath)
-        expect(backTarget.query).toMatchObject({ chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen' })
-        expect(backTarget.query.focus).toBeUndefined()
-        expect(backTarget.query.preview).toBeUndefined()
-        await backLink.trigger('click')
+        expect(router.currentRoute.value.path).toBe(workshopPath)
+        expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
+        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(router.currentRoute.value.query.preview).toBeUndefined()
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
+        expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+        expect(wrapper.find('.database-lab').exists()).toBe(false)
+
+        const workshopBackLink = wrapper.get('a.explanations__back')
+        const workshopBackTarget = router.resolve(workshopBackLink.attributes('href')!)
+        expect(workshopBackTarget.path).toBe(overviewPath)
+        expect(workshopBackTarget.query).toMatchObject(lessonQuery)
+        expect(workshopBackTarget.query.focus).toBeUndefined()
+        expect(workshopBackTarget.query.preview).toBeUndefined()
+        await workshopBackLink.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(labPath)
-        expect(lab.isVisible()).toBe(true)
-        expect(lab.get('#database-lab-step').text()).toBe(lesson)
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="database-lab-title"] #database-lab-step').text()).toBe(lesson))
         expect(wrapper.find('#workshop-title').exists()).toBe(false)
 
         await router.push('/admin/teaching-tools/database-workshop?quelle=kurs#workshop-title')
-        expect(router.currentRoute.value.fullPath).toBe(`${labPath}/workshop?quelle=kurs#workshop-title`)
+        await flushPromises()
+        expect(router.currentRoute.value.fullPath).toBe(`${workshopPath}?quelle=kurs#workshop-title`)
+        await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
+        expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
     })
 
     it.each([false, true])('previews the database lab in student mode and restores the teaching lesson (V4 = %s)', async (v4) => {
@@ -1654,7 +1926,7 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(lab.get('#database-lab-step').text()).toBe('Einen Ersatzpreis centgenau speichern'))
         const previousLesson = lab.get('#database-lab-step').text()
 
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen')!.trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau')!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] #database-lab-step').text()).toBe('Was ist eine Datenbank?'))
         expect(router.currentRoute.value.query).toMatchObject({
             preview: '1', quelle: 'kurs', chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen',
@@ -1663,6 +1935,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.findAll('#database-lab-title')).toHaveLength(1)
 
         const dialog = wrapper.get('[role="dialog"]')
+        expect(dialog.attributes('aria-label')).toBe('Schüleransicht')
         await dialog.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
         await vi.waitFor(() => expect(router.currentRoute.value.query.previewChapter).toBe('tabellenentwurf'))
         expect(router.currentRoute.value.query.previewSection).toBe('einfuehrung')
@@ -1686,7 +1959,7 @@ describe('Teaching tools navigation', () => {
             quelle: 'kurs', chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen',
         })
         expect(wrapper.get('#database-lab-step').text()).toBe(previousLesson)
-        expect(wrapper.get('.database-lab a[href*="/workshop"]').exists()).toBe(true)
+        expect(wrapper.get('.database-lab').find('a[href*="/workshop"], a.workshop-link').exists()).toBe(false)
     })
 
     it('restores the database lab preview location from previewChapter, previewSection and previewStep on fresh mount', async () => {
@@ -1706,14 +1979,99 @@ describe('Teaching tools navigation', () => {
     const focusModeEntry = (wrapper) => wrapper.get('.explanation-tools').findAll('button')
         .find(button => button.text().trim() === 'Fokusmodus')
 
-    it('offers the database focus mode only in the V4 lab view, not in classic, workshop, student preview or invalid focus value', async () => {
+    it('opens the Raspberry Pi lab from its overview and keeps the teacher lesson when leaving preview or focus mode', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations', 'mailpit', 42, ['teacher'], true)
+        const button = (label: string) => wrapper.findAll('button').find(item => item.text().trim() === label)!
+        const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        const raspberryOverviewPath = '/admin/teaching-tools/explanations/raspberry-pi/overview'
+
+        await wrapper.get('[aria-label="Raspberry Pi öffnen"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(raspberryOverviewPath)
+        expect(wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Erste Schritte öffnen"]').text()).toContain('Erste Schritte')
+
+        await wrapper.get('[aria-label="Erste Schritte öffnen"]').trigger('click')
+        await vi.waitFor(() => expect(lab().get('h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/raspberry-pi')
+        expect(wrapper.get('.explanations__back').attributes('href')).toBe(raspberryOverviewPath)
+        expect(lab().get('[aria-label="Lernteile"] [aria-current="step"]').text()).toContain('Erste Schritte')
+        expect(lab().get('img[alt^="Raspberry Pi Pico 2"]').attributes('src')).toBeTruthy()
+        const steps = lab().get('[aria-label="Lernschritte"]').findAll('button')
+        expect(steps.map(step => step.text().replace(/^\d+/, ''))).toEqual([
+            'Was ist das?', 'Thonny installieren', 'MicroPython installieren',
+        ])
+        await steps[1].trigger('click')
+        const teacherLesson = lab().get('h2').text()
+        expect(teacherLesson).toBe('Thonny installieren')
+
+        await button('Vorschau').trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] article h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+        expect(wrapper.get('[role="dialog"]').text()).not.toContain('Freigaben')
+        await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(lab().get('h2').text()).toBe(teacherLesson))
+        expect(router.currentRoute.value.query.preview).toBeUndefined()
+
+        await focusModeEntry(wrapper)!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('dialog[open] h2').text()).toBe(teacherLesson))
+        expect(wrapper.get('dialog[open]').attributes('aria-labelledby')).toBe('raspberry-pi-lab-title')
+        await button('Fokusmodus beenden').trigger('click')
+        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(false))
+        expect(lab().get('h2').text()).toBe(teacherLesson)
+        expect(document.activeElement).toBe(focusModeEntry(wrapper)!.element)
+
+        await wrapper.get('.explanations__back').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(raspberryOverviewPath)
+    })
+
+    it('shows one Thonny installation step at a time and returns to the last step from MicroPython', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/raspberry-pi', 'mailpit', 42, ['teacher'], true)
+        const button = (label: string) => wrapper.findAll('button')
+            .find(item => item.text().replace(/^\d+/, '').trim() === label)!
+        const lesson = () => wrapper.get('section[aria-labelledby="raspberry-pi-lab-step"]')
+
+        await vi.waitFor(() => expect(button('Thonny installieren')).toBeDefined())
+        await button('Thonny installieren').trigger('click')
+        const progress = () => lesson().get('[aria-label="Thonny-Installationsschritte"]')
+        expect(progress().findAll('button').map(step => step.attributes('aria-label'))).toEqual([
+            'Schritt 1: Herunterladen', 'Schritt 2: Installieren', 'Schritt 3: Standardansicht',
+        ])
+        expect(lesson().get('h3').text()).toBe('Schritt 1 von 3: Thonny herunterladen')
+        expect(lesson().text()).not.toContain('Install for me only')
+
+        await button('Weiter').trigger('click')
+        expect(lesson().get('h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(lesson().find('a[href="https://thonny.org/"]').exists()).toBe(false)
+
+        await button('Weiter').trigger('click')
+        expect(lesson().get('h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(lesson().text()).toContain('Switch to regular mode')
+        expect(lesson().text()).not.toContain('Install for me only')
+
+        await button('Weiter').trigger('click')
+        expect(lesson().get('h2').text()).toBe('MicroPython installieren')
+        await button('Zurück').trigger('click')
+        expect(lesson().get('h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(progress().get('[aria-current="step"]').attributes('aria-label')).toBe('Schritt 3: Standardansicht')
+
+        await progress().get('[aria-label="Schritt 1: Herunterladen"]').trigger('click')
+        expect(lesson().get('h3').text()).toBe('Schritt 1 von 3: Thonny herunterladen')
+        expect(progress().get('[aria-current="step"]').attributes('aria-label')).toBe('Schritt 1: Herunterladen')
+    })
+
+    it('offers the database focus mode only in the V4 lab view, not in classic, overview, workshop, student preview or invalid focus value', async () => {
         const classic = await renderTools('/admin/teaching-tools/explanations/databases?focus=1', 'mailpit', 42, ['teacher'], false)
         expect(focusModeEntry(classic.wrapper)).toBeUndefined()
         expect((classic.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
 
+        const overview = await renderTools('/admin/teaching-tools/explanations/databases/overview?focus=1', 'mailpit', 42, ['teacher'], true)
+        expect(focusModeEntry(overview.wrapper)).toBeUndefined()
+        expect(overview.wrapper.find('dialog[open]').exists()).toBe(false)
+
         const workshop = await renderTools('/admin/teaching-tools/explanations/databases/workshop?focus=1', 'mailpit', 42, ['teacher'], true)
         expect(focusModeEntry(workshop.wrapper)).toBeUndefined()
         expect((workshop.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        expect(workshop.wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
 
         const studentPreview = await renderTools('/admin/teaching-tools/explanations/databases?preview=1&focus=1', 'mailpit', 42, ['teacher'], true)
         await vi.waitFor(() => expect(studentPreview.wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG'))
@@ -1801,39 +2159,60 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.query).toEqual({ quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau' })
     })
 
-    it('closes focus mode without modal leftovers on workshop navigation, student preview or V4 off', async () => {
+    it('closes focus mode without modal leftovers on overview and workshop navigation, student preview or V4 off', async () => {
         const labPath = '/admin/teaching-tools/explanations/databases'
+        const overviewPath = `${labPath}/overview`
         const lessonQuery = { chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen' }
         const lessonUrl = `${labPath}?chapter=tabellenentwurf&section=buecher&step=dezimalzahlen`
         const { wrapper, router } = await renderTools(lessonUrl, 'mailpit', 42, ['teacher'], true)
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         await vi.waitFor(() => expect(lab.get('#database-lab-step').text()).toBe('Einen Ersatzpreis centgenau speichern'))
         const lessonTitle = lab.get('#database-lab-step').text()
+        expect(lab.find('a.workshop-link').exists()).toBe(false)
 
         await focusModeEntry(wrapper)!.trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBe('1'))
-        const dialogElement = wrapper.get('dialog').element as HTMLDialogElement
-        expect(dialogElement.open).toBe(true)
+        const firstDialogElement = wrapper.get('dialog').element as HTMLDialogElement
+        expect(firstDialogElement.open).toBe(true)
+        expect(new DOMWrapper(firstDialogElement).find('a.workshop-link').exists()).toBe(false)
+        expect(new DOMWrapper(firstDialogElement).find('a[href*="/workshop"]').exists()).toBe(false)
 
-        const workshopLink = new DOMWrapper(dialogElement).get('a.workshop-link')
-        const workshopQuery = router.resolve(workshopLink.attributes('href')!).query
-        expect(workshopQuery).toMatchObject(lessonQuery)
-        expect(workshopQuery.focus).toBeUndefined()
-        expect(workshopQuery.preview).toBeUndefined()
-        await workshopLink.trigger('click')
+        await router.push({ path: overviewPath, query: { ...router.currentRoute.value.query } })
+        await flushPromises()
+        await vi.waitFor(() => expect(firstDialogElement.open).toBe(false))
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+        expect(document.querySelector('dialog[open]')).toBeNull()
+        expect(wrapper.find('dialog').exists()).toBe(false)
+        expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+
+        const workshopCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="SQL-Werkstätte öffnen"]')
+        const workshopTarget = router.resolve(workshopCard.attributes('href')!)
+        expect(workshopTarget.path).toBe(`${labPath}/workshop`)
+        expect(workshopTarget.query).toMatchObject(lessonQuery)
+        expect(workshopTarget.query.focus).toBeUndefined()
+        expect(workshopTarget.query.preview).toBeUndefined()
+        await workshopCard.trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
         expect(router.currentRoute.value.path).toBe(`${labPath}/workshop`)
+        expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
         expect(router.currentRoute.value.query.focus).toBeUndefined()
-        expect(dialogElement.open).toBe(false)
+        expect(router.currentRoute.value.query.preview).toBeUndefined()
+        expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
         expect(document.querySelector('dialog[open]')).toBeNull()
-        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').isVisible()).toBe(false)
+        expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
 
-        await router.push(lessonUrl)
+        await wrapper.get('a.explanations__back').trigger('click')
         await flushPromises()
-        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').isVisible()).toBe(true)
-        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(labPath)
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="database-lab-title"] #database-lab-step').text()).toBe(lessonTitle))
+        const dialogElement = wrapper.get('dialog').element as HTMLDialogElement
+        expect(dialogElement).not.toBe(firstDialogElement)
+        expect(dialogElement.open).toBe(false)
 
         await focusModeEntry(wrapper)!.trigger('click')
         await flushPromises()
@@ -2033,6 +2412,8 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(wrapper.getComponent(DatabaseWorkshop).props('accountId')).toBe(42))
         expect(router.currentRoute.value.fullPath).toBe(path)
         expect(wrapper.findAll('#workshop-title')).toHaveLength(1)
+        expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+        expect(wrapper.find('.database-lab').exists()).toBe(false)
     })
 
     it('demonstrates types before showing the book schema and individual copies', async () => {
@@ -2403,7 +2784,9 @@ describe('Teaching tools navigation', () => {
 
     it('keeps new books, edits and confirmed deletions after a fresh load', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/book-queries')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen')!.trigger('click')
+        expect(wrapper.get('.explanations__back').text()).toContain('Zur Kategorie Datenbanken')
+        expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/databases/overview')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau')!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(100))
         const dialog = wrapper.get('[role="dialog"]')
 
@@ -2565,7 +2948,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/networks')
         expect(wrapper.text()).not.toContain('Mit eigener Zahl')
         expect(window.axios.post).not.toHaveBeenCalled()
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toContain('Netzwerkgrundlagen'))
         await wrapper.findAll('button').find(button => button.text() === 'Vorschau beenden').trigger('click')
     })
@@ -2575,7 +2958,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerkprotokolle und Dienste öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-protocols')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .protocols-lesson h1').text()).toBe('Netzwerkprotokolle und Dienste'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Client und Server')
         expect(window.axios.post).not.toHaveBeenCalled()
@@ -2586,7 +2969,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerksicherheit und Datenschutz öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-security')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .security-lesson h1').text()).toBe('Netzwerksicherheit und Datenschutz'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Vertraulichkeit')
         expect(window.axios.post).not.toHaveBeenCalled()
@@ -2597,7 +2980,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerke planen, betreiben und Störungen erkennen öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-operations')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .operations-lesson h1').text()).toBe('Netzwerke planen, betreiben und Störungen erkennen'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Nutzung und Dienste')
         expect(window.axios.post).not.toHaveBeenCalled()
@@ -2608,7 +2991,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="IP-Adressen, Netze und Routing öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-addressing')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .addressing-lesson h1').text()).toBe('IP-Adressen, Netze und Routing'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Was passiert wann?')
         expect(window.axios.post).not.toHaveBeenCalled()
@@ -2619,7 +3002,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Übertragungsmedien, LAN und WLAN öffnen"]').trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Übertragungsmedien, LAN und WLAN')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Übertragungsmedien, LAN und WLAN'))
     })
 
@@ -2628,11 +3011,11 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Datenkommunikation und Internet öffnen"]').trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Datenkommunikation und Internet')
-        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Datenkommunikation und Internet'))
     })
 
-    it.each(teachingExplanationCategories.filter(({ key }) => key !== 'databases').map(({ key }) => key))(
+    it.each(teachingExplanationCategories.filter(({ key }) => !['databases', 'raspberry-pi'].includes(key)).map(({ key }) => key))(
         'shows only explanation links on the %s cards',
         async category => {
             const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${category}`)
@@ -2647,13 +3030,13 @@ describe('Teaching tools navigation', () => {
         },
     )
 
-    it.each(teachingExplanations.map(({ key }) => key))(
+    it.each(teachingExplanations.filter(({ key }) => key !== 'raspberry-pi').map(({ key }) => key))(
         'offers the student preview without separate sharing for %s',
         async key => {
             const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${key}`)
             const detail = wrapper.get('.explanation-detail')
 
-            expect(detail.findAll('button').map(button => button.text())).toEqual(['Schüleransicht testen'])
+            expect(detail.findAll('button').map(button => button.text())).toEqual(['Vorschau'])
             expect(detail.find('figure, img, input, select').exists()).toBe(false)
             expect(detail.text()).not.toMatch(/\bTeilen\b|Freigabe|Veröffentlichen|QR-Code/)
             expect(window.axios.get).not.toHaveBeenCalled()

@@ -1,10 +1,31 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import initSqlJs from 'sql.js'
 import { mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import DatabaseWorkshop from '@/pages/admin/teachingTools/DatabaseWorkshop.vue'
 import DatabaseWorkshopRecordForm from '@/pages/admin/teachingTools/DatabaseWorkshopRecordForm.vue'
 import DatabaseWorkshopTableForm from '@/pages/admin/teachingTools/DatabaseWorkshopTableForm.vue'
 import { processWorkshopRequest } from '@/pages/admin/teachingTools/databaseWorkshopEngine'
 import { createTableSql } from '@/pages/admin/teachingTools/databaseWorkshopSchema'
+
+const workshopSnapshots = vi.hoisted(
+    () => new Map<string, { revision: number, bytes: Uint8Array | null, festivalExampleChecked?: boolean }>(),
+)
+
+vi.mock('@/pages/admin/teachingTools/databaseWorkshopStorage', () => ({
+    openWorkshopStorage: async () => ({ close() {} }),
+    readWorkshopSnapshot: async (_storage: unknown, account: string) =>
+        workshopSnapshots.get(account) ?? { revision: 0, bytes: null },
+    saveWorkshopSnapshot: async (_storage: unknown, account: string, revision: number, bytes: Uint8Array | null) => {
+        if ((workshopSnapshots.get(account)?.revision ?? 0) !== revision) return null
+        workshopSnapshots.set(account, {
+            revision: revision + 1,
+            bytes: bytes === null ? null : new Uint8Array(bytes),
+            festivalExampleChecked: true,
+        })
+        return revision + 1
+    },
+}))
 
 let SQLite: Awaited<ReturnType<typeof initSqlJs>>
 
@@ -14,6 +35,44 @@ beforeAll(async () => {
 
 function run(request: Record<string, unknown>) {
     return processWorkshopRequest(SQLite, request)
+}
+
+class WorkshopWorkerDouble {
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    postMessage(message: Record<string, unknown>) {
+        const request = 'workshopModule' in message ? message.request as Record<string, unknown> : message
+        queueMicrotask(() => {
+            try {
+                this.onmessage?.({ data: run(request) })
+            } catch (error) {
+                this.onmessage?.({ data: { error: error instanceof Error ? error.message : String(error) } })
+            }
+        })
+    }
+
+    terminate() {
+        this.onmessage = null
+    }
+}
+
+function findExactButton(wrapper: VueWrapper, label: string) {
+    return wrapper.findAll('button').find(button => button.text().replace(/\s+/g, ' ').trim() === label)
+}
+
+function expectEmptyWorkshop(wrapper: VueWrapper) {
+    expect(findExactButton(wrapper, 'Datenbank anlegen')!.element).not.toBeDisabled()
+    expect(findExactButton(wrapper, 'Importieren')!.element).not.toBeDisabled()
+    expect(wrapper.findAll('aside h2').map(heading => heading.text())).toEqual(['Datenbanken'])
+    expect(wrapper.get('aside').text()).not.toContain('Tabellen')
+    expect(wrapper.find('aside ul').exists()).toBe(false)
+    expect(wrapper.find('#workshop-table-heading').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Neue Tabelle')
+    expect(wrapper.text()).not.toContain('Beispieldatenbanken')
+    expect(wrapper.text()).not.toContain('Noch keine Tabellen')
+    expect(wrapper.text()).not.toContain('Keine Tabellen in der Liste')
+    for (const label of ['Datensätze', 'Struktur', 'SQL', 'Exportieren', 'Tabelle entwerfen']) {
+        expect(findExactButton(wrapper, label)).toBeUndefined()
+    }
 }
 
 describe('SQLite-Datenbank-Werkstatt', () => {
@@ -284,5 +343,212 @@ describe('SQLite-Datenbank-Werkstatt', () => {
         expect(result.more).toBe(true)
         expect(result.rows).toHaveLength(100)
         expect(result.rows[0]).toEqual([1n, { blobLength: 2048 }, `${'0'.repeat(1000)}…`])
+    })
+})
+
+describe('DatabaseWorkshop mit lokalem Konto', () => {
+    let workshop: VueWrapper | undefined
+
+    function openWorkshop(accountId: string) {
+        workshop?.unmount()
+        workshop = mount(DatabaseWorkshop, { props: { accountId } })
+        return workshop
+    }
+
+    function listedTableNames(wrapper: VueWrapper) {
+        return wrapper.findAll('aside ul button code').map(code => code.text())
+    }
+
+    async function openListedTable(wrapper: VueWrapper, name: string) {
+        const button = wrapper.findAll('aside ul button').find(candidate => candidate.find('code').text() === name)
+        expect(button).toBeDefined()
+        await button!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('#workshop-table-heading').text()).toBe(name))
+    }
+
+    afterEach(() => {
+        workshop?.unmount()
+        workshop = undefined
+        vi.unstubAllGlobals()
+        workshopSnapshots.clear()
+    })
+
+    it('legt für ein frisches Konto eine leere SQLite-DB an, erstellt eine Tabelle und hält Konten beim Wiederherstellen getrennt', async () => {
+        const accountId = 'werkstatt-konto-a'
+        const tableName = 'synthese_notizen'
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+        const first = openWorkshop(accountId)
+
+        await vi.waitFor(() => expect(first.text()).toContain('Noch keine Datenbank'))
+        expectEmptyWorkshop(first)
+        expect(workshopSnapshots.has(accountId)).toBe(false)
+
+        await findExactButton(first, 'Datenbank anlegen')!.trigger('click')
+        await vi.waitFor(() => expect(first.text()).toContain('Noch keine Tabellen'))
+        expect(first.findAll('aside h2').map(heading => heading.text())).toEqual(['Datenbanken', 'Tabellen'])
+        expect(first.text()).not.toContain('Beispieldatenbanken')
+        expect(run({ action: 'import', bytes: workshopSnapshots.get(accountId)?.bytes }).workspace.objects).toEqual([])
+        expect(findExactButton(first, 'Exportieren')!.element).not.toBeDisabled()
+
+        await findExactButton(first, 'SQL')!.trigger('click')
+        expect(first.find('#workshop-sql').exists()).toBe(true)
+        await first.findAll('aside button').find(button => button.text().endsWith('Neue Tabelle'))!.trigger('click')
+
+        const tableForm = first.getComponent(DatabaseWorkshopTableForm)
+        await tableForm.get('input[placeholder]').setValue(tableName)
+        await tableForm.findAll('fieldset')[1].get('input:not([type])').setValue('inhalt')
+        await tableForm.get('form').trigger('submit')
+        await vi.waitFor(() => expect(first.get('#workshop-table-heading').text()).toBe(tableName))
+
+        const reopened = openWorkshop(accountId)
+        await vi.waitFor(() => expect(reopened.get('#workshop-table-heading').text()).toBe(tableName))
+        expect(findExactButton(reopened, 'Leere Datenbank starten')!.element).not.toBeDisabled()
+
+        const otherAccount = openWorkshop('werkstatt-konto-b')
+        await vi.waitFor(() => expect(otherAccount.text()).toContain('Noch keine Datenbank'))
+        expect(otherAccount.text()).not.toContain(tableName)
+    })
+
+    it('setzt eine unveränderte gespeicherte Festival-Beispieldatenbank mit Revisionsschutz auf null und entfernt sie dauerhaft', async () => {
+        const accountId = 'werkstatt-konto-festival-original'
+        const otherAccountId = 'werkstatt-konto-festival-anderes-konto'
+        const festival = run({ action: 'festival' })
+        workshopSnapshots.set(accountId, { revision: 3, bytes: festival.bytes })
+        workshopSnapshots.set(otherAccountId, { revision: 1, bytes: festival.bytes })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(workshopSnapshots.get(accountId)?.bytes).toBeNull())
+        await vi.waitFor(() => expect(findExactButton(view, 'Datenbank anlegen')).toBeDefined())
+        expectEmptyWorkshop(view)
+        expect(workshopSnapshots.get(accountId)).toEqual({ revision: 4, bytes: null, festivalExampleChecked: true })
+        expect(workshopSnapshots.get(otherAccountId)).toMatchObject({ revision: 1 })
+        expect(workshopSnapshots.get(otherAccountId)?.bytes).toEqual(festival.bytes)
+
+        const reopened = openWorkshop(accountId)
+        await vi.waitFor(() => expect(findExactButton(reopened, 'Datenbank anlegen')).toBeDefined())
+        expectEmptyWorkshop(reopened)
+        expect(workshopSnapshots.get(accountId)).toEqual({ revision: 4, bytes: null, festivalExampleChecked: true })
+    })
+
+    it('lädt bei einer gleichzeitigen Änderung den neueren Stand statt ihn zu löschen', async () => {
+        const accountId = 'werkstatt-konto-festival-konflikt'
+        const festival = run({ action: 'festival' })
+        const newer = run({ action: 'sql', bytes: festival.bytes, sql: 'CREATE TABLE notizen (inhalt TEXT);' })
+        workshopSnapshots.set(accountId, { revision: 3, bytes: festival.bytes })
+        const newerSnapshot = { revision: 4, bytes: newer.bytes, festivalExampleChecked: true }
+        vi.stubGlobal('Worker', class extends WorkshopWorkerDouble {
+            postMessage(message: Record<string, unknown>) {
+                if (workshopSnapshots.get(accountId)?.revision === 3) workshopSnapshots.set(accountId, newerSnapshot)
+                super.postMessage(message)
+            }
+        })
+
+        const view = openWorkshop(accountId)
+
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('notizen'))
+        expect(workshopSnapshots.get(accountId)).toEqual(newerSnapshot)
+    })
+
+    it('behält eine unveränderte Festival-Datei mit gesetztem Prüfmerkmal beim Wiederherstellen', async () => {
+        const accountId = 'werkstatt-konto-festival-geprueft'
+        const festival = run({ action: 'festival' })
+        workshopSnapshots.set(accountId, { revision: 1, bytes: festival.bytes, festivalExampleChecked: true })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('festivalfilme'))
+        await openListedTable(view, 'festivalfilme')
+
+        expect(view.text()).toContain('Spuren am Fluss')
+        expect(workshopSnapshots.get(accountId)).toMatchObject({ revision: 1, festivalExampleChecked: true })
+        expect(workshopSnapshots.get(accountId)?.bytes).toEqual(festival.bytes)
+        const saved = run({ action: 'inspect', bytes: workshopSnapshots.get(accountId)?.bytes, table: 'festivalfilme' })
+        expect(saved.workspace.table.records).toEqual(festival.workspace.table.records)
+    })
+
+    it('behält eine Festival-Datei mit zusätzlicher Tabelle unverändert und listet alle Tabellen', async () => {
+        const accountId = 'werkstatt-konto-festival-zusatz'
+        const festival = run({ action: 'festival' })
+        const { bytes } = run({ action: 'sql', bytes: festival.bytes, sql: "CREATE TABLE notizen (inhalt TEXT); INSERT INTO notizen VALUES ('Zusatz');" })
+        workshopSnapshots.set(accountId, { revision: 2, bytes })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('notizen'))
+
+        expect(listedTableNames(view)).toEqual(expect.arrayContaining(['festivalfilme', 'notizen']))
+        expect(listedTableNames(view)).toHaveLength(2)
+        await openListedTable(view, 'festivalfilme')
+        expect(view.text()).toContain('Spuren am Fluss')
+        await openListedTable(view, 'notizen')
+        expect(view.text()).toContain('Zusatz')
+
+        const stored = workshopSnapshots.get(accountId)!
+        expect(stored.revision).toBe(2)
+        expect(stored.bytes).toEqual(bytes)
+    })
+
+    it('behält eine Festival-Datei mit geänderter Zeile unverändert und wieder sichtbar', async () => {
+        const accountId = 'werkstatt-konto-festival-geaendert'
+        const festival = run({ action: 'festival' })
+        const changed = run({ action: 'sql', bytes: festival.bytes,
+            sql: "UPDATE festivalfilme SET titel = 'Neue Fassung am Fluss' WHERE id = 2;" })
+        workshopSnapshots.set(accountId, { revision: 5, bytes: changed.bytes })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('festivalfilme'))
+        await openListedTable(view, 'festivalfilme')
+
+        expect(view.text()).toContain('Neue Fassung am Fluss')
+        expect(view.text()).not.toContain('Spuren am Fluss')
+        const stored = workshopSnapshots.get(accountId)!
+        expect(stored.revision).toBe(5)
+        expect(stored.bytes).toEqual(changed.bytes)
+    })
+
+    it('behält eine eigene Tabelle namens festivalfilme unverändert und sichtbar', async () => {
+        const accountId = 'werkstatt-konto-eigenes-festival'
+        const custom = run({ action: 'sql', sql: "CREATE TABLE festivalfilme (titel TEXT); INSERT INTO festivalfilme VALUES ('Eigenes Kino');" })
+        workshopSnapshots.set(accountId, { revision: 1, bytes: custom.bytes })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('festivalfilme'))
+        await openListedTable(view, 'festivalfilme')
+
+        expect(view.text()).toContain('Eigenes Kino')
+        const stored = workshopSnapshots.get(accountId)!
+        expect(stored.revision).toBe(1)
+        expect(stored.bytes).toEqual(custom.bytes)
+        const saved = run({ action: 'inspect', bytes: stored.bytes, table: 'festivalfilme' })
+        expect(saved.workspace.table.fields.map(field => field.name)).toEqual(['titel'])
+    })
+
+    it('bereinigt eine byte-identisch importierte Festival-Datei weder beim Import noch beim erneuten Öffnen', async () => {
+        const accountId = 'werkstatt-konto-festival-import'
+        const festival = run({ action: 'festival' })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(findExactButton(view, 'Datenbank anlegen')).toBeDefined())
+
+        const picker = view.get('input[type="file"]')
+        Object.defineProperty(picker.element, 'files', {
+            configurable: true,
+            value: [new File([festival.bytes], 'festival.sqlite')],
+        })
+        await picker.trigger('change')
+
+        await vi.waitFor(() => expect(listedTableNames(view)).toContain('festivalfilme'))
+        expect(workshopSnapshots.get(accountId)).toMatchObject({ revision: 1, bytes: festival.bytes, festivalExampleChecked: true })
+        await openListedTable(view, 'festivalfilme')
+        expect(view.text()).toContain('Spuren am Fluss')
+
+        const reopened = openWorkshop(accountId)
+        await vi.waitFor(() => expect(listedTableNames(reopened)).toContain('festivalfilme'))
+        expect(workshopSnapshots.get(accountId)).toMatchObject({ revision: 1, festivalExampleChecked: true })
+        const saved = run({ action: 'inspect', bytes: workshopSnapshots.get(accountId)?.bytes, table: 'festivalfilme' })
+        expect(saved.workspace.table.records).toEqual(festival.workspace.table.records)
     })
 })

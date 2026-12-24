@@ -68,6 +68,7 @@ test('a guest link grants exactly a single, multiple or whole category selection
     $catalog = TeachingExplanationCatalog::all();
     $keys = match ($selection) {
         'single' => ['decimal-to-binary'],
+        'raspberry-pi' => ['raspberry-pi'],
         'multiple' => ['database-workshop', 'decimal-to-binary', 'book-queries'],
         'category' => array_keys(array_filter($catalog, fn (array $item): bool => $item['category'] === 'Zahlensysteme')),
         'all' => array_keys($catalog),
@@ -89,7 +90,7 @@ test('a guest link grants exactly a single, multiple or whole category selection
         ->assertExactJson(['explanations' => array_map(TeachingExplanationCatalog::find(...), $keys), 'expires_in' => 86400]);
     $this->getJson($this->links)->assertUnauthorized();
     Mail::assertNothingSent();
-})->with(['single', 'multiple', 'category', 'all']);
+})->with(['single', 'raspberry-pi', 'multiple', 'category', 'all']);
 
 test('guest links reject invalid, expired and revoked access and unauthorized management', function (): void {
     $this->freezeTime();
@@ -119,11 +120,12 @@ test('assigning explanations uses course materials and retains existing attachme
     ]);
     explanationAccessAs($this, $this->teacher);
     $this->getJson($this->base)->assertOk()->assertJsonCount(1, 'courses')
-        ->assertJsonCount(count(TeachingExplanationCatalog::all()), 'catalog');
+        ->assertJsonCount(count(TeachingExplanationCatalog::all()), 'catalog')
+        ->assertJsonFragment(['key' => 'raspberry-pi', 'title' => 'Raspberry Pi', 'category' => 'Raspberry Pi']);
     $courseUrl = $this->base.'/courses/'.$this->course->id;
     $this->getJson($courseUrl.'/dates')->assertOk()->assertJsonPath('dates.0.id', $this->date->id);
     $this->getJson($this->base.'/courses/'.$this->otherCourse->id.'/dates')->assertNotFound();
-    $keys = ['decimal-to-binary', 'database-workshop', 'database-fundamentals'];
+    $keys = ['decimal-to-binary', 'database-workshop', 'database-fundamentals', 'raspberry-pi'];
     $this->postJson($courseUrl.'/assignments', ['date_id' => $this->otherDate->id, 'keys' => $keys])->assertNotFound();
     $this->postJson($this->base.'/courses/'.$this->otherCourse->id.'/assignments', ['date_id' => $this->otherDate->id, 'keys' => $keys])->assertNotFound();
     foreach ([1, 2] as $attempt) {
@@ -137,6 +139,9 @@ test('assigning explanations uses course materials and retains existing attachme
     explanationAccessAs($this, $this->outsideCourse)->getJson($url)->assertForbidden();
     explanationAccessAs($this, $this->student)->getJson($url)->assertOk()
         ->assertJsonPath('explanation', 'database-workshop')->assertJsonPath('workspace_account', (string) $this->student->id);
+    $raspberryPi = $material->attachments()->where('explanation_key', 'raspberry-pi')->sole();
+    $this->getJson(route('student-material-explanations.show', $raspberryPi, false))->assertOk()
+        ->assertJsonPath('explanation', 'raspberry-pi')->assertJsonMissingPath('workspace_account');
     $this->getJson('/api/homepage/student/courses/'.$this->course->id)->assertOk()->assertJsonFragment(['preview_url' => $url]);
     explanationAccessAs($this, null);
     $this->getJson($url)->assertUnauthorized();

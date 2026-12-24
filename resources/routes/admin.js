@@ -2,7 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { consumeHopperTeachingCourse } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import {
-    networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
+    networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkQuestionsPath,
+    networkRoomPlanNumbers, networkRoomPlanPath,
     networkTasksPath, networkTestsPath,
 } from '@/pages/admin/teachingTools/networkRoomPlans'
 
@@ -125,17 +126,13 @@ export const routes = [
         meta: { capability: 'teaching' },
     },
     {
-        path: networkDeviceQuestionsPath,
+        path: networkQuestionsPath,
         component: TeachingTools,
-        props: { section: 'tests', testPage: 'device-questions' },
+        props: { section: 'tests', testPage: 'questions' },
         meta: { capability: 'teaching' },
     },
-    {
-        path: networkAdditionalQuestionsPath,
-        component: TeachingTools,
-        props: { section: 'tests', testPage: 'additional-questions' },
-        meta: { capability: 'teaching' },
-    },
+    { path: networkDeviceQuestionsPath, redirect: networkQuestionsPath, meta: { capability: 'teaching' } },
+    { path: networkAdditionalQuestionsPath, redirect: networkQuestionsPath, meta: { capability: 'teaching' } },
     ...networkRoomPlanNumbers.map(roomPlanNumber => ({
         path: networkRoomPlanPath(roomPlanNumber),
         component: TeachingTools,
@@ -149,6 +146,21 @@ export const routes = [
     { path: '/admin/teaching-tools/explanations/networks', component: TeachingTools, props: { section: 'explanations', category: 'networks' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/artificial-intelligence', component: TeachingTools, props: { section: 'explanations', category: 'artificial-intelligence' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases', component: TeachingTools, props: { section: 'explanations', category: 'databases' }, meta: { capability: 'teaching' } },
+    {
+        path: '/admin/teaching-tools/explanations/databases/overview',
+        name: 'teaching-explanations-databases-overview',
+        component: TeachingTools,
+        props: { section: 'explanations', category: 'databases' },
+        meta: { capability: 'teaching', explanationOverview: true },
+    },
+    { path: '/admin/teaching-tools/explanations/raspberry-pi', component: TeachingTools, props: { section: 'explanations', category: 'raspberry-pi' }, meta: { capability: 'teaching' } },
+    {
+        path: '/admin/teaching-tools/explanations/raspberry-pi/overview',
+        name: 'teaching-explanations-raspberry-pi-overview',
+        component: TeachingTools,
+        props: { section: 'explanations', category: 'raspberry-pi' },
+        meta: { capability: 'teaching', explanationOverview: true },
+    },
     { path: '/admin/teaching-tools/explanations/databases/workshop', component: TeachingTools, props: { section: 'explanations', category: 'database-workshop' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/database-workshop', redirect: '/admin/teaching-tools/explanations/databases/workshop' },
     { path: '/admin/teaching-tools/explanations/table-design', component: TeachingTools, props: { section: 'explanations', explanation: 'table-design' }, meta: { capability: 'teaching' } },

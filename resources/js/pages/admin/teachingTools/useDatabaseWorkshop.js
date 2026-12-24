@@ -56,6 +56,40 @@ export function useDatabaseWorkshop(account) {
         })
     }
 
+    async function reloadLatestWorkspace(table = workspace.value.table?.name) {
+        const latest = await readWorkshopSnapshot(storage, account)
+        const restored = latest.bytes ? (await workerRequest({ action: 'inspect', bytes: latest.bytes, table })).workspace
+            : { objects: [], table: null }
+        revision = latest.revision
+        bytes.value = latest.bytes
+        workspace.value = restored
+        unsaved.value = false
+        queryResult.value = null
+    }
+
+    async function removeFestivalExample() {
+        let nextRevision
+        try {
+            nextRevision = await saveWorkshopSnapshot(storage, account, revision, null)
+        } catch {
+            error.value = 'Die Beispieldatenbank konnte nicht entfernt werden. Der gespeicherte Stand blieb erhalten.'
+            return false
+        }
+
+        if (nextRevision === null) {
+            await reloadLatestWorkspace()
+            return true
+        }
+
+        revision = nextRevision
+        bytes.value = null
+        workspace.value = { objects: [], table: null }
+        queryResult.value = null
+        unsaved.value = false
+        status.value = 'Die mitgelieferte Beispieldatenbank wurde entfernt.'
+        return true
+    }
+
     async function perform(action, input = {}, message = '') {
         if (busy.value || closed) return false
         busy.value = true
@@ -69,6 +103,10 @@ export function useDatabaseWorkshop(account) {
                 table: workspace.value.table?.name, offset: workspace.value.table?.offset ?? 0, ...input,
             })
             executing.value = false
+            if (action === 'restore' && response.obsoleteFestivalExample) {
+                if (!(await removeFestivalExample())) workspace.value = response.workspace
+                return true
+            }
             if (response.bytes && (!equalBytes(bytes.value, response.bytes) || unsaved.value)) {
                 if (storage) {
                     let nextRevision
@@ -78,13 +116,7 @@ export function useDatabaseWorkshop(account) {
                         unsaved.value = true
                     }
                     if (nextRevision === null) {
-                        const latest = await readWorkshopSnapshot(storage, account)
-                        revision = latest.revision
-                        bytes.value = latest.bytes
-                        workspace.value = (await workerRequest({ action: 'inspect', bytes: latest.bytes,
-                            table: input.table ?? workspace.value.table?.name })).workspace
-                        unsaved.value = false
-                        queryResult.value = null
+                        await reloadLatestWorkspace(input.table ?? workspace.value.table?.name)
                         throw new Error('Ein anderer Tab hat gespeichert. Der neuere Stand wurde geladen. Wiederhole deine Änderung hier.')
                     }
                     if (nextRevision) {
@@ -111,9 +143,10 @@ export function useDatabaseWorkshop(account) {
     async function initialize() {
         if (account === null) {
             unsaved.value = true
-            ready.value = await perform('inspect')
+            ready.value = true
             return
         }
+        let festivalExampleChecked = false
         try {
             storage = await openWorkshopStorage()
             if (closed) {
@@ -123,12 +156,13 @@ export function useDatabaseWorkshop(account) {
             const saved = await readWorkshopSnapshot(storage, account)
             bytes.value = saved.bytes
             revision = saved.revision
+            festivalExampleChecked = saved.festivalExampleChecked === true
         } catch {
             storage?.close()
             storage = undefined
             unsaved.value = true
         }
-        ready.value = await perform('inspect')
+        ready.value = !bytes.value || await perform(festivalExampleChecked ? 'inspect' : 'restore')
     }
 
     onMounted(initialize)

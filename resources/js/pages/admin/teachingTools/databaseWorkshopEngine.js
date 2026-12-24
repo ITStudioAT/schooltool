@@ -367,6 +367,16 @@ export function processWorkshopRequest(SQLite, request) {
         database.run('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON;')
         const refreshedTable = action === 'create' ? request.createdTable : selected
         const workspace = inspect(database, refreshedTable, offset)
+        if (action === 'restore') {
+            if (bytes && workspace.objects.length === 1 && workspace.objects[0].name === 'festivalfilme') {
+                const original = processWorkshopRequest(SQLite, { action: 'festival' }).bytes
+                if (original.length === bytes.length && original.every((byte, index) => byte === bytes[index])) {
+                    return { workspace, obsoleteFestivalExample: true }
+                }
+            }
+
+            return { workspace }
+        }
         if (action === 'inspect') return { workspace }
 
         if (action === 'reset') database.run('PRAGMA user_version = 0')

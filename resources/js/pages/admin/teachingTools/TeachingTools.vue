@@ -106,7 +106,7 @@ const accountKey = computed(() => admin.config?.user?.id && currentSchoolId.valu
 const schoolItems = computed(() => [{ id: allSchools, name: 'Alle meine Schulen' }, ...schools.value])
 const filterApplies = computed(() => (
     (props.section === 'multiple-choice' && !route.query.catalog)
-    || (props.section === 'tests' && ['networks', 'device-questions', 'additional-questions'].includes(props.testPage))
+    || (props.section === 'tests' && ['networks', 'questions'].includes(props.testPage))
     || (props.section === 'games' && props.game === 'number-systems')
 ))
 const scope = computed(() => {

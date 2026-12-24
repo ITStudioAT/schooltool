@@ -28,7 +28,7 @@ export function saveWorkshopSnapshot(storage, account, revision, bytes) {
         let conflict = false
         request.onsuccess = () => {
             conflict = (request.result?.revision ?? 0) !== revision
-            if (!conflict) store.put({ revision: revision + 1, bytes }, account)
+            if (!conflict) store.put({ revision: revision + 1, bytes, festivalExampleChecked: true }, account)
         }
         transaction.oncomplete = () => resolve(conflict ? null : revision + 1)
         transaction.onabort = () => reject(transaction.error)

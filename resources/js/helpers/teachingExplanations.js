@@ -20,13 +20,21 @@ const explanationComponents = {
     'table-design': defineAsyncComponent(() => import('@/pages/admin/teachingTools/TableDesignExplanation.vue')),
     'book-queries': defineAsyncComponent(() => import('@/pages/admin/teachingTools/BookQueriesExplanation.vue')),
     'database-workshop': defineAsyncComponent(() => import('@/pages/admin/teachingTools/DatabaseWorkshop.vue')),
+    'raspberry-pi': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiLearningLab.vue')),
 }
 
 export const teachingExplanationCategories = [
     { key: 'number-systems', title: 'Zahlensysteme', icon: 'mdi-numeric-2-box-multiple-outline' },
     { key: 'networks', title: 'Netzwerke', icon: 'mdi-lan', previewIcon: 'mdi-lan-connect' },
     { key: 'artificial-intelligence', title: 'Künstliche Intelligenz', icon: 'mdi-brain', previewIcon: 'mdi-brain' },
-    { key: 'databases', title: 'Datenbanken', overviewTitle: 'Datenbank Labor', icon: 'mdi-database-outline', previewIcon: 'mdi-table' },
+    {
+        key: 'databases', title: 'Datenbanken', icon: 'mdi-database-outline', previewIcon: 'mdi-table',
+        overviewRoute: 'teaching-explanations-databases-overview',
+    },
+    {
+        key: 'raspberry-pi', title: 'Raspberry Pi', icon: 'mdi-raspberry-pi',
+        overviewRoute: 'teaching-explanations-raspberry-pi-overview',
+    },
 ]
 
 export const teachingExplanations = [
@@ -49,6 +57,10 @@ export const teachingExplanations = [
         key: 'book-queries', category: 'databases', title: 'Abfragen',
         description: 'Öffne die Tabelle buch und bearbeite ihre Beispieldatensätze.',
         previewProps: { openImmediately: true },
+    },
+    {
+        key: 'raspberry-pi', category: 'raspberry-pi', title: 'Erste Schritte',
+        description: 'Lerne den Raspberry Pi Pico 2 kennen und starte mit MicroPython.',
     },
 ].map(item => item.category === 'number-systems'
     ? { sourceSystem: 'Dezimal', ...item, ...numberSystemNotation(item.base), sourceNotation: numberSystemNotation(item.sourceBase || 10) }

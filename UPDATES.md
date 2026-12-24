@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.34
+
+- Die Erklärungen enthalten einen Einstieg in den Raspberry Pi Pico 2: Thonny und MicroPython einrichten, erste Befehle ausprobieren und die eingebaute LED steuern. Die Erklärung lässt sich als Unterrichtsmaterial teilen.
+- Unter „Datenbanken“ sind das Datenbank-Labor und die SQL-Werkstätte getrennt auswählbar. In der Werkstätte lässt sich eine leere SQLite-Datenbank anlegen oder eine bestehende Datei importieren.
+- Der Fragenpool für Netzwerktests zeigt Gerätefragen und zusätzliche Fragen gemeinsam. Die Bearbeitungsrechte bleiben unverändert.
+
 ## 3.58.33
 
 - Das Datenbank-Labor erklärt Beziehungen in beiden Richtungen anhand konkreter Buchzeilen: Von einem Buch zum Genre und vom Genre zu allen passenden Büchern.

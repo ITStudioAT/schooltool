@@ -5,13 +5,8 @@
                 <h1 id="database-lab-title">Datenbank-Labor</h1>
                 <p>Tabellen entwerfen und SQL-Abfragen ausprobieren</p>
             </div>
-            <div class="lab-header-actions">
-                <RouterLink v-if="!standalone" class="primary workshop-link" :to="workshopLocation">
-                    SQL-Werkstatt
-                </RouterLink>
-                <a v-if="v4 && !standalone && chapterPdf" class="quiet-action pdf-download" :href="chapterPdf.href"
-                    :download="chapterPdf.download">{{ chapterPdf.label }}</a>
-            </div>
+            <a v-if="v4 && !standalone && chapterPdf" class="quiet-action pdf-download" :href="chapterPdf.href"
+                :download="chapterPdf.download">{{ chapterPdf.label }}</a>
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
@@ -561,7 +556,6 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import datatypesPdf from './datentypen-datenbanken.pdf?inline'
@@ -576,7 +570,6 @@ const props = defineProps({
     standalone: Boolean,
     v4: Boolean,
     locationQuery: { type: Object, default: null },
-    workshopLocation: { type: Object, default: null },
 })
 const emit = defineEmits(['navigate'])
 
@@ -899,8 +892,6 @@ function move(direction) {
 .lab-chapters button[aria-current] { color: white; border-color: var(--accent); background: var(--accent); }
 .design-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
-.lab-header-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
-.workshop-link { display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; text-decoration: none; }
 .pdf-download { display: inline-flex; align-items: center; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
 .lab-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }

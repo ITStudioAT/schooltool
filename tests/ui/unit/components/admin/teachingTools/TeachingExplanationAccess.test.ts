@@ -14,6 +14,7 @@ const catalog = [
     { key: 'decimal-to-binary', title: 'Dezimal auf Dual', category: 'Zahlensysteme' },
     { key: 'database-fundamentals', title: 'Datenbank-Labor', category: 'Datenbanken' },
     { key: 'database-workshop', title: 'SQL-Werkstatt', category: 'Datenbanken' },
+    { key: 'raspberry-pi', title: 'Raspberry Pi', category: 'Raspberry Pi' },
 ]
 
 const slot = { template: '<div><slot /></div>' }
@@ -146,6 +147,13 @@ it.each([false, true])('opens the same access dialog from the normal explanation
     await flushPromises()
     expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Datenbanken'])
     expect(wrapper.get<HTMLInputElement>('input[value="database-workshop"]').element.checked).toBe(true)
+
+    await router.push('/admin/teaching-tools/explanations/raspberry-pi')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Freigaben')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['Raspberry Pi'])
+    expect(wrapper.get<HTMLInputElement>('input[value="raspberry-pi"]').element.checked).toBe(true)
 
     await router.push('/admin/teaching-tools/explanations')
     await flushPromises()

@@ -1,8 +1,8 @@
 <template>
     <section class="explanations" :class="{ 'explanations--v4': v4 }">
         <div class="explanation-tools">
-            <button v-if="inDatabaseView" type="button" class="explanation-action" @click="previewOpened = true">
-                <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Schüleransicht testen
+            <button v-if="inLabView" type="button" class="explanation-action" @click="previewOpened = true">
+                <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Vorschau
             </button>
             <TeachingExplanationAccess v-if="currentExplanation || currentCategory || inDatabaseWorkshop"
                 :key="currentExplanation?.key ?? category" :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
@@ -13,7 +13,7 @@
         </div>
         <template v-if="currentExplanation">
             <div class="explanation-detail">
-                <RouterLink :to="`/admin/teaching-tools/explanations/${currentExplanation.category}`" class="explanations__back">← Zur Kategorie {{ explanationCategory?.title }}</RouterLink>
+                <RouterLink :to="categoryDestination(explanationCategory)" class="explanations__back">← Zur Kategorie {{ explanationCategory.title }}</RouterLink>
                 <header class="explanation-detail__heading">
                     <h1>{{ currentExplanation.title }}</h1>
                     <p class="explanation-detail__summary">{{ currentExplanation.description }}<template v-if="currentExplanation.category === 'number-systems'"> Mit eigener Zahl, Weiter, Zurück und Neustart.</template></p>
@@ -30,18 +30,21 @@
                         <h2 id="explanation-preview-title">{{ currentExplanation.category === 'networks' ? 'Schüleransicht ansehen' : 'Erst selbst ausprobieren' }}</h2>
                         <p>Teste die Erklärung so, wie deine Schüler:innen sie sehen.</p>
                         <button type="button" class="explanation-action explanation-preview__button" @click="previewOpened = true">
-                            <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Schüleransicht testen
+                            <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Vorschau
                         </button>
                     </div>
                 </section>
             </div>
         </template>
-        <template v-else-if="inDatabaseView">
-            <RouterLink v-if="inDatabaseWorkshop" :to="labLocation" class="explanations__back">
-                ← Zu den Lernteilen im Datenbank-Labor
+        <template v-else-if="inLabView">
+            <RouterLink v-if="inDatabaseView" :to="databaseOverviewLocation" class="explanations__back">
+                ← Zur Auswahl Datenbanken
             </RouterLink>
-            <RouterLink v-else to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <dialog ref="focusDialog" class="database-focus-dialog" aria-labelledby="database-lab-title"
+            <RouterLink v-else :to="categoryDestination(currentCategory)" class="explanations__back">
+                ← Zur Kategorie {{ currentCategory.title }}
+            </RouterLink>
+            <dialog ref="focusDialog" class="database-focus-dialog"
+                :aria-labelledby="inRaspberryPiLab ? 'raspberry-pi-lab-title' : 'database-lab-title'"
                 @cancel.prevent="closeFocusMode" @close="handleFocusDialogClose">
                 <header class="database-focus-toolbar">
                     <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
@@ -51,11 +54,12 @@
             </dialog>
             <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
                 <KeepAlive>
-                    <DatabaseLearningLab v-if="!previewOpened" v-show="!inDatabaseWorkshop"
+                    <component :is="raspberryPiLab" v-if="inRaspberryPiLab && !previewOpened" />
+                    <DatabaseLearningLab v-else-if="inDatabaseLab && !previewOpened"
                         :v4="v4"
                         :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
                         :pilot-available="admin.config?.database_lab_pilot_available === true"
-                        :location-query="labLocationQuery" :workshop-location="workshopLocation" @navigate="navigateLab" />
+                        :location-query="labLocationQuery" @navigate="navigateLab" />
                 </KeepAlive>
             </Teleport>
             <template v-if="inDatabaseWorkshop">
@@ -66,7 +70,7 @@
                 <p v-if="!previewOpened && !admin.config?.user?.id" role="status">Die SQL-Werkstatt wird geöffnet …</p>
             </template>
         </template>
-        <v-dialog v-if="previewKey" v-model="previewOpened" fullscreen aria-label="Schüleransicht testen">
+        <v-dialog v-if="previewKey" v-model="previewOpened" fullscreen aria-label="Schüleransicht">
             <v-card class="explanation-student-preview">
                 <header class="explanation-preview-toolbar"><span>Schüleransicht</span><button type="button" class="explanation-action" aria-label="Erklärung schließen" title="Erklärung schließen" @click="previewOpened = false"><v-icon icon="mdi-close" size="22" aria-hidden="true" />Vorschau beenden</button></header>
                 <div class="explanation-preview-content">
@@ -79,12 +83,13 @@
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <header><h1>{{ currentCategory.title }}</h1></header>
             <ul class="explanations__grid" aria-label="Verfügbare Erklärungen">
-                <li v-for="item in categoryExplanations" :key="item.key" class="explanation-card">
-                    <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile" :aria-label="`${item.title} öffnen`">
+                <li v-for="item in categoryOptions" :key="item.key" class="explanation-card">
+                    <RouterLink :to="optionDestination(item)" class="explanation-tile" :aria-label="`${item.title} öffnen`">
                         <div v-if="item.category === 'number-systems'" class="explanation-tile__preview" aria-hidden="true"><span>{{ item.sourceNotation.prefix }}{{ item.example }}<sub v-if="item.sourceNotation.subscript">{{ item.sourceNotation.subscript }}</sub></span><span class="explanation-tile__arrow">→</span><span>{{ item.prefix }}{{ item.result }}<sub v-if="item.subscript">{{ item.subscript }}</sub></span></div>
-                        <div v-else class="explanation-tile__preview" aria-hidden="true"><v-icon :icon="currentCategory.previewIcon" size="36" /></div>
-                        <div class="explanation-tile__copy"><div><v-icon :icon="currentCategory.icon" size="20" aria-hidden="true" /><h2>{{ item.title }}</h2></div>
-                            <span class="explanation-tile__open">Erklärung öffnen <span aria-hidden="true">↗</span></span>
+                        <div v-else class="explanation-tile__preview" aria-hidden="true"><v-icon :icon="item.icon ?? currentCategory.previewIcon ?? currentCategory.icon" size="36" /></div>
+                        <div class="explanation-tile__copy"><div><v-icon :icon="item.icon ?? currentCategory.icon" size="20" aria-hidden="true" /><h2>{{ item.title }}</h2></div>
+                            <p v-if="currentCategory.overviewRoute && item.description">{{ item.description }}</p>
+                            <span class="explanation-tile__open">{{ item.path ? 'Öffnen' : 'Erklärung öffnen' }} <span aria-hidden="true">↗</span></span>
                         </div>
                     </RouterLink>
                 </li>
@@ -95,10 +100,10 @@
             <ul class="explanations__grid explanations__grid--categories" aria-label="Verfügbare Kategorien">
                 <li v-for="item in teachingExplanationCategories" :key="item.key"
                     :class="{ 'explanation-category--database': item.key === 'databases' }">
-                    <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile"
-                        :aria-label="`${item.overviewTitle ?? item.title} öffnen`">
-                        <div class="explanation-tile__copy"><v-icon :icon="item.icon" size="24" aria-hidden="true" /><h2>{{ item.overviewTitle ?? item.title }}</h2>
-                            <p>{{ teachingExplanations.filter(explanation => explanation.category === item.key).length }} {{ teachingExplanations.filter(explanation => explanation.category === item.key).length === 1 ? 'Erklärung' : 'Erklärungen' }}</p>
+                    <RouterLink :to="categoryDestination(item)" class="explanation-tile"
+                        :aria-label="`${item.title} öffnen`">
+                        <div class="explanation-tile__copy"><v-icon :icon="item.icon" size="24" aria-hidden="true" /><h2>{{ item.title }}</h2>
+                            <p>{{ categoryCountLabel(item.key) }}</p>
                             <span class="explanation-tile__open">Öffnen <span aria-hidden="true">→</span></span>
                         </div>
                     </RouterLink>
@@ -121,17 +126,36 @@ const admin = useAdminStore()
 const router = useRouter()
 const route = useRoute()
 const labPath = '/admin/teaching-tools/explanations/databases'
+const databaseOptions = [
+    {
+        key: 'database-fundamentals', title: 'Datenbank Labor', path: labPath, icon: 'mdi-database-outline',
+        description: 'Lerne Schritt für Schritt, wie Tabellen und SQL-Abfragen funktionieren.',
+    },
+    {
+        key: 'database-workshop', title: 'SQL-Werkstätte', path: `${labPath}/workshop`, icon: 'mdi-console',
+        description: 'Lege eigene Tabellen an und probiere SQL-Abfragen aus.',
+    },
+]
+const databaseCategory = teachingExplanationCategories.find(item => item.key === 'databases')
+const raspberryPiLabKey = 'raspberry-pi'
+const raspberryPiLab = teachingExplanationComponent(raspberryPiLabKey)
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
 const inDatabaseWorkshop = computed(() => props.category === 'database-workshop')
-const inDatabaseView = computed(() => props.category === 'databases' || inDatabaseWorkshop.value)
+const inDatabaseLab = computed(() => props.category === databaseCategory.key && !route.meta.explanationOverview)
+const inDatabaseView = computed(() => inDatabaseLab.value || inDatabaseWorkshop.value)
+const inRaspberryPiLab = computed(() => props.category === raspberryPiLabKey && !route.meta.explanationOverview)
+const inLabView = computed(() => inDatabaseView.value || inRaspberryPiLab.value)
 const isBookQueries = computed(() => props.explanation === 'book-queries')
 const explanationCategory = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category))
 const currentCategory = computed(() => teachingExplanationCategories.find(item => item.key === props.category))
-const categoryExplanations = computed(() => teachingExplanations.filter(item => item.category === props.category))
+const categoryOptions = computed(() => props.category === databaseCategory.key
+    ? databaseOptions
+    : teachingExplanations.filter(item => item.category === props.category))
 const previewKey = computed(() => {
     if (currentExplanation.value) return currentExplanation.value.key
     if (inDatabaseWorkshop.value) return 'database-workshop'
-    return inDatabaseView.value ? 'database-fundamentals' : null
+    if (inRaspberryPiLab.value) return raspberryPiLabKey
+    return inDatabaseLab.value ? 'database-fundamentals' : null
 })
 const labLocationQuery = computed(() => ({
     chapter: route.query.chapter,
@@ -143,33 +167,47 @@ const previewLocationQuery = computed(() => ({
     section: route.query.previewSection,
     step: route.query.previewStep,
 }))
-const labLocation = computed(() => labDestination(labPath))
-const workshopLocation = computed(() => labDestination(`${labPath}/workshop`))
+const databaseOverviewLocation = computed(() => labDestination(categoryDestination(databaseCategory)))
 const previewProps = computed(() => previewKey.value === 'database-fundamentals'
     ? { standalone: true, locationQuery: previewLocationQuery.value }
     : currentExplanation.value?.previewProps ?? {})
 const previewOpened = computed({
     get: () => Boolean(previewKey.value) && route.query.preview === '1',
     set(opened) {
-        const query = inDatabaseView.value ? labDestination(route.path).query : { ...route.query }
+        const query = inLabView.value ? labDestination({ path: route.path }).query : { ...route.query }
         query.preview = opened ? '1' : undefined
         pushQuery(query)
     },
 })
-const focusModeAvailable = computed(() => props.v4 && props.category === 'databases'
+const focusModeAvailable = computed(() => (inRaspberryPiLab.value || (props.v4 && inDatabaseLab.value))
     && !previewOpened.value && !currentExplanation.value)
 const focusModeOpen = computed(() => focusModeAvailable.value && route.query.focus === '1')
 const focusDialog = ref(null)
 const focusEntryButton = ref(null)
 const focusExitButton = ref(null)
 
-function labDestination(path) {
+function categoryDestination(category) {
+    return category.overviewRoute ? { name: category.overviewRoute } : { path: `/admin/teaching-tools/explanations/${category.key}` }
+}
+
+function optionDestination(option) {
+    return option.path ? labDestination({ path: option.path }) : { path: `/admin/teaching-tools/explanations/${option.key}` }
+}
+
+function categoryCountLabel(categoryKey) {
+    if (categoryKey === databaseCategory.key) return `${databaseOptions.length} Bereiche`
+
+    const count = teachingExplanations.filter(item => item.category === categoryKey).length
+    return `${count} ${count === 1 ? 'Erklärung' : 'Erklärungen'}`
+}
+
+function labDestination(destination) {
     const query = { ...route.query }
     for (const key of ['focus', 'preview', 'previewChapter', 'previewSection', 'previewStep']) {
         delete query[key]
     }
 
-    return { path, query, hash: route.hash }
+    return { ...destination, query, hash: route.hash }
 }
 
 function pushQuery(query) {
@@ -200,12 +238,13 @@ function handleFocusDialogClose() {
     if (focusDialog.value && !focusDialog.value.open) closeFocusMode()
 }
 
-watch([focusModeOpen, focusDialog], ([open, dialog], [wasOpen]) => {
+watch([focusModeOpen, focusDialog], ([open, dialog], [wasOpen, previousDialog]) => {
     if (open && dialog && !dialog.open) {
         dialog.showModal()
         focusExitButton.value?.focus()
     } else if (!open) {
-        if (dialog?.open) dialog.close()
+        const closingDialog = dialog ?? previousDialog
+        if (closingDialog?.open) closingDialog.close()
         if (wasOpen) focusEntryButton.value?.focus()
     }
 }, { flush: 'post' })
@@ -279,7 +318,7 @@ onBeforeUnmount(() => {
 .database-focus-dialog { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #f5f8fa; color: #173458; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .database-focus-dialog::backdrop { background: #f5f8fa; }
 .database-focus-toolbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: flex-end; align-items: center; padding: 6px 16px; background: #fff; border-bottom: 1px solid #c8d5e5; }
-.database-focus-dialog :deep(.database-lab) { width: 100%; max-width: none; margin: 0; border-inline: 0; border-radius: 0; }
+.database-focus-dialog :deep(:is(.database-lab, .raspberry-pi-lab)) { width: 100%; max-width: none; margin: 0; border-inline: 0; border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .explanation-tile { transition: none; } }
 @media (max-width: 560px) {
     .explanations { padding: 12px 4px 28px; }
