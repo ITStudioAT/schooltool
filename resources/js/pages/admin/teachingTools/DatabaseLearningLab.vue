@@ -9,8 +9,8 @@
                 <RouterLink v-if="!standalone" class="primary workshop-link" :to="workshopLocation">
                     SQL-Werkstatt
                 </RouterLink>
-                <a v-if="v4 && !standalone && chapterIndex === 0" class="quiet-action pdf-download" :href="fundamentalsPdf"
-                    download="grundlagen-datenbanken.pdf">Grundlagen als PDF</a>
+                <a v-if="v4 && !standalone && chapterPdf" class="quiet-action pdf-download" :href="chapterPdf.href"
+                    :download="chapterPdf.download">{{ chapterPdf.label }}</a>
             </div>
         </header>
 
@@ -385,17 +385,21 @@
                         </div>
 
                         <div v-else-if="step.view === 'shop-relation'" class="relation-stage">
-                            <DatabaseLabTable :caption="step.cardinality ? 'genres · 1-Seite' : 'genres'"
+                            <DatabaseLabTable v-if="step.cardinality" caption="genres · 1-Seite"
                                 :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
+                            <DatabaseLabTable v-else caption="buecher"
+                                :columns="step.bookColumns" :rows="step.books" :highlight="step.bookHighlight" />
                             <div v-if="step.cardinality" class="relation-arrow relation-cardinality" role="img"
                                 aria-label="1 zu n: Jedes Buch verweist auf ein Genre">
                                 <span aria-hidden="true">1</span>
                                 <strong aria-hidden="true">←</strong>
                                 <span aria-hidden="true">n</span>
                             </div>
-                            <div v-else class="relation-arrow"><span>verweist auf</span><strong aria-hidden="true">←</strong></div>
-                            <DatabaseLabTable :caption="step.cardinality ? 'buecher · n-Seite' : 'buecher'"
+                            <div v-else class="relation-arrow"><span>verweist auf</span><strong aria-hidden="true">→</strong></div>
+                            <DatabaseLabTable v-if="step.cardinality" caption="buecher · n-Seite"
                                 :columns="step.bookColumns" :rows="step.books" :highlight="step.bookHighlight" />
+                            <DatabaseLabTable v-else caption="genres"
+                                :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
                             <div class="relation-legend">
                                 <p><code>genres.id</code><span>Primärschlüssel</span></p>
                                 <p><code>buecher.genre_id</code><span>Fremdschlüssel</span></p>
@@ -411,11 +415,19 @@
                         <div v-else-if="step.view === 'relation-directions'" class="type-grid">
                             <section class="type-card">
                                 <h3>Zu welchem Genre gehört „Die Insel der Entdecker“?</h3>
-                                <p>Lies in <code>buecher</code> die <code>genre_id</code> <strong>{{ abenteuerGenre.id }}</strong> ab. In <code>genres</code> findest du unter dieser ID „Abenteuer“.</p>
+                                <p><strong>1.</strong> Finde in <code>buecher</code> die Zeile „{{ step.exampleBook.titel }}“ (Buch-ID {{ step.exampleBook.id }}).</p>
+                                <DatabaseLabTable class="comparison-table" caption="buecher · Gefundenes Buch"
+                                    :columns="step.bookColumns" :rows="step.books" :highlight="step.bookHighlight" />
+                                <p><strong>2.</strong> Der markierte Wert in <code>genre_id</code> lautet <strong>{{ step.exampleBook.genre_id }}</strong>. Suche diese {{ step.exampleBook.genre_id }} in <code>genres.id</code> (nicht in <code>buecher.id</code>).</p>
+                                <DatabaseLabTable class="comparison-table comparison-table--genres" caption="genres · Passendes Genre"
+                                    :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
                             </section>
                             <section class="type-card">
                                 <h3>Welche Bücher gehören zum Genre „Abenteuer“?</h3>
-                                <p>Suche alle Bücher mit <code>genre_id</code> <strong>{{ abenteuerGenre.id }}</strong>. „Der geheime Garten“ und „Die Insel der Entdecker“ tragen beide diese ID.</p>
+                                <p>Beginne bei „{{ abenteuerGenre.name }}“ in <code>genres</code> (ID {{ abenteuerGenre.id }}). Prüfe alle Zeilen in <code>buecher</code> nach <code>genre_id = {{ abenteuerGenre.id }}</code>.</p>
+                                <DatabaseLabTable caption="buecher · Alle fünf Bücher"
+                                    :columns="step.bookColumns" :rows="step.allBooks" :match-ids="step.matchIds" />
+                                <p><strong>Ergebnis:</strong> Zum Genre „{{ abenteuerGenre.name }}“ gehören {{ directionResultText }}.</p>
                             </section>
                         </div>
 
@@ -552,7 +564,10 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
+import datatypesPdf from './datentypen-datenbanken.pdf?inline'
 import fundamentalsPdf from './grundlagen-datenbanken.pdf?inline'
+import selectionQueryPdf from './selektionsabfragen-datenbanken.pdf?inline'
+import tableDesignPdf from './tabellenentwurf-datenbanken.pdf?inline'
 import { abenteuerGenre, bookColumns, bookGenres, books, booksWithGenreIds, chapters, datatypeExamples, designIntroduction } from './databaseLearningLabData'
 
 const props = defineProps({
@@ -665,6 +680,14 @@ const datatypeExampleSql = computed(() => {
     return `CREATE TABLE buecher (\n    ${name} ${type}\n);`
 })
 
+const chapterPdfs = {
+    grundlagen: { href: fundamentalsPdf, download: 'grundlagen-datenbanken.pdf', label: 'Grundlagen als PDF' },
+    tabellenentwurf: { href: tableDesignPdf, download: 'tabellenentwurf-datenbanken.pdf', label: 'Tabellenentwurf als PDF' },
+    datentypen: { href: datatypesPdf, download: 'datentypen-datenbanken.pdf', label: 'Datentypen als PDF' },
+    selektionsabfragen: { href: selectionQueryPdf, download: 'selektionsabfragen-datenbanken.pdf', label: 'Selektionsabfragen als PDF' },
+}
+const chapterPdf = computed(() => chapterPdfs[chapters[chapterIndex.value].slug])
+
 const isDesign = computed(() => chapterIndex.value === 1)
 const steps = computed(() => isDesign.value ? designSections[designSectionIndex.value].steps : chapters[chapterIndex.value].steps)
 const step = computed(() => steps.value[stepIndex.value])
@@ -718,6 +741,9 @@ const results = computed(() => {
         : conditions.every(condition => condition.matches(book)))
 })
 const matchIds = computed(() => results.value.map(book => book.id))
+const directionResultText = computed(() => (step.value.matchingBooks ?? [])
+    .map(book => `„${book.titel}“ (Buch-ID ${book.id})`)
+    .join(' und '))
 const joinGenre = computed(() => step.value.genres ? joinGenreFilter.value : '')
 const joinResults = computed(() => joinGenre.value
     ? step.value.rows.filter(book => book.genre === joinGenre.value)

@@ -126,6 +126,8 @@ const booksWithGenreNames = booksWithGenreIds.map(book => ({
     titel: book.titel,
     genre: bookGenres.find(genre => genre.id === book.genre_id).name,
 }))
+const directionExampleBook = booksWithGenreIds.find(book => book.titel === 'Die Insel der Entdecker')
+const directionMatchingBooks = booksWithGenreIds.filter(book => book.genre_id === abenteuerGenre.id)
 const bookJoin = {
     view: 'shop-join',
     columns: [{ key: 'titel' }, { key: 'genre' }],
@@ -326,6 +328,16 @@ export const chapters = [
         },
         { slug: 'beide-richtungen', view: 'relation-directions', title: 'Die Zuordnung in beide Richtungen lesen', tab: 'Beide Richtungen',
             summary: 'Die gleiche Zuordnung beantwortet zwei Fragen: Welches Genre gehört zu einem Buch, und welche Bücher gehören zu einem Genre?',
+            bookColumns: bookLookupColumns,
+            exampleBook: directionExampleBook,
+            books: [directionExampleBook],
+            bookHighlight: { row: directionExampleBook.id, column: genreIdColumn.key },
+            genreColumns: genreLookupColumns,
+            genres: [abenteuerGenre],
+            genreHighlight: { row: abenteuerGenre.id, column: 'id' },
+            allBooks: booksWithGenreIds,
+            matchIds: directionMatchingBooks.map(book => book.id),
+            matchingBooks: directionMatchingBooks,
         },
         { slug: 'eins-zu-viele', view: 'shop-relation', title: '1:n-Beziehung', tab: '1:n-Beziehung',
             summary: 'Zu einem Genre können mehrere Bücher gehören. Jedes Buch ist in dieser Variante genau einem Genre zugeordnet.',

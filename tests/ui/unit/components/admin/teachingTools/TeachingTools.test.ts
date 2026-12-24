@@ -1902,6 +1902,71 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(heading()).toBe('Einen Ersatzpreis centgenau speichern'))
     })
 
+    it('shows the chapter-specific PDF download only in the matching V4 lab chapters', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', 42, ['teacher'], true)
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const pdfLink = () => lab.find('a.pdf-download')
+
+        expect(pdfLink().text()).toBe('Grundlagen als PDF')
+        expect(pdfLink().attributes('download')).toBe('grundlagen-datenbanken.pdf')
+        const fundamentalsHref = pdfLink().attributes('href')
+        expect(fundamentalsHref).toBeTruthy()
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(pdfLink().text()).toBe('Tabellenentwurf als PDF')
+        expect(pdfLink().attributes('download')).toBe('tabellenentwurf-datenbanken.pdf')
+        const designHref = pdfLink().attributes('href')
+        expect(designHref).toBeTruthy()
+        expect(designHref).not.toBe(fundamentalsHref)
+
+        await lab.get('[aria-label="Abschnitte zum Tabellenentwurf"]').findAll('button')
+            .find(button => button.text().trim() === 'Bücher')!.trigger('click')
+        expect(pdfLink().text()).toBe('Tabellenentwurf als PDF')
+        expect(pdfLink().attributes('download')).toBe('tabellenentwurf-datenbanken.pdf')
+        expect(pdfLink().attributes('href')).toBe(designHref)
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        expect(pdfLink().text()).toBe('Datentypen als PDF')
+        expect(pdfLink().attributes('download')).toBe('datentypen-datenbanken.pdf')
+        const datatypesHref = pdfLink().attributes('href')
+        expect(datatypesHref).toBeTruthy()
+        expect(datatypesHref).not.toBe(fundamentalsHref)
+        expect(datatypesHref).not.toBe(designHref)
+
+        await lab.get('[aria-label="Lernschritte"]').findAll('button')[3].trigger('click')
+        expect(pdfLink().text()).toBe('Datentypen als PDF')
+        expect(pdfLink().attributes('download')).toBe('datentypen-datenbanken.pdf')
+        expect(pdfLink().attributes('href')).toBe(datatypesHref)
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
+        expect(pdfLink().text()).toBe('Selektionsabfragen als PDF')
+        expect(pdfLink().attributes('download')).toBe('selektionsabfragen-datenbanken.pdf')
+        const selectionHref = pdfLink().attributes('href')
+        expect(selectionHref).toBeTruthy()
+        expect(selectionHref).not.toBe(fundamentalsHref)
+        expect(selectionHref).not.toBe(designHref)
+        expect(selectionHref).not.toBe(datatypesHref)
+
+        await lab.get('[aria-label="Lernschritte"]').findAll('button')[2].trigger('click')
+        expect(pdfLink().text()).toBe('Selektionsabfragen als PDF')
+        expect(pdfLink().attributes('download')).toBe('selektionsabfragen-datenbanken.pdf')
+        expect(pdfLink().attributes('href')).toBe(selectionHref)
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[4].trigger('click')
+        expect(pdfLink().exists()).toBe(false)
+
+        const standaloneRouter = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: '/public-lab', component: DatabaseLearningLab, props: { standalone: true, v4: true } }],
+        })
+        await standaloneRouter.push('/public-lab')
+        await standaloneRouter.isReady()
+        const standaloneWrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [standaloneRouter] } })
+        wrappers.push(standaloneWrapper)
+        await flushPromises()
+        expect(standaloneWrapper.find('a.pdf-download').exists()).toBe(false)
+    })
+
     it('restores database lab deep links and falls back safely on unknown, mismatched or duplicate query IDs', async () => {
         const booksDecimal = await renderTools(
             '/admin/teaching-tools/explanations/databases?chapter=tabellenentwurf&section=buecher&step=dezimalzahlen',
@@ -2203,6 +2268,14 @@ describe('Teaching tools navigation', () => {
         expect(lookupMarked[0]).toBe(lookupMarked[1])
         await button('Weiter').trigger('click')
         expect(lab.get('h2').text()).toBe('Die Zuordnung in beide Richtungen lesen')
+        const [exampleBookTable, exampleGenreTable, allBooksTable] = lab.findAll('table')
+        expect(exampleBookTable.findAll('tbody td').map(cell => cell.text())).toEqual(['4', 'Die Insel der Entdecker', '1'])
+        expect(exampleGenreTable.findAll('tbody td').map(cell => cell.text())).toEqual(['1', 'Abenteuer'])
+        const candidateBooks = allBooksTable.findAll('tbody tr')
+        expect(candidateBooks).toHaveLength(5)
+        const matchingTitles = candidateBooks.filter(row => row.find('[aria-label="Treffer"]').exists())
+            .map(row => row.findAll('td')[1].text())
+        expect(matchingTitles).toEqual(['Der geheime Garten', 'Die Insel der Entdecker'])
         await button('Weiter').trigger('click')
         expect(lab.get('h2').text()).toBe('1:n-Beziehung')
         const [genreTable, bookTable] = lab.findAll('table')

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>Tabellenentwurf – Datenbank-Labor</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 15mm 17mm 15mm 30mm;
+            @bottom-right {
+                content: counter(page) "/" counter(pages);
+                font: 8.5pt Helvetica, sans-serif;
+                color: #4a6374;
+            }
+        }
+        body { margin: 0; font: 10.4pt/1.36 Helvetica, sans-serif; color: #193247; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 7pt 0; }
+        .hero-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8pt; }
+        .course { color: #006b70; font-weight: bold; }
+        .stand { color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .lede { color: #4a6374; margin-top: 11pt; }
+        section { margin-top: 12pt; }
+        section + section, .last-page > section:first-child { margin-top: 26pt; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 11pt; break-after: avoid-page; }
+        .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
+        .steps { padding-left: 17pt; margin: 6pt 0 0; }
+        .steps li + li, p + p { margin-top: 4pt; }
+        .example { color: #4a6374; }
+        table { width: 100%; margin: 1.2cm 0; border-collapse: collapse; font-size: 9.5pt; }
+        th, td { padding: 2pt 5pt; border: .65pt solid #cddbe4; text-align: left; vertical-align: top; }
+        th { background: #e9f2f4; }
+        tr { break-inside: avoid; }
+        .records td:nth-child(6), .records td:last-child, .nowrap { white-space: nowrap; }
+        .records .amount { text-align: right; }
+        .legal-notes { margin-top: 8pt; break-inside: avoid; color: #4a6374; }
+        .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
+        .legal-notes a { color: #006b70; text-decoration: underline; }
+        @media print {
+            .last-page { break-before: page; min-height: 266mm; display: flex; flex-direction: column; }
+            .last-page > section:first-child { margin-top: 0; }
+            .legal-notes { margin-top: auto; padding-top: 8pt; }
+        }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-meta">
+            <p class="course">Schooltool · Datenbank-Labor</p>
+            <p class="stand">Stand: 23.12.2026</p>
+        </div>
+        <h1>Tabellenentwurf</h1>
+        <p class="lede">Ein Merkblatt am Beispiel einer Bibliothek</p>
+    </header>
+
+    <section>
+        <h2><span class="number">1</span>Wie entwirft man eine Tabelle?</h2>
+        <p>Beim Tabellenentwurf planst du, welche Daten du brauchst und wie du sie in Tabellen ordnest.</p>
+        <ol class="steps">
+            <li><strong>Situation verstehen:</strong> Das Team einer Schulbibliothek sucht Bücher und verwaltet einzelne Exemplare.</li>
+            <li><strong>Bedarf klären:</strong> Das Team möchte z. B. nach einem Titel suchen und sehen, welche Exemplare verfügbar sind.</li>
+            <li><strong>Zeilen und Spalten planen:</strong> Jedes Exemplar bekommt eine Zeile. Titel und Verfügbarkeit bekommen je eine Spalte. Eine einzelne Zelle ist ein Feld.</li>
+            <li><strong>Primärschlüssel wählen:</strong> Er identifiziert jedes Exemplar eindeutig, selbst wenn zwei Exemplare denselben Titel tragen.</li>
+        </ol>
+    </section>
+
+    <section>
+        <h2><span class="number">2</span>Vom Buchetikett zur Tabelle</h2>
+        <p>Auf dem Buchetikett stehen „Spuren im Wald“ und die Exemplarnummer <code>B-0001</code>. Beim Einfügen in <code>buecher</code> vergibt die Datenbank die interne <code>id</code> automatisch, im Beispiel <code>1</code>.</p>
+        <p class="example"><strong>Schlüssel in SQL:</strong> <code>id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT</code></p>
+    </section>
+
+    <section>
+        <h2><span class="number">3</span>Text und ganze Zahlen</h2>
+        <p><strong>Text:</strong> <code>titel</code> ist <code>VARCHAR(80)</code>, <code>genre</code> ist <code>VARCHAR(40)</code>. Die Zahl begrenzt die Zeichenanzahl; ein Beispiel für einen SQL-Textwert ist <code>'Krimi'</code>. Auch <code>B-0001</code> bleibt als Text unverändert.</p>
+        <p><strong>Ganze Zahl:</strong> <code>seitenanzahl</code> ist <code>SMALLINT UNSIGNED</code> und erlaubt Werte von 0 bis 65.535, etwa <code>224</code>.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">4</span>Datum und Ja/Nein</h2>
+        <p><code>zugangsdatum</code> ist ein <code>DATE</code> ohne Uhrzeit: Aus 14.09.2025 wird in SQL <code>'2025-09-14'</code>.</p>
+        <p><code>verfuegbar</code> ist ein <code>BOOLEAN</code>: <code>1</code> bedeutet Ja, <code>0</code> bedeutet Nein.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">5</span>Einen Ersatzpreis centgenau speichern</h2>
+        <p><code>ersatzpreis_euro</code> ist <code>DECIMAL(7,2)</code>. Der Wert hat bis zu sieben Ziffern insgesamt: bis zu fünf vor dem Komma und zwei danach. So lassen sich Geldbeträge exakt speichern.</p>
+        <p class="example"><strong>Beispiele:</strong> 18,90 € → <code>18.90</code>; größter positiver Wert: 99.999,99 € → <code>99999.99</code>.</p>
+    </section>
+
+    <div class="last-page">
+        <section>
+            <h2><span class="number">6</span>Der Bauplan der Tabelle</h2>
+            <p>Das Schema von <code>buecher</code> legt Spalten, Datentypen und den Primärschlüssel fest.</p>
+            <table aria-label="Schema der Tabelle buecher">
+                <thead>
+                    <tr><th scope="col">Spalte</th><th scope="col">Datentyp</th><th scope="col">Regel im Beispiel</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td><code>id</code></td><td><code>INT UNSIGNED</code></td><td><code>PRIMARY KEY AUTO_INCREMENT</code></td></tr>
+                    <tr><td><code>exemplarnummer</code></td><td><code>VARCHAR(20)</code></td><td>–</td></tr>
+                    <tr><td><code>titel</code></td><td><code>VARCHAR(80)</code></td><td>–</td></tr>
+                    <tr><td><code>genre</code></td><td><code>VARCHAR(40)</code></td><td>–</td></tr>
+                    <tr><td><code>seitenanzahl</code></td><td><code>SMALLINT UNSIGNED</code></td><td>–</td></tr>
+                    <tr><td><code>zugangsdatum</code></td><td><code>DATE</code></td><td>–</td></tr>
+                    <tr><td><code>verfuegbar</code></td><td><code>BOOLEAN</code></td><td>–</td></tr>
+                    <tr><td><code>ersatzpreis_euro</code></td><td><code>DECIMAL(7,2)</code></td><td>–</td></tr>
+                </tbody>
+            </table>
+            <p>Die Datenbank erzwingt die Eindeutigkeit von <code>id</code>. Die Exemplarnummern sind im Beispiel ebenfalls eindeutig; sie sind hier aber nicht als zusätzlicher eindeutiger Schlüssel definiert.</p>
+        </section>
+
+        <section>
+            <h2><span class="number">7</span>Datensätze im Bücherbestand</h2>
+            <p>Jede Zeile enthält ein Buchexemplar. Das Genre darf sich wiederholen.</p>
+            <table class="records" aria-label="Beispieldaten der Tabelle buecher">
+                <thead>
+                    <tr><th scope="col">ID</th><th scope="col">Exemplar­nr.</th><th scope="col">Titel</th><th scope="col">Genre</th><th scope="col">Seiten</th><th scope="col">Zugang</th><th scope="col">Verfügbar</th><th scope="col">Ersatzpreis (€)</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>1</td><td>B-0001</td><td>Spuren im Wald</td><td>Krimi</td><td>160</td><td>2025-09-10</td><td>1</td><td class="amount">18.90</td></tr>
+                    <tr><td>2</td><td>B-0002</td><td>Das Rätsel am See</td><td>Krimi</td><td>192</td><td>2025-09-14</td><td>0</td><td class="amount">18.90</td></tr>
+                    <tr><td>3</td><td>B-0003</td><td>Der geheime Garten</td><td>Abenteuer</td><td>224</td><td>2025-10-02</td><td>1</td><td class="amount">22.50</td></tr>
+                    <tr><td>4</td><td>B-0004</td><td>Die Insel der Entdecker</td><td>Abenteuer</td><td>312</td><td>2025-11-12</td><td>1</td><td class="amount">24.80</td></tr>
+                    <tr><td>5</td><td>B-0005</td><td>Sterne über der Stadt</td><td>Roman</td><td>288</td><td>2026-01-15</td><td>0</td><td class="amount">19.95</td></tr>
+                </tbody>
+            </table>
+            <p class="example"><strong>So liest du Zeile 2:</strong> „Das Rätsel am See“ ist ein Krimi mit 192 Seiten. Das Exemplar ist nicht verfügbar; sein Ersatzpreis beträgt 18,90 €.</p>
+        </section>
+
+        <footer class="legal-notes">
+            <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+            <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+            <p><strong>Namensnennung:</strong> Dipl.-Ing. Günther Kron</p>
+        </footer>
+    </div>
+</body>
+</html>

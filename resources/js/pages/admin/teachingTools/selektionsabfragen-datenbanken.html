@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>Selektionsabfragen – Datenbank-Labor</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 15mm 17mm 15mm 30mm;
+            @bottom-right {
+                content: counter(page) "/" counter(pages);
+                font: 8.5pt Helvetica, sans-serif;
+                color: #4a6374;
+            }
+        }
+        body { margin: 0; font: 10.4pt/1.36 Helvetica, sans-serif; color: #193247; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 7pt 0; }
+        .hero-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8pt; }
+        .course { color: #006b70; font-weight: bold; }
+        .stand { color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .lede { color: #4a6374; margin-top: 11pt; }
+        section { margin-top: 12pt; }
+        section + section, .last-page > section:first-child { margin-top: 26pt; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 11pt; break-after: avoid-page; }
+        .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
+        p + p { margin-top: 4pt; }
+        .example { color: #4a6374; }
+        .or-explanation { margin-top: 1cm; }
+        table { width: 100%; margin: 1.2cm 0; border-collapse: collapse; font-size: 9.5pt; }
+        th, td { padding: 2pt 5pt; border: .65pt solid #cddbe4; text-align: left; vertical-align: top; }
+        thead th { background: #e9f2f4; }
+        tbody th { font-weight: normal; }
+        tr { break-inside: avoid; }
+        pre { margin: 9pt 0; padding: 7pt 9pt; border: .65pt solid #cddbe4; background: #e9f2f4; font-size: 9.5pt; break-inside: avoid; }
+        .legal-notes { margin-top: 8pt; break-inside: avoid; color: #4a6374; }
+        .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
+        .legal-notes a { color: #006b70; text-decoration: underline; }
+        .nowrap { white-space: nowrap; }
+        @media print {
+            .last-page { break-before: page; min-height: 266mm; display: flex; flex-direction: column; }
+            .last-page > section:first-child { margin-top: 0; }
+            .legal-notes { margin-top: auto; padding-top: 8pt; }
+        }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-meta">
+            <p class="course">Schooltool · Datenbank-Labor</p>
+            <p class="stand">Stand: 23.12.2026</p>
+        </div>
+        <h1>Selektionsabfragen</h1>
+        <p class="lede">Ein SQL-Merkblatt am Beispiel einer Bibliothek</p>
+    </header>
+
+    <section>
+        <h2><span class="number">1</span>Was ist eine Selektionsabfrage?</h2>
+        <p>Eine Selektionsabfrage liest Daten, ohne die gespeicherten Zeilen zu verändern. Beispiel: „Zeige mir die Titel aller verfügbaren Bücher.“</p>
+        <pre><code>SELECT titel
+FROM buecher
+WHERE verfuegbar = 1;</code></pre>
+        <p class="example"><strong>Ergebnis:</strong> „Spuren im Wald“, „Der geheime Garten“ und „Die Insel der Entdecker“. Die Reihenfolge ist ohne <code>ORDER BY</code> nicht festgelegt.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">2</span>SELECT: Spalten für die Ausgabe wählen</h2>
+        <p>Nach <code>SELECT</code> stehen die Spalten, die im Ergebnis sichtbar sein sollen, etwa <code>SELECT titel, genre</code>. Mit <code>SELECT *</code> gibst du alle Spalten aus.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">3</span>FROM: Die Quelltabelle angeben</h2>
+        <p><code>FROM buecher</code> gibt an, aus welcher Tabelle die Daten kommen. <code>SELECT titel FROM buecher;</code> zeigt die Titel aller fünf Exemplare, weil keine Filterbedingung gesetzt ist.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">4</span>WHERE: Passende Zeilen auswählen</h2>
+        <p><code>WHERE</code> lässt nur passende Zeilen durch. Die Filterspalte muss nicht in der Ausgabe stehen: Oben wird nach <code>verfuegbar</code> gefiltert, obwohl nur <code>titel</code> angezeigt wird.</p>
+        <table aria-label="Vergleichsoperatoren in WHERE">
+            <thead>
+                <tr><th scope="col">Operator</th><th scope="col">Bedeutung</th><th scope="col">Beispielbedingung</th></tr>
+            </thead>
+            <tbody>
+                <tr><th scope="row"><code>=</code></th><td>gleich</td><td><code>genre = 'Abenteuer'</code></td></tr>
+                <tr><th scope="row"><code>&lt;&gt;</code> / <code>!=</code></th><td>ungleich</td><td><code>genre &lt;&gt; 'Roman'</code></td></tr>
+                <tr><th scope="row"><code>&lt;</code></th><td>kleiner als</td><td><code>seitenanzahl &lt; 250</code></td></tr>
+                <tr><th scope="row"><code>&lt;=</code></th><td>kleiner oder gleich</td><td><code>seitenanzahl &lt;= 250</code></td></tr>
+                <tr><th scope="row"><code>&gt;</code></th><td>größer als</td><td><code>seitenanzahl &gt; 250</code></td></tr>
+                <tr><th scope="row"><code>&gt;=</code></th><td>größer oder gleich</td><td><code>seitenanzahl &gt;= 250</code></td></tr>
+            </tbody>
+        </table>
+        <p class="example"><strong>Grenze beachten:</strong> Bei <code>&lt; 250</code> fällt ein Buch mit genau 250 Seiten weg; bei <code>&lt;= 250</code> zählt es mit.</p>
+    </section>
+
+    <div class="last-page">
+        <section>
+            <h2><span class="number">5</span>Bereiche, Listen, Textmuster und fehlende Werte</h2>
+            <p>In <code>WHERE</code> kannst du auch Bereiche prüfen, nach mehreren Werten suchen oder ein Textmuster verwenden.</p>
+            <table aria-label="Weitere Bedingungen in WHERE">
+                <thead>
+                    <tr><th scope="col">Bedingung</th><th scope="col">Beispiel und Bedeutung</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th scope="row"><code>BETWEEN</code></th><td><code>seitenanzahl BETWEEN 150 AND 250</code><br>Zwischen 150 und 250 Seiten, inklusive beider Grenzen.</td></tr>
+                    <tr><th scope="row"><code>IN</code></th><td><code>genre IN ('Abenteuer', 'Krimi')</code><br>Das Genre steht in der Liste.</td></tr>
+                    <tr><th scope="row"><code>LIKE</code></th><td><code>titel LIKE 'Spuren%'</code><br>Der Titel beginnt mit „Spuren“. <code>%</code> steht für null oder mehr Zeichen, <code>_</code> für genau ein Zeichen.</td></tr>
+                    <tr><th scope="row"><code>IS NULL</code><br><code>IS NOT NULL</code></th><td><code>ersatzpreis_euro IS NOT NULL</code><br>Der Ersatzpreis ist vorhanden. Mit <code>IS NULL</code> findest du fehlende Werte, nicht mit <code>= NULL</code>.</td></tr>
+                </tbody>
+            </table>
+            <p class="example"><strong>Beispiel:</strong> <code>titel LIKE 'Spuren%'</code> findet im Bücherbestand „Spuren im Wald“.</p>
+        </section>
+
+        <section>
+            <h2><span class="number">6</span>Bedingungen mit AND oder OR kombinieren</h2>
+            <p><strong><code>AND</code>:</strong> Beide Bedingungen müssen zutreffen.</p>
+            <pre><code>SELECT titel, seitenanzahl
+FROM buecher
+WHERE genre = 'Abenteuer' AND seitenanzahl &lt;= 250;</code></pre>
+            <p>Nur „Der geheime Garten“ (224 Seiten) passt. „Die Insel der Entdecker“ gehört zwar zu Abenteuer, hat aber 312 Seiten.</p>
+            <p class="or-explanation"><strong><code>OR</code>:</strong> Mindestens eine Bedingung muss zutreffen. Ersetzt du oben <code>AND</code> durch <code>OR</code>, erhältst du vier Treffer: beide Abenteuerbücher sowie „Spuren im Wald“ und „Das Rätsel am See“.</p>
+            <p class="example"><strong>Mit Klammern gruppieren:</strong> <code>AND</code> hat Vorrang vor <code>OR</code>. Willst du nur verfügbare Abenteuerbücher <em>oder</em> verfügbare Bücher bis 250 Seiten, schreibe den Filter so:</p>
+            <pre><code>WHERE verfuegbar = 1
+  AND (genre = 'Abenteuer' OR seitenanzahl &lt;= 250)</code></pre>
+        </section>
+
+        <footer class="legal-notes">
+            <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+            <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+            <p><strong>Namensnennung:</strong> Dipl.-Ing. Günther Kron</p>
+        </footer>
+    </div>
+</body>
+</html>

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>Datentypen – Datenbank-Labor</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 15mm 17mm 15mm 30mm;
+            @bottom-right {
+                content: counter(page) "/" counter(pages);
+                font: 8.5pt Helvetica, sans-serif;
+                color: #4a6374;
+            }
+        }
+        body { margin: 0; font: 10.4pt/1.36 Helvetica, sans-serif; color: #193247; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 7pt 0; }
+        .hero-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8pt; }
+        .course { color: #006b70; font-weight: bold; }
+        .stand { color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .lede { color: #4a6374; margin-top: 11pt; }
+        section { margin-top: 12pt; }
+        section + section, .last-page > section:first-child { margin-top: 26pt; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 11pt; break-after: avoid-page; }
+        .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
+        p + p { margin-top: 4pt; }
+        .example { color: #4a6374; }
+        table { width: 100%; margin: 1.2cm 0; border-collapse: collapse; font-size: 9.5pt; }
+        th, td { padding: 2pt 5pt; border: .65pt solid #cddbe4; text-align: left; vertical-align: top; }
+        thead th { background: #e9f2f4; }
+        tbody th { font-weight: normal; }
+        tr { break-inside: avoid; }
+        pre { margin: 9pt 0; padding: 7pt 9pt; border: .65pt solid #cddbe4; background: #e9f2f4; font-size: 9.5pt; break-inside: avoid; }
+        .legal-notes { margin-top: 8pt; break-inside: avoid; color: #4a6374; }
+        .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
+        .legal-notes a { color: #006b70; text-decoration: underline; }
+        .nowrap { white-space: nowrap; }
+        @media print {
+            .last-page { break-before: page; min-height: 266mm; display: flex; flex-direction: column; }
+            .last-page > section:first-child { margin-top: 0; }
+            .legal-notes { margin-top: auto; padding-top: 8pt; }
+        }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-meta">
+            <p class="course">Schooltool · Datenbank-Labor</p>
+            <p class="stand">Stand: 23.12.2026</p>
+        </div>
+        <h1>Datentypen</h1>
+        <p class="lede">Ein MySQL-Merkblatt am Beispiel einer Bibliothek</p>
+    </header>
+
+    <section>
+        <h2><span class="number">1</span>Text oder Zahl?</h2>
+        <p>Der Datentyp bestimmt, welche Werte in eine Spalte passen. Eine Exemplarnummer wie <code>'B-0001'</code> ist Text; mit einer Seitenzahl wie <code>224</code> kannst du rechnen.</p>
+        <table aria-label="MySQL-Texttypen">
+            <thead>
+                <tr><th scope="col">Typ</th><th scope="col">Wann verwenden?</th><th scope="col">Speicher je Wert</th></tr>
+            </thead>
+            <tbody>
+                <tr><th scope="row"><code>VARCHAR(20)</code></th><td>Text mit bis zu 20 Zeichen, z. B. <code>'B-0001'</code>.</td><td>Hier 7 Bytes: 6 Zeichenbytes + 1 Längenbyte.</td></tr>
+                <tr><th scope="row"><code>CHAR(2)</code></th><td>Text mit fester Länge, z. B. ein Länderkürzel <code>'AT'</code>.</td><td>Im Beispiel 2 Bytes.</td></tr>
+                <tr><th scope="row"><code>TEXT</code></th><td>Längere Texte, z. B. einen Klappentext.</td><td>Bis zu 65.535 Textbytes, plus 2 Längenbytes.</td></tr>
+            </tbody>
+        </table>
+        <p class="example">Die Textbeispiele rechnen mit einem Byte pro Zeichen; bei UTF-8 können andere Zeichen mehr Platz brauchen.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">2</span>Ganze Zahlen, Messwerte und Geld</h2>
+        <p>Wähle für ganze Zahlen den passenden Wertebereich. Für Geld zählt Genauigkeit, für Messwerte reicht oft eine Näherung.</p>
+        <table aria-label="MySQL-Zahlentypen">
+            <thead>
+                <tr><th scope="col">Typ</th><th scope="col">Beispiel und Wertebereich</th><th scope="col">Bytes</th></tr>
+            </thead>
+            <tbody>
+                <tr><th scope="row"><code>TINYINT</code></th><td>Lesealter; mit Vorzeichen −128 bis 127.</td><td>1</td></tr>
+                <tr><th scope="row"><code>SMALLINT</code></th><td>Seitenzahl <code>224</code>; mit Vorzeichen −32.768 bis 32.767.</td><td>2</td></tr>
+                <tr><th scope="row"><code>INT</code> / <code>INTEGER</code></th><td>Stückzahl <code>1500</code>; mit Vorzeichen −2.147.483.648 bis 2.147.483.647.</td><td>4</td></tr>
+                <tr><th scope="row"><code>BIGINT</code></th><td>Sehr große ganze Zahl, z. B. <code>5120000000</code> Bytes Dateigröße.</td><td>8</td></tr>
+                <tr><th scope="row"><code>FLOAT</code> / <code>DOUBLE</code></th><td>Näherungswerte, z. B. eine durchschnittliche Lesedauer von 3,4 Stunden.</td><td>4 / 8</td></tr>
+                <tr><th scope="row"><code>DECIMAL(7,2)</code></th><td>Exakt, z. B. <code>18.90</code> €: bis zu fünf Vor- und zwei Nachkommastellen.</td><td>4</td></tr>
+            </tbody>
+        </table>
+        <p class="example">Bei Ganzzahlen lässt <code>UNSIGNED</code> nur Werte ab 0 zu. In MySQL ist <code>NUMERIC</code> gleichbedeutend mit <code>DECIMAL</code>.</p>
+    </section>
+
+    <div class="last-page">
+        <section>
+            <h2><span class="number">3</span>Datum und Uhrzeit</h2>
+            <p><code>DATE</code>: Tag (<code>'2025-09-10'</code>, 3 Bytes). <code>YEAR</code>: Jahr (<code>2026</code>, 1 Byte). <code>TIME</code>: Uhrzeit oder Dauer (<code>'14:30:00'</code>, 3 Bytes). <code>DATETIME</code>: Datum und Uhrzeit ohne Zeitzonenumrechnung (5 Bytes). <code>TIMESTAMP</code>: Zeitpunkt in UTC, Ausgabe in der Zeitzone der Verbindung (4 Bytes).</p>
+            <p class="example">Beispiel: <code>'2026-06-18 14:30:00'</code>. Sekundenbruchteile brauchen bei den drei Zeittypen bis zu 3 zusätzliche Bytes.</p>
+        </section>
+
+        <section>
+            <h2><span class="number">4</span>Ja, Nein und fehlende Werte</h2>
+            <p><code>BOOLEAN</code> ist in MySQL ein <code>TINYINT</code> (1 Byte). Bei „verfügbar“ bedeutet <code>TRUE</code> bzw. <code>1</code> Ja und <code>FALSE</code> bzw. <code>0</code> Nein.</p>
+            <p><code>NULL</code> ist kein Datentyp: Es fehlt ein Wert, etwa ein unbekanntes Zugangsdatum. Das ist nicht dasselbe wie <code>0</code>. <code>NOT NULL</code> verlangt eine Angabe.</p>
+        </section>
+
+        <section>
+            <h2><span class="number">5</span>Auswahlwerte, Listen und Dateien</h2>
+            <p>Eine Spalte kann auch eine feste Auswahl, strukturierte Daten oder einen Dateiinhalt speichern.</p>
+            <table aria-label="Weitere MySQL-Datentypen">
+                <thead>
+                    <tr><th scope="col">Typ</th><th scope="col">Beispiel</th><th scope="col">Speicher je Wert</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th scope="row"><code>ENUM</code></th><td>Ein Genre aus <code>ENUM('Abenteuer', 'Krimi', 'Roman')</code>.</td><td>1 Byte bei bis zu 255 erlaubten Werten, sonst 2.</td></tr>
+                    <tr><th scope="row"><code>JSON</code></th><td>Objekte oder Listen, z. B. <code>{"sprache":"de","baende":3}</code>.</td><td>Variabel; messbar mit <code>JSON_STORAGE_SIZE()</code>.</td></tr>
+                    <tr><th scope="row"><code>BLOB</code></th><td>Binärdaten, z. B. der Dateiinhalt eines Buchcovers.</td><td>Bis zu 65.535 Inhaltsbytes, plus 2 Längenbytes.</td></tr>
+                </tbody>
+            </table>
+            <p class="example">Bei einem Buchcover kann der Dateiname getrennt vom Dateiinhalt in einer Textspalte stehen.</p>
+        </section>
+
+        <section>
+            <h2><span class="number">6</span>Datentyp in SQL festlegen</h2>
+            <p>In <code>CREATE TABLE</code> folgen auf jeden Spaltennamen der Datentyp und bei Bedarf Regeln wie <code>NOT NULL</code>.</p>
+            <pre><code>CREATE TABLE buecher (
+    exemplarnummer VARCHAR(20) NOT NULL,
+    seitenanzahl SMALLINT UNSIGNED,
+    ersatzpreis_euro DECIMAL(7,2)
+);</code></pre>
+            <p>Zum Ändern nutzt du <code>ALTER TABLE</code> mit <code>MODIFY COLUMN</code>. Prüfe zuerst, ob alle Werte in den neuen Typ passen. Gib weiterhin benötigte Spaltenregeln erneut an.</p>
+        </section>
+
+        <footer class="legal-notes">
+            <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+            <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+            <p><strong>Namensnennung:</strong> Dipl.-Ing. Günther Kron</p>
+        </footer>
+    </div>
+</body>
+</html>

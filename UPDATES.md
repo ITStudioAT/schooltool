@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.33
+
+- Das Datenbank-Labor erklärt Beziehungen in beiden Richtungen anhand konkreter Buchzeilen: Von einem Buch zum Genre und vom Genre zu allen passenden Büchern.
+- Die Grundlagen haben ein überarbeitetes PDF-Merkblatt. Für Tabellenentwurf, Datentypen und Selektionsabfragen gibt es eigene PDF-Merkblätter zum Herunterladen.
+
 ## 3.58.32
 
 - Aktualisiert die von Passkeys verwendete Zertifikatsbibliothek auf die Sicherheitsversion 1.6.5. Dieser Patch enthält auch die Änderungen aus 3.58.31.

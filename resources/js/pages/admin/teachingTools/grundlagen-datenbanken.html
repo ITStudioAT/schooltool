@@ -4,46 +4,60 @@
     <meta charset="utf-8">
     <title>Grundlagen von Datenbanken – Datenbank-Labor</title>
     <style>
-        @page { margin: 15mm 17mm; }
+        @page {
+            size: A4;
+            margin: 15mm 17mm 15mm 30mm;
+            @bottom-right {
+                content: counter(page) "/" counter(pages);
+                font: 8.5pt Helvetica, sans-serif;
+                color: #4a6374;
+            }
+        }
         body { margin: 0; font: 10.4pt/1.36 Helvetica, sans-serif; color: #193247; }
         h1, h2, p { margin: 0; }
         h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
-        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 11pt 0 13pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 7pt 0 7pt; }
+        .hero-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8pt; }
         .course { color: #006b70; font-weight: bold; }
-        .lede { color: #4a6374; margin-top: 5pt; }
-        section { margin-top: 13pt; page-break-inside: avoid; }
-        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 4pt; }
+        .lede { color: #4a6374; margin-top: 11pt; }
+        section { margin-top: 12pt; }
+        section + section, .last-page > section { margin-top: 26pt; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 11pt; break-after: avoid-page; }
+        table { width: 100%; margin: 1.2cm 0; border-collapse: collapse; font-size: 9.5pt; }
+        tr { break-inside: avoid; }
         .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
         .example { margin-top: 4pt; color: #4a6374; }
-        .inventory { width: 100%; margin-top: 6pt; border-collapse: collapse; font-size: 9.5pt; }
-        .inventory th, .inventory td { padding: 3pt 6pt; border: .65pt solid #cddbe4; text-align: left; }
+        .inventory th, .inventory td { padding: 2pt 6pt; border: .65pt solid #cddbe4; text-align: left; }
         .inventory th { background: #e9f2f4; }
         .inventory .marked { background: #e0f3f0; font-weight: bold; }
-        .terms { margin-top: 5pt; }
-        .terms p { margin-top: 2pt; }
-        .diagram { width: 100%; border-collapse: collapse; margin: 5pt 0; font-size: 9.5pt; }
+        .terms p + p { margin-top: 2pt; }
+        .diagram { break-inside: avoid; }
         .diagram th { color: #006b70; text-align: left; font-size: 9pt; }
         .diagram th, .diagram td { padding: 2pt 6pt; }
         .diagram .device, .diagram .room { border: .7pt solid #cddbe4; }
         .diagram .room { background: #e0f3f0; font-weight: bold; }
         .arrow { width: 20%; text-align: center; color: #006b70; font: bold 13pt/1 "DejaVu Sans", sans-serif; }
-        .relation-example { margin-top: 5pt; }
-        .stand { margin-top: 4pt; color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .stand { color: #4a6374; font-size: 8.5pt; text-align: right; }
         .legal-notes { margin-top: 8pt; page-break-inside: avoid; color: #4a6374; }
         .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
         .legal-notes a { color: #006b70; text-decoration: underline; }
         .nowrap { white-space: nowrap; }
-        .page-break { break-before: page; page-break-before: always; }
-        .footer { margin-top: 9pt; padding-top: 5pt; border-top: .7pt solid #cddbe4; color: #4a6374; font-size: 8.5pt; }
+        @media print {
+            .last-page { break-before: page; min-height: 266mm; display: flex; flex-direction: column; }
+            .last-page > section { margin-top: 0; }
+            .legal-notes { margin-top: auto; padding-top: 8pt; }
+        }
     </style>
 </head>
 <body>
     <header class="hero">
-        <p class="course">Schooltool · Datenbank-Labor</p>
+        <div class="hero-meta">
+            <p class="course">Schooltool · Datenbank-Labor · 4 Grundlagen auf einen Blick</p>
+            <p class="stand">Stand: 23.12.2026, 22:56:34 Uhr</p>
+        </div>
         <h1>Grundlagen von Datenbanken</h1>
         <p class="lede">Ein Merkblatt am Beispiel einer Bibliothek</p>
     </header>
-    <p class="stand">Stand: 23.12.2026, 15:22:53 Uhr</p>
 
     <section>
         <h2><span class="number">1</span>Was ist eine Datenbank?</h2>
@@ -73,31 +87,33 @@
         </div>
     </section>
 
-    <section class="page-break">
+    <section>
         <h2><span class="number">3</span>Was ist ein Primärschlüssel?</h2>
         <p>Ein Primärschlüssel identifiziert einen Datensatz eindeutig. „Spuren im Wald“ und „Das Rätsel am See“ sind beide Krimis, haben aber unterschiedliche Seitenzahlen (160 und 192) und unterschiedliche IDs: 1 und 2.</p>
         <p class="example">Auch eine eindeutige, unveränderliche Exemplarnummer wie B-0001 oder B-0002 ist geeignet. Eine interne ID ist praktisch, weil sie gleich bleibt, selbst wenn sich die Exemplarnummer ändert.</p>
     </section>
 
-    <section>
-        <h2><span class="number">4</span>Wie hängen Tabellen zusammen?</h2>
-        <p>Das <strong>relationale Datenbankmodell (RDBM)</strong> beschreibt, wie Daten in Tabellen mit Zeilen und Spalten organisiert und miteinander verknüpft werden.</p>
-        <table class="diagram">
-            <thead><tr><th scope="col">Tabelle: buecher</th><th></th><th scope="col">Tabelle: genres</th></tr></thead>
-            <tbody>
-                <tr><td class="device">Buch 3: Der geheime Garten</td><td class="arrow">→</td><td class="room" rowspan="2">Abenteuer</td></tr>
-                <tr><td class="device">Buch 4: Die Insel der Entdecker</td><td class="arrow">→</td></tr>
-                <tr><td class="device">Buch 5: Sterne über der Stadt</td><td class="arrow">→</td><td class="room">Roman</td></tr>
-            </tbody>
-        </table>
-        <p class="relation-example">Eine Beziehung zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören. In der normalisierten Variante verweist der Fremdschlüssel <code>buecher.genre_id</code> mit identischen Werten auf den Primärschlüssel <code>genres.id</code>: Bücher 3 und 4 haben den <code>genre_id</code>-Wert 1 und gehören zu Abenteuer, Buch 5 hat den <code>genre_id</code>-Wert 3 und gehört zu Roman. In <code>genres</code> stehen 1 Abenteuer, 2 Krimi und 3 Roman.</p>
-    </section>
+    <div class="last-page">
+        <section>
+            <h2><span class="number">4</span>Wie hängen Tabellen zusammen?</h2>
+            <p>Das <strong>relationale Datenbankmodell (RDBM)</strong> beschreibt, wie Daten in Tabellen mit Zeilen und Spalten organisiert und miteinander verknüpft werden.</p>
+            <table class="diagram">
+                <thead><tr><th scope="col">Tabelle: buecher</th><th></th><th scope="col">Tabelle: genres</th></tr></thead>
+                <tbody>
+                    <tr><td class="device">Buch 3: Der geheime Garten</td><td class="arrow">→</td><td class="room" rowspan="2">Abenteuer</td></tr>
+                    <tr><td class="device">Buch 4: Die Insel der Entdecker</td><td class="arrow">→</td></tr>
+                    <tr><td class="device">Buch 5: Sterne über der Stadt</td><td class="arrow">→</td><td class="room">Roman</td></tr>
+                </tbody>
+            </table>
+            <p>Eine Beziehung zeigt, welche Einträge aus verschiedenen Tabellen zusammengehören. In der normalisierten Variante verweist der Fremdschlüssel <code>buecher.genre_id</code> mit identischen Werten auf den Primärschlüssel <code>genres.id</code>: Bücher 3 und 4 haben den <code>genre_id</code>-Wert 1 und gehören zu Abenteuer, Buch 5 hat den <code>genre_id</code>-Wert 3 und gehört zu Roman. In <code>genres</code> stehen 1 Abenteuer, 2 Krimi und 3 Roman.</p>
+        </section>
 
-    <div class="legal-notes">
-        <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
-        <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+        <footer class="legal-notes">
+            <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+            <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+            <p><strong>Namensnennung:</strong> Dipl.-Ing. Günther Kron</p>
+        </footer>
     </div>
 
-    <p class="footer">Datenbank-Labor · 4 Grundlagen auf einen Blick</p>
 </body>
 </html>
