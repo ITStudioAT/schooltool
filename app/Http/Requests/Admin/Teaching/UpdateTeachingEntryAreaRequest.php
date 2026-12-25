@@ -68,7 +68,7 @@ class UpdateTeachingEntryAreaRequest extends FormRequest
             'semester_1_weight' => ['sometimes', 'required', 'integer', 'between:0,100'],
             'semester_2_weight' => ['sometimes', 'required', 'integer', 'between:0,100'],
             'grading_part_groups' => ['sometimes', 'array', 'list', 'max:100'],
-            'grading_part_groups.*' => ['required', 'array:id,name,part_ids,parent_group_id'],
+            'grading_part_groups.*' => ['required', 'array:id,name,part_ids,parent_group_id,direct_entry_definition_ids,calculation_type,preset_pass_threshold,custom_grade_thresholds'],
             'grading_part_groups.*.id' => ['required', 'uuid', 'distinct'],
             'grading_part_groups.*.name' => ['required', 'string', 'max:100'],
             'grading_part_groups.*.parent_group_id' => ['sometimes', 'nullable', 'uuid'],
@@ -79,6 +79,52 @@ class UpdateTeachingEntryAreaRequest extends FormRequest
                     ->where('school_id', $this->user()?->school_id)
                     ->where('schoolyear_id', $this->user()?->schoolyear_id)
                     ->where('teaching_entry_area_id', $this->route('entryArea')?->id)),
+            ],
+            'grading_part_groups.*.direct_entry_definition_ids' => ['sometimes', 'array', 'list', 'max:1000'],
+            'grading_part_groups.*.direct_entry_definition_ids.*' => ['required', 'integer', 'distinct',
+                Rule::exists('teaching_entry_definitions', 'id')->where(fn ($query) => $query
+                    ->where('user_id', $this->user()?->id)
+                    ->where('school_id', $this->user()?->school_id)
+                    ->where('schoolyear_id', $this->user()?->schoolyear_id)
+                    ->where('teaching_entry_area_id', $this->route('entryArea')?->id)
+                    ->where('category', 'Benotung')
+                    ->whereNull('teaching_entry_grading_part_id')),
+            ],
+            'grading_part_groups.*.calculation_type' => ['sometimes', 'string', 'in:preset,custom'],
+            'grading_part_groups.*.preset_pass_threshold' => ['sometimes', 'string', 'in:at_50,over_50'],
+            'grading_part_groups.*.custom_grade_thresholds' => [
+                'sometimes',
+                'array',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! is_array($value)) {
+                        return;
+                    }
+
+                    $keys = array_map(fn (int|string $key): string => (string) $key, array_keys($value));
+                    sort($keys, SORT_STRING);
+                    if ($keys !== ['1', '2', '3', '4']) {
+                        $fail('Bitte genau die Prozent-Untergrenzen für die Noten 1 bis 4 angeben.');
+
+                        return;
+                    }
+
+                    foreach (['1', '2', '3', '4'] as $grade) {
+                        $threshold = $value[$grade];
+                        if (! is_numeric($threshold) || ! is_finite((float) $threshold)) {
+                            $fail('Die Prozent-Untergrenzen müssen endliche Zahlen sein.');
+
+                            return;
+                        }
+                    }
+
+                    [$first, $second, $third, $fourth] = array_map(
+                        fn (string $grade): float => (float) $value[$grade],
+                        ['1', '2', '3', '4'],
+                    );
+                    if ($first > 100 || $first <= $second || $second <= $third || $third <= $fourth || $fourth <= 0) {
+                        $fail('Es muss 100 >= Note 1 > Note 2 > Note 3 > Note 4 > 0 gelten.');
+                    }
+                },
             ],
             'grading_group_weights' => ['sometimes', 'required', 'array:group_id,weights'],
             'grading_group_weights.group_id' => ['required_with:grading_group_weights', 'uuid'],
@@ -95,6 +141,7 @@ class UpdateTeachingEntryAreaRequest extends FormRequest
                     $fail('Bitte eine endliche positive Gewichtung eingeben.');
                 }
             }],
+            'grading_group_lf_type' => ['prohibited', 'missing'],
             'grading_level_weights' => ['sometimes', 'nullable', 'array', 'list', 'min:1', 'max:1000'],
             'grading_level_weights.*' => ['required', 'array:group_id,part_id,weight', function (string $attribute, mixed $value, Closure $fail): void {
                 if (is_array($value) && isset($value['group_id']) === isset($value['part_id'])) {
@@ -119,11 +166,24 @@ class UpdateTeachingEntryAreaRequest extends FormRequest
                     return;
                 }
 
+                $draftEntryIds = [];
+                foreach ($this->input('grading_part_groups', []) as $group) {
+                    foreach (is_array($group) ? ($group['direct_entry_definition_ids'] ?? []) : [] as $entryId) {
+                        $draftEntryIds[] = (int) $entryId;
+                    }
+                }
+                if (count(array_unique($draftEntryIds)) !== count($draftEntryIds)) {
+                    $validator->errors()->add('grading_part_groups', 'Jede ausgewählte Leistungsart darf nur einmal aufgenommen werden.');
+
+                    return;
+                }
+
                 $area = $this->route('entryArea');
                 $groups = collect($this->input('grading_part_groups', []))->keyBy('id');
                 foreach ($groups as $group) {
                     $childIds = $groups->filter(fn (array $item): bool => ($item['parent_group_id'] ?? null) === $group['id'])->keys()->all();
-                    $children = [...array_map(fn (mixed $id): string => 'part:'.(int) $id, $group['part_ids']), ...array_map(fn (string $id): string => 'group:'.$id, $childIds)];
+                    $entryKeys = array_map(fn (mixed $id): string => 'entry:'.(int) $id, $group['direct_entry_definition_ids'] ?? []);
+                    $children = [...array_map(fn (mixed $id): string => 'part:'.(int) $id, $group['part_ids']), ...array_map(fn (string $id): string => 'group:'.$id, $childIds), ...$entryKeys];
                     if (count(array_unique($children)) < 2) {
                         $saved = collect($area->grading_part_groups ?? [])->firstWhere('id', $group['id']);
                         $oldChildren = $saved === null ? [] : [

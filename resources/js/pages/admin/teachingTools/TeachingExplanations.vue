@@ -70,17 +70,37 @@
                 </div>
             </v-card>
         </v-dialog>
+        <template v-else-if="inDatabaseSkillCheck">
+            <RouterLink :to="databaseOverviewLocation" class="explanations__back">
+                ← Zur Auswahl Datenbanken
+            </RouterLink>
+            <DatabaseSkillCheck :title="databaseSkillCheckTitle" />
+        </template>
         <template v-else-if="currentCategory">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <header><h1>{{ currentCategory.title }}</h1></header>
             <ul class="explanations__grid" aria-label="Verfügbare Erklärungen">
-                <li v-for="item in categoryOptions" :key="item.key" class="explanation-card">
-                    <RouterLink :to="optionDestination(item)" class="explanation-tile" :aria-label="`${item.title} öffnen`">
-                        <div v-if="item.category === 'number-systems'" class="explanation-tile__preview" aria-hidden="true"><span>{{ item.sourceNotation.prefix }}{{ item.example }}<sub v-if="item.sourceNotation.subscript">{{ item.sourceNotation.subscript }}</sub></span><span class="explanation-tile__arrow">→</span><span>{{ item.prefix }}{{ item.result }}<sub v-if="item.subscript">{{ item.subscript }}</sub></span></div>
+                <li v-for="item in categoryOptions" :key="item.key" class="explanation-card"
+                    :class="{ 'explanation-card--skill-check': item.key === databaseSkillCheckKey }">
+                    <RouterLink :to="optionDestination(item)" class="explanation-tile" :aria-label="`${item.title.replace('\n', ' ')} öffnen`">
+                        <div v-if="item.key === databaseSkillCheckKey" class="skill-check-preview" aria-hidden="true">
+                            <v-icon :icon="item.icon" size="28" />
+                            <strong class="skill-check-type">Test</strong>
+                        </div>
+                        <div v-else-if="item.category === 'number-systems'" class="explanation-tile__preview" aria-hidden="true"><span>{{ item.sourceNotation.prefix }}{{ item.example }}<sub v-if="item.sourceNotation.subscript">{{ item.sourceNotation.subscript }}</sub></span><span class="explanation-tile__arrow">→</span><span>{{ item.prefix }}{{ item.result }}<sub v-if="item.subscript">{{ item.subscript }}</sub></span></div>
                         <div v-else class="explanation-tile__preview" aria-hidden="true"><v-icon :icon="item.icon ?? currentCategory.previewIcon ?? currentCategory.icon" size="36" /></div>
-                        <div class="explanation-tile__copy"><div><v-icon :icon="item.icon ?? currentCategory.icon" size="20" aria-hidden="true" /><h2>{{ item.title }}</h2></div>
+                        <div class="explanation-tile__copy">
+                            <div>
+                                <v-icon v-if="item.key !== databaseSkillCheckKey" :icon="item.icon ?? currentCategory.icon"
+                                    size="20" aria-hidden="true" />
+                                <h2 :class="{ 'explanation-tile__title--multiline': item.title.includes('\n') }">{{ item.title }}</h2>
+                            </div>
                             <p v-if="currentCategory.overviewRoute && item.description">{{ item.description }}</p>
-                            <span class="explanation-tile__open">{{ item.path ? 'Öffnen' : 'Erklärung öffnen' }} <span aria-hidden="true">↗</span></span>
+                            <span class="explanation-tile__open">
+                                {{ item.path ? 'Öffnen' : 'Erklärung öffnen' }}
+                                <v-icon v-if="item.key === databaseSkillCheckKey" icon="mdi-arrow-right" size="18" aria-hidden="true" />
+                                <span v-else aria-hidden="true">↗</span>
+                            </span>
                         </div>
                     </RouterLink>
                 </li>
@@ -110,6 +130,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import DatabaseLearningLab from './DatabaseLearningLab.vue'
+import DatabaseSkillCheck from './DatabaseSkillCheck.vue'
 import TeachingExplanationAccess from './TeachingExplanationAccess.vue'
 
 const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null }, v4: Boolean })
@@ -117,10 +138,15 @@ const admin = useAdminStore()
 const router = useRouter()
 const route = useRoute()
 const labPath = '/admin/teaching-tools/explanations/databases'
+const databaseSkillCheckKey = 'database-skill-check'
+const databaseSkillCheckTitle = 'BASIC /\nSkill Check'
 const databaseOptions = [
     {
-        key: 'database-fundamentals', title: 'Datenbank Labor', path: labPath, icon: 'mdi-database-outline',
+        key: 'database-fundamentals', title: 'BASIC', path: labPath, icon: 'mdi-database-outline',
         description: 'Lerne Schritt für Schritt, wie Tabellen und SQL-Abfragen funktionieren.',
+    },
+    {
+        key: databaseSkillCheckKey, title: databaseSkillCheckTitle, path: `${labPath}/skill-check`, icon: 'mdi-clipboard-check-outline',
     },
     {
         key: 'database-workshop', title: 'SQL-Werkstätte', path: `${labPath}/workshop`, icon: 'mdi-console',
@@ -132,6 +158,7 @@ const raspberryPiLabKey = 'raspberry-pi'
 const raspberryPiLab = teachingExplanationComponent(raspberryPiLabKey)
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
 const inDatabaseWorkshop = computed(() => props.category === 'database-workshop')
+const inDatabaseSkillCheck = computed(() => props.category === databaseSkillCheckKey)
 const inDatabaseLab = computed(() => props.category === databaseCategory.key && !route.meta.explanationOverview)
 const inDatabaseView = computed(() => inDatabaseLab.value || inDatabaseWorkshop.value)
 const inRaspberryPiLab = computed(() => props.category === raspberryPiLabKey && !route.meta.explanationOverview)
@@ -251,7 +278,13 @@ function navigateLabPreview({ chapter, section, step, page }) {
 </script>
 
 <style scoped>
-.explanations { padding: 20px 8px 36px; color: #173458; }
+.explanations {
+    --skill-check-home-accent: var(--v4-home-accent, #1b704b);
+    --skill-check-band: color-mix(in srgb, var(--skill-check-home-accent) 24%, white);
+    --skill-check-accent: color-mix(in srgb, var(--skill-check-home-accent) 82%, #172033);
+    padding: 20px 8px 36px;
+    color: #173458;
+}
 .explanation-tools { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 .explanations h1 { font-size: 1.7rem; line-height: 1.25; }
 .explanations header p { color: #50647c; margin-top: 8px; }
@@ -265,12 +298,14 @@ function navigateLabPreview({ chapter, section, step, page }) {
 .explanation-tile { display: block; overflow: hidden; color: inherit; background: #fff; border: 1px solid #c8d5e5; border-radius: 12px; text-decoration: none; transition: border-color .15s, box-shadow .15s; }
 .explanation-tile:hover { border-color: #1b62c5; box-shadow: 0 5px 16px #17345812; }
 .explanation-tile:focus-visible, .explanations__back:focus-visible { outline: 3px solid #1b62c5; outline-offset: 4px; }
-.explanation-tile__preview { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; background: #eaf1fb; font-size: 1.35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.explanation-tile__preview, .skill-check-preview { display: flex; align-items: center; gap: 10px; min-height: 64px; }
+.explanation-tile__preview { justify-content: center; background: #eaf1fb; font-size: 1.35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .explanation-tile__preview sub { font-size: .8rem; margin-left: 2px; }
 .explanation-tile__preview > span:last-child { color: #137865; }
 .explanation-tile__arrow { color: #7c91aa; font-weight: 400; }
 .explanation-tile__copy { padding: 12px 14px; }
 .explanation-tile h2 { display: inline; vertical-align: middle; margin-left: 6px; font-size: 1rem; }
+.explanation-tile .explanation-tile__title--multiline { display: inline-block; white-space: pre-line; }
 .explanation-tile p { margin-top: 8px; color: #50647c; font-size: .875rem; line-height: 1.45; }
 .explanation-tile__open { display: flex; justify-content: space-between; font-size: .875rem; font-weight: 650; color: #1b62c5; }
 .explanation-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #c8d5e5; border-radius: 12px; background: #fff; }
@@ -345,5 +380,49 @@ function navigateLabPreview({ chapter, section, step, page }) {
 .explanations--v4 :is(.explanations__back, .explanation-tile__open) {
     color: var(--v4-teaching-ink);
 }
+
+.explanation-card.explanation-card--skill-check {
+    --skill-check-paper: color-mix(in srgb, var(--skill-check-home-accent) 10%, white);
+    --skill-check-ink: color-mix(in srgb, var(--skill-check-home-accent) 22%, #172033);
+    --skill-check-border: color-mix(in srgb, var(--skill-check-home-accent) 67%, white);
+    background: var(--skill-check-paper);
+    border-color: var(--skill-check-border);
+}
+.explanation-card--skill-check > .explanation-tile {
+    background: var(--skill-check-paper);
+    color: var(--skill-check-ink);
+}
+.skill-check-preview {
+    justify-content: space-between;
+    padding-inline: 16px;
+    background: var(--skill-check-home-accent);
+    color: white;
+}
+.skill-check-type {
+    padding: 3px 8px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: .75rem;
+    line-height: 1.25;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+}
+.explanation-card--skill-check .explanation-tile__copy { padding: 14px 16px 12px; }
+.explanation-card--skill-check .explanation-tile__title--multiline {
+    display: block;
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.25;
+}
+.explanation-card--skill-check .explanation-tile__title--multiline::first-line {
+    color: var(--skill-check-accent);
+    font-size: .875rem;
+}
+.explanation-card--skill-check .explanation-tile__open {
+    align-items: center;
+    color: var(--skill-check-accent);
+}
+.explanation-card--skill-check:hover { border-color: var(--skill-check-accent); }
+.explanation-card--skill-check > .explanation-tile:focus-visible { outline-color: var(--skill-check-accent); }
 @media (prefers-reduced-motion: reduce) { .explanation-action { transition: none; } }
 </style>

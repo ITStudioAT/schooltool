@@ -374,3 +374,33 @@
     width: 100%;
     height: auto;
 }
+
+.login-page--v4.login-page--lichtglas {
+    --v4-ink: #122f1d;
+    --v4-hero-grid: #bfd2bd;
+    --v4-emphasis: #246340;
+    background: #f2f7f0;
+}
+
+.login-page--v4.login-page--lichtglas .login-main {
+    align-items: center;
+    gap: clamp(18px, 4vw, 54px);
+}
+
+.login-page--v4.login-page--lichtglas :deep(.lichtglas-copy h1) {
+    max-width: 11ch;
+    font-size: clamp(2.2rem, 4.65vw, 4.1rem);
+    letter-spacing: -.055em;
+    overflow-wrap: anywhere;
+}
+
+.login-page--v4.login-page--lichtglas .login-card {
+    --v4-card: #fcfefa;
+    --v4-ink: #122f1d;
+    --v4-line: #bfd2bd;
+    --v4-muted: #3f5b48;
+    --v4-emphasis: #246340;
+    box-shadow: 0 18px 48px #204a2921;
+}
+
+.login-page--v4.login-page--lichtglas .card-version { color: #3f5b48; }

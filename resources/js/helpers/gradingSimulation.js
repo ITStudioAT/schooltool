@@ -14,6 +14,22 @@ function decimal(value) {
     return fraction(BigInt(text.replace('.', '')), 10n ** BigInt(decimals))
 }
 
+function jsonDecimal(value) {
+    if (typeof value !== 'number' && typeof value !== 'string') return null
+    if (typeof value === 'number' && !Number.isFinite(value)) return null
+    const text = String(value).trim().replace(',', '.')
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text)
+    if (!match) return null
+    const exponent = match[4] ? Number(match[4]) : 0
+    if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 10000) return null
+    const decimals = match[3]?.length || 0
+    const scale = decimals - exponent
+    const digits = BigInt(`${match[2]}${match[3] || ''}`) * (match[1] === '-' ? -1n : 1n)
+    return scale >= 0
+        ? fraction(digits, 10n ** BigInt(scale))
+        : fraction(digits * 10n ** BigInt(-scale), 1n)
+}
+
 function add(left, right) {
     return fraction(left.numerator * right.denominator + right.numerator * left.denominator,
         left.denominator * right.denominator)
@@ -147,6 +163,105 @@ export function simulationSignBalance(part, valuesByEntry) {
     return values.length ? sum(values) : null
 }
 
+function relevantPointsEntries(part) {
+    return (part.entries || []).filter((entry) => entry && (entry.category === undefined || entry.category === 'Benotung'))
+}
+
+function groupSubtreeParts(context, parts, groups) {
+    const visitedGroups = new Set()
+    const seenPartIds = new Set()
+    const collected = []
+    const visit = (current) => {
+        if (visitedGroups.has(current)) return
+        visitedGroups.add(current)
+        for (const part of parts) {
+            const id = part.gradingPartId ?? part.id
+            const owner = groups.find((group) => (group.part_ids || []).includes(id))?.id ?? 'root'
+            if (owner === current && !seenPartIds.has(id)) {
+                seenPartIds.add(id)
+                collected.push(part)
+            }
+        }
+        for (const group of groups) {
+            if ((group.parent_group_id ?? 'root') === current) visit(group.id)
+        }
+    }
+    visit(context)
+    return collected
+}
+
+function isPurePointsSubtree(subtreeParts) {
+    if (subtreeParts.some((part) => ['sign_adjust', 'sign_points'].includes(part.points_assessment_mode))) return false
+    const entries = subtreeParts.flatMap(relevantPointsEntries)
+    return entries.length > 0 && entries.every((entry) => entry.properties_mode === 'points')
+}
+
+export function explicitPointsGroupRule(group) {
+    const calculationType = group.calculation_type ?? 'preset'
+    if (calculationType === 'preset') {
+        if (!['at_50', 'over_50'].includes(group.preset_pass_threshold)) return null
+        return { type: 'preset', passThreshold: group.preset_pass_threshold }
+    }
+    if (calculationType !== 'custom') return null
+    const thresholds = group.custom_grade_thresholds
+    if (!thresholds || typeof thresholds !== 'object' || Array.isArray(thresholds)) return null
+    const keys = Object.keys(thresholds).sort()
+    if (keys.length !== 4 || keys.some((key, index) => key !== String(index + 1))) return null
+    const values = [1, 2, 3, 4].map((grade) => jsonDecimal(thresholds[grade]))
+    if (values.some((value) => value === null)) return null
+    if (compare(values[0], fraction(100n)) > 0 || compare(values[3], fraction(0n)) <= 0) return null
+    if (values.slice(1).some((value, index) => compare(values[index], value) <= 0)) return null
+    return { type: 'custom', thresholds: values }
+}
+
+function pointsGroupTotals(subtreeParts, valuesByEntry) {
+    const seenEntries = new Set()
+    const values = []
+    let maximum = fraction(0n)
+    let hasValues = false
+    for (const part of subtreeParts) {
+        const entries = relevantPointsEntries(part).filter((entry) => {
+            const key = entry.id ?? entry
+            if (seenEntries.has(key)) return false
+            seenEntries.add(key)
+            return true
+        })
+        const partHasValues = entries.some((entry) => (valuesByEntry[entry.id] || []).length > 0)
+        if (!partHasValues) {
+            if (part.is_required ?? false) return null
+            continue
+        }
+        hasValues = true
+        for (const entry of entries) {
+            const rawValues = valuesByEntry[entry.id] || []
+            if (!rawValues.length) continue
+            const entryMaximum = jsonDecimal(entry.maximum_points)
+            if (!entryMaximum || entryMaximum.numerator <= 0n) return null
+            for (const raw of rawValues) {
+                const value = jsonDecimal(raw)
+                if (!value || value.numerator < 0n || compare(value, entryMaximum) > 0) return null
+                values.push(value)
+                maximum = add(maximum, entryMaximum)
+            }
+        }
+    }
+    if (!hasValues) return { absent: true }
+    return { absent: false, achieved: sum(values), maximum }
+}
+
+function pointsGroupGrade(percent, rule) {
+    if (rule.type === 'custom') {
+        return [1, 2, 3, 4].find((grade) => compare(percent, rule.thresholds[grade - 1]) >= 0) ?? 5
+    }
+    if (compare(percent, decimal('87.5')) >= 0) return 1
+    if (compare(percent, fraction(75n)) >= 0) return 2
+    if (compare(percent, decimal('62.5')) >= 0) return 3
+    const passed = rule.passThreshold === 'over_50'
+        ? compare(percent, fraction(50n)) > 0
+        : compare(percent, fraction(50n)) >= 0
+    return passed ? 4 : 5
+}
+
 export function simulationStructure(parts, groups, rootWeights, valuesByEntry) {
     const absentOptional = Symbol('absent optional part')
     const partResults = Object.fromEntries(parts.map((part) => [part.gradingPartId ?? part.id,
@@ -256,49 +371,69 @@ export function simulationStructure(parts, groups, rootWeights, valuesByEntry) {
                 }
             }
         } else {
-            const weights = context === 'root' ? rootWeights : groups.find((group) => group.id === context)?.weights
-            if (context === 'root' && !weights && children.size === 1) {
-                result = [...children.values()][0]
-                singleRootResult = true
-            }
-            else if (weights?.length === children.size && children.size) {
-                const seen = new Set()
-                const terms = []
-                const factors = []
-                for (const row of weights) {
-                    const key = row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`
-                    const grade = children.get(key)
-                    const weight = decimal(row.weight)
-                    if (seen.has(key) || !grade || !weight || weight.numerator <= 0n) return null
-                    seen.add(key)
-                    if (grade === absentOptional) continue
-                    factors.push(weight)
-                    terms.push(fraction(grade.numerator * weight.numerator, grade.denominator * weight.denominator))
-                }
-                if (!terms.length) {
-                    if (context !== 'root') {
-                        groupResults[context] = null
-                        groupSteps[context] = ''
-                    }
+            const currentGroup = context === 'root' ? null : groups.find((group) => group.id === context)
+            const groupRule = currentGroup ? explicitPointsGroupRule(currentGroup) : null
+            const subtreeParts = groupRule ? groupSubtreeParts(context, parts, groups) : []
+            if (groupRule && isPurePointsSubtree(subtreeParts)) {
+                const totals = pointsGroupTotals(subtreeParts, valuesByEntry)
+                if (totals?.absent) {
+                    groupResults[context] = null
+                    groupSteps[context] = ''
                     return absentOptional
                 }
-                const usedWeights = weights.filter((row) => children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`) !== absentOptional)
-                const total = sum(terms)
-                const weightsTotal = sum(factors)
-                result = fraction(total.numerator * weightsTotal.denominator, total.denominator * weightsTotal.numerator)
-                if (usedWeights.length === 1) {
-                    step = `Einziger Bewertungsbaustein: ${display(result)}`
-                    if (context === 'root') singleRootResult = true
-                } else {
-                    step = `(${usedWeights.map((row) => `${display(children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`))} × ${display(decimal(row.weight))}`).join(' + ')}) / ${display(weightsTotal)} = ${display(result)}`
+                if (totals) {
+                    const percent = fraction(totals.achieved.numerator * totals.maximum.denominator * 100n,
+                        totals.achieved.denominator * totals.maximum.numerator)
+                    const grade = pointsGroupGrade(percent, groupRule)
+                    result = fraction(BigInt(grade))
+                    const percentage = display(percent)
+                    step = `${display(totals.achieved)} / ${display(totals.maximum)} Punkte · ${percentage.includes('/') ? `≈ ${displayRounded(percent)}` : percentage} % → Note ${grade}`
                 }
-                if (context === 'root' && usedWeights.length > 1) {
-                    const operands = usedWeights.map((row) => {
-                        const grade = display(children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`))
-                        return `${display(decimal(row.weight))} × ${grade.includes('/') ? `(${grade})` : grade}`
-                    })
-                    const numerator = display(total)
-                    step = `(${operands.join(' + ')}) / ${display(weightsTotal)} = ${numerator.includes('/') ? `(${numerator})` : numerator} / ${display(weightsTotal)} ${display(result).includes('/') ? '≈' : '='} ${displayExpansion(result)}`
+            } else {
+                const weights = context === 'root' ? rootWeights : groups.find((group) => group.id === context)?.weights
+                if (context === 'root' && !weights && children.size === 1) {
+                    result = [...children.values()][0]
+                    singleRootResult = true
+                }
+                else if (weights?.length === children.size && children.size) {
+                    const seen = new Set()
+                    const terms = []
+                    const factors = []
+                    for (const row of weights) {
+                        const key = row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`
+                        const grade = children.get(key)
+                        const weight = decimal(row.weight)
+                        if (seen.has(key) || !grade || !weight || weight.numerator <= 0n) return null
+                        seen.add(key)
+                        if (grade === absentOptional) continue
+                        factors.push(weight)
+                        terms.push(fraction(grade.numerator * weight.numerator, grade.denominator * weight.denominator))
+                    }
+                    if (!terms.length) {
+                        if (context !== 'root') {
+                            groupResults[context] = null
+                            groupSteps[context] = ''
+                        }
+                        return absentOptional
+                    }
+                    const usedWeights = weights.filter((row) => children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`) !== absentOptional)
+                    const total = sum(terms)
+                    const weightsTotal = sum(factors)
+                    result = fraction(total.numerator * weightsTotal.denominator, total.denominator * weightsTotal.numerator)
+                    if (usedWeights.length === 1) {
+                        step = `Einziger Bewertungsbaustein: ${display(result)}`
+                        if (context === 'root') singleRootResult = true
+                    } else {
+                        step = `(${usedWeights.map((row) => `${display(children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`))} × ${display(decimal(row.weight))}`).join(' + ')}) / ${display(weightsTotal)} = ${display(result)}`
+                    }
+                    if (context === 'root' && usedWeights.length > 1) {
+                        const operands = usedWeights.map((row) => {
+                            const grade = display(children.get(row.group_id ? `group:${row.group_id}` : `part:${row.part_id}`))
+                            return `${display(decimal(row.weight))} × ${grade.includes('/') ? `(${grade})` : grade}`
+                        })
+                        const numerator = display(total)
+                        step = `(${operands.join(' + ')}) / ${display(weightsTotal)} = ${numerator.includes('/') ? `(${numerator})` : numerator} / ${display(weightsTotal)} ${display(result).includes('/') ? '≈' : '='} ${displayExpansion(result)}`
+                    }
                 }
             }
         }

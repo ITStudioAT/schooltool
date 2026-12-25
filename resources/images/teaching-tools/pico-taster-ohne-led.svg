@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="984" height="590" viewBox="0 0 984 590" role="img" aria-labelledby="title description">
+  <title id="title">Raspberry Pi Pico 2 mit Taster</title>
+  <desc id="description">Steckbrett ohne LED. Tasterfüße 1 oben links, 2 oben rechts, 3 unten links, 4 unten rechts. Pull-up 5 links, 6 rechts. Serienwiderstand 7 links, 8 rechts. Rot verbindet 3V3 mit 5. Grün verbindet GP13 mit 7. Schwarz verbindet GND mit 4. Auf dem Steckbrett sind 6 und 1 sowie 8 und 3 jeweils über einen Kontaktstreifen verbunden.</desc>
+  <defs>
+    <pattern id="grid" x="52" y="118" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="4.3" fill="#c8d1d1"/>
+      <circle cx="12" cy="12" r="2.6" fill="#576466"/>
+    </pattern>
+    <pattern id="rails" x="52" y="80" width="24" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="9" r="2.7" fill="#718082"/>
+    </pattern>
+    <pattern id="pico-pins" x="52" y="166" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="5.6" fill="#dbba6a"/>
+      <circle cx="12" cy="12" r="3" fill="#204839"/>
+    </pattern>
+    <g id="resistor">
+      <path d="M0 0H96" stroke="#647074" stroke-width="4" stroke-linecap="round"/>
+      <rect x="17" y="-8" width="62" height="16" rx="8" fill="#cde4e4" stroke="#537573"/>
+      <path d="M27-7v14" stroke="#815338" stroke-width="5"/>
+      <path d="M36-7v14M45-7v14" stroke="#252b32" stroke-width="5"/>
+      <path d="M54-7v14" stroke="#bf493d" stroke-width="5"/>
+      <path d="M68-7v14" stroke="#815338" stroke-width="5"/>
+      <circle cx="0" r="4" fill="#647074"/>
+      <circle cx="96" r="4" fill="#647074"/>
+    </g>
+    <circle id="badge" r="14" fill="#133650" stroke="#fff" stroke-width="2"/>
+  </defs>
+  <rect width="984" height="590" fill="#fff"/>
+  <text x="38" y="49" font-family="Arial,sans-serif" font-size="29" font-weight="700" fill="#133650">Raspberry Pi Pico 2 mit Taster</text>
+
+  <rect x="32" y="70" width="920" height="486" rx="19" fill="#edf1f0" stroke="#c3cccd" stroke-width="2"/>
+  <rect x="42" y="266" width="900" height="27" rx="6" fill="#d8e0df"/>
+  <g fill="#cce4ce">
+    <rect x="151" y="120" width="18" height="116" rx="8"/>
+    <rect x="703" y="120" width="18" height="116" rx="8"/>
+    <rect x="799" y="120" width="18" height="116" rx="8"/>
+    <rect x="343" y="312" width="18" height="116" rx="8"/>
+    <rect x="439" y="312" width="18" height="116" rx="8"/>
+    <rect x="703" y="312" width="18" height="116" rx="8"/>
+    <rect x="799" y="312" width="18" height="116" rx="8"/>
+    <rect x="847" y="312" width="18" height="116" rx="8"/>
+  </g>
+  <rect x="52" y="118" width="888" height="120" fill="url(#grid)"/>
+  <rect x="52" y="310" width="888" height="120" fill="url(#grid)"/>
+  <rect x="52" y="80" width="888" height="36" fill="url(#rails)"/>
+  <rect x="52" y="512" width="888" height="36" fill="url(#rails)" transform="translate(0 6)"/>
+  <path d="M52 97H932M52 546H932" stroke="#d08a86" fill="none"/>
+  <path d="M52 113H932M52 529H932" stroke="#81a6cf" fill="none"/>
+
+  <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M160 130H712" stroke="#cb3d3c"/>
+    <path d="M448 418v37q0 8 8 8h248q8 0 8-8v-37" stroke="#268142"/>
+    <path d="M352 418v71q0 8 8 8h488q8 0 8-8v-71" stroke="#252b32"/>
+  </g>
+
+  <g aria-label="Raspberry Pi Pico 2">
+    <rect x="47" y="167" width="489" height="214" rx="13" fill="#135640" stroke="#103f33" stroke-width="2"/>
+    <rect x="52" y="166" width="480" height="24" fill="url(#pico-pins)"/>
+    <rect x="52" y="358" width="480" height="24" fill="url(#pico-pins)"/>
+    <rect x="32" y="243" width="49" height="66" rx="4" fill="#b8c5c6" stroke="#667b80" stroke-width="2"/>
+    <rect x="38" y="253" width="30" height="46" rx="3" fill="#849699"/>
+    <rect x="265" y="244" width="64" height="64" rx="4" fill="#1d3134" stroke="#3b6962" stroke-width="2"/>
+    <text x="365" y="270" font-family="Arial,sans-serif" font-size="16" fill="#d5efdf">Raspberry Pi</text>
+    <text x="365" y="301" font-family="Arial,sans-serif" font-size="31" font-weight="700" fill="#fff">Pico 2</text>
+    <g fill="#fff" font-family="Arial,sans-serif" font-size="15" font-weight="700" text-anchor="middle">
+      <text x="160" y="210">3V3</text>
+      <text x="352" y="350">GND</text>
+      <text x="448" y="350">GP13</text>
+    </g>
+  </g>
+
+  <g aria-label="Oberer Widerstand, Pull-up">
+    <use href="#resistor" x="712" y="154"/>
+    <text x="758" y="184" font-family="Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#334c58">Pull-up</text>
+  </g>
+  <g aria-label="Unterer Widerstand, in Serie zum GPIO">
+    <use href="#resistor" x="712" y="394"/>
+    <text x="755" y="376" font-family="Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#334c58">Serienwiderstand</text>
+  </g>
+
+  <g aria-label="Taster mit vier Füßen">
+    <rect x="798" y="220" width="68" height="108" rx="8" fill="#334045" stroke="#19282d" stroke-width="2"/>
+    <rect x="808" y="245" width="48" height="58" rx="8" fill="#5a696d"/>
+    <circle cx="832" cy="274" r="18" fill="#7b5140" stroke="#33241e" stroke-width="3"/>
+    <path d="M808 226h10m28 0h10m-48 96h10m28 0h10" stroke="#d3d9d9" stroke-width="5" stroke-linecap="round"/>
+    <text x="773" y="280" font-family="Arial,sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#334c58">Taster</text>
+  </g>
+
+  <g id="endpoint-numbers" font-family="Arial,sans-serif" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">
+    <g fill="none" stroke="#133650" stroke-width="1.8">
+      <path d="M762 226h46m48 0h46M762 322h46m48 0h46"/>
+      <path d="m668 180 44-26m96 0 40-30M668 407l44-13m96 0 16 42"/>
+    </g>
+    <g><use href="#badge" x="762" y="226"/><text x="762" y="232">1</text></g>
+    <g><use href="#badge" x="902" y="226"/><text x="902" y="232">2</text></g>
+    <g><use href="#badge" x="762" y="322"/><text x="762" y="328">3</text></g>
+    <g><use href="#badge" x="902" y="322"/><text x="902" y="328">4</text></g>
+    <g><use href="#badge" x="668" y="180"/><text x="668" y="186">5</text></g>
+    <g><use href="#badge" x="848" y="124"/><text x="848" y="130">6</text></g>
+    <g><use href="#badge" x="668" y="407"/><text x="668" y="413">7</text></g>
+    <g><use href="#badge" x="824" y="436"/><text x="824" y="442">8</text></g>
+  </g>
+</svg>

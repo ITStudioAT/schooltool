@@ -1,15 +1,24 @@
 <template>
-    <div v-if="studentEntryReady" :class="showStudentEntryDesign ? 'school-entry student-entry' : 'lernportal-page student-workspace'">
+    <div v-if="studentEntryReady" :class="showStudentEntryDesign ? 'school-entry student-entry' : 'lernportal-page student-workspace'"
+        :data-user-preview-layout="userPreviewLayout">
         <SchoolEntryHeader v-if="showStudentEntryDesign">
-            <button type="button" class="school-entry-back" @click="$router.push('/')">
+            <button type="button" class="school-entry-back" @click="$router.push(userEntryHome)">
                 <v-icon icon="mdi-arrow-left" size="19" aria-hidden="true" />
                 Zur Startseite
             </button>
         </SchoolEntryHeader>
 
         <div :class="studentEntryContentClass">
+            <SchoolEntryLichtglas v-if="userPreviewLayout" :layout="userPreviewLayout" class="student-preview-hero">
+                <template #copy>
+                    <h1>Unterricht</h1>
+                    <p>Überblick bewahren. Inhalte kennen. Noten erfahren.</p>
+                    <p v-if="school"><strong>{{ school.long_name }}</strong></p>
+                    <p>{{ weekdayLabel }}, {{ dateLabel }}</p>
+                </template>
+            </SchoolEntryLichtglas>
             <section
-                v-if="showStudentEntryDesign"
+                v-else-if="showStudentEntryDesign"
                 class="school-entry-hero school-entry-hero--compact student-entry-hero"
                 aria-labelledby="student-entry-title">
                 <h1 id="student-entry-title">Unterricht</h1>
@@ -415,15 +424,17 @@
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { useStudentStore } from '@/stores/student/StudentStore'
+import { hasLocalAdminLoginPreview, resolveAdminLoginLayout } from '@/helpers/loginLayoutPreview'
 import SchoolEntryHeader from '../index/SchoolEntryHeader.vue'
+import SchoolEntryLichtglas from '../index/SchoolEntryLichtglas.vue'
 import { studentLoginReturn } from './studentTasksNavigation'
 import '../../../../css/student.css'
 
 export default {
-    components: { SchoolEntryHeader },
+    components: { SchoolEntryHeader, SchoolEntryLichtglas },
 
     setup() {
-        return useValidationRulesSetup()
+        return { ...useValidationRulesSetup(), showUserLayoutPreview: hasLocalAdminLoginPreview() }
     },
 
     async beforeMount() {
@@ -466,8 +477,16 @@ export default {
     computed: {
         ...mapWritableState(useStudentStore, ['config', 'schools', 'selected_school_id', 'school', 'data', 'user', 'viewer_type']),
 
+        userPreviewLayout() {
+            if (!this.showUserLayoutPreview || this.user || this.login_step === 'select_student') return null
+            return resolveAdminLoginLayout(this.$route.query.layout)
+        },
+        userEntryHome() {
+            return this.userPreviewLayout ? { path: '/', query: { layout: this.userPreviewLayout } } : '/'
+        },
         showStudentEntryDesign() {
-            return this.config?.homepage_design_enabled === true && this.login_step !== 'select_student'
+            return Boolean(this.userPreviewLayout)
+                || (this.config?.homepage_design_enabled === true && this.login_step !== 'select_student')
         },
 
         studentEntryContentClass() {
@@ -728,6 +747,11 @@ export default {
 <style scoped>
 .schools-cover button.school-item {
     text-align: start;
+}
+
+.student-preview-hero :deep(h1) {
+    font-size: clamp(2.4rem, 5vw, 4.1rem);
+    letter-spacing: -.055em;
 }
 
 .student-entry-content--login {

@@ -1,13 +1,10 @@
 <template>
-    <article class="database-lab" aria-labelledby="database-lab-title">
-        <header class="lab-header">
-            <div>
-                <h1 id="database-lab-title">Datenbank-Labor</h1>
-                <p>Tabellen entwerfen und SQL-Abfragen ausprobieren</p>
-            </div>
+    <DatabaseLabShell title="Datenbank-Labor" heading-id="database-lab-title"
+        subtitle="Tabellen entwerfen und SQL-Abfragen ausprobieren">
+        <template #actions>
             <a v-if="v4 && !standalone && chapterPdf" class="quiet-action pdf-download" :href="chapterPdf.href"
                 :download="chapterPdf.download">{{ chapterPdf.label }}</a>
-        </header>
+        </template>
 
         <nav class="lab-chapters" aria-label="Lernteile">
             <button v-for="(chapter, index) in chapters" :key="chapter.slug" type="button"
@@ -604,12 +601,13 @@
             </Transition>
             </div>
         </div>
-    </article>
+    </DatabaseLabShell>
 </template>
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { databaseLabPilot } from '@/routes/admin/teaching-tools'
+import DatabaseLabShell from './DatabaseLabShell.vue'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import datatypesPdf from './datentypen-datenbanken.pdf?inline'
 import fundamentalsPdf from './grundlagen-datenbanken.pdf?inline'
@@ -908,23 +906,6 @@ function move(direction) {
 </script>
 
 <style scoped>
-.database-lab {
-    --ink: #193247;
-    --muted: #4a6374;
-    --line: #cddbe4;
-    --accent: #006b70;
-    --active: #e0f3f0;
-    --mono: 'Cascadia Code', Consolas, monospace;
-    width: min(100%, 1376px);
-    margin-inline: auto;
-    padding: clamp(14px, 2.4vw, 32px);
-    border: 1px solid var(--line);
-    border-radius: 20px;
-    background: #f5f8fa;
-    color: var(--ink);
-    font: 1rem/1.5 'Segoe UI', sans-serif;
-}
-.database-lab :is(h1, h2, h3, p, pre, figure, dl, dd, ol) { margin: 0; }
 .database-lab code { font-family: var(--mono); font-variant-ligatures: none; }
 .database-lab button { cursor: pointer; }
 .database-lab button:disabled { cursor: default; opacity: .46; }
@@ -932,9 +913,6 @@ function move(direction) {
     outline: 2px solid #087c88;
     outline-offset: 3px;
 }
-.lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-.lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
-.lab-header p { padding-top: 5px; color: var(--muted); }
 .lab-chapters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
 .lab-chapters button, .step-nav button {
     display: flex;
@@ -961,7 +939,6 @@ function move(direction) {
 .lab-chapters button[aria-current] { color: white; border-color: var(--accent); background: var(--accent); }
 .design-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
-.pdf-download { display: inline-flex; align-items: center; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
 .lab-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .step-nav {
@@ -1484,7 +1461,6 @@ function move(direction) {
 }
 @media (max-width: 550px) {
     .lab-chapters { grid-template-columns: minmax(0, 1fr); }
-    .lab-header { margin-bottom: 9px; }
     .lesson-header :is(p, ul) { font-size: .92rem; }
     .search-flow { gap: 3px 7px; }
 }

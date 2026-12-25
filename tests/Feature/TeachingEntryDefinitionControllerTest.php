@@ -2773,3 +2773,164 @@ test('identity guard activates when either current or next scale is configured',
     'legacy plus_minus activates scale same identity' => ['legacy plus_minus activates scale same identity', true],
     'legacy plus_minus activates scale with short name change' => ['legacy plus_minus activates scale with short name change', false],
 ]);
+
+test('rejects type changes on assigned entries that would mix their group with 422 without changing stored entry', function (string $mode, array $fixed, ?float $maximum) {
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000801';
+    $p1 = TeachingEntryGradingPart::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all']);
+    $p2 = TeachingEntryGradingPart::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all']);
+    $e1 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p1->id, 'short_name' => 'P1', 'has_properties' => true,
+        'properties_mode' => 'points', 'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+    $e2 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p2->id, 'short_name' => 'P2', 'has_properties' => true,
+        'properties_mode' => 'points', 'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]],
+        ])->assertOk();
+
+    $beforeEntry = $e2->fresh()->getRawOriginal();
+    $this->putJson("/api/admin/teaching/entry_definitions/{$e2->id}", validEntryPayload($this->area, [
+        'short_name' => 'NEU2',
+        'properties_mode' => $mode,
+        'fixed_properties' => $fixed,
+        'maximum_points' => $maximum,
+    ]))->assertUnprocessable()->assertJsonValidationErrors('properties_mode');
+
+    expect($e2->fresh()->getRawOriginal())->toBe($beforeEntry)
+        ->and($e1->fresh()->teaching_entry_grading_part_id)->toBe($p1->id)
+        ->and($p2->fresh()->grading_group_id)->toBe($gId);
+})->with([
+    'points to standard grades' => ['fixed', ['1', '2', '3', '4', '5'], null],
+    'points to plus minus signs' => ['plus_minus', [], null],
+    'points to custom fixed grades' => ['fixed', ['gut', 'mittel'], null],
+]);
+
+test('allows type changes on grouped entries when group stays or becomes homogeneous and on ungrouped entries', function () {
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000811';
+    $p1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all',
+    ]);
+    $p2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all',
+    ]);
+    $p3 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all',
+    ]);
+    $e1 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p1->id, 'short_name' => 'G1', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]);
+    $e2 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p2->id, 'short_name' => 'G2', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]);
+    $e3 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p3->id, 'short_name' => 'U1', 'properties_mode' => 'points',
+        'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Noten', 'part_ids' => [$p1->id, $p2->id]]],
+        ])->assertOk();
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$e2->id}", validEntryPayload($this->area, [
+        'short_name' => 'G2', 'properties_mode' => 'fixed', 'fixed_properties' => ['gut', 'mittel'],
+    ]))->assertOk()->assertJsonPath('data.fixed_properties', ['gut', 'mittel']);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$e3->id}", validEntryPayload($this->area, [
+        'short_name' => 'U1', 'properties_mode' => 'plus', 'fixed_properties' => [],
+    ]))->assertOk()->assertJsonPath('data.properties_mode', 'plus');
+
+    $mId = '18b12f8d-a9a2-4c09-bca4-000000000812';
+    $m1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $mId,
+    ]);
+    $m2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $mId,
+    ]);
+    $mixedPoints = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $m1->id, 'short_name' => 'MP', 'properties_mode' => 'points',
+        'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+    $mixedGrades = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $m2->id, 'short_name' => 'MG', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]);
+    $this->area->update(['grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Noten', 'part_ids' => [$p1->id, $p2->id]],
+        ['id' => $mId, 'name' => 'Gemischt', 'part_ids' => [$m1->id, $m2->id]],
+    ]]);
+
+    $mixedBefore = $mixedGrades->fresh()->getRawOriginal();
+    $this->putJson("/api/admin/teaching/entry_definitions/{$mixedGrades->id}", validEntryPayload($this->area, [
+        'short_name' => 'MG', 'properties_mode' => 'plus', 'fixed_properties' => [],
+    ]))->assertUnprocessable()->assertJsonValidationErrors('properties_mode');
+    expect($mixedGrades->fresh()->getRawOriginal())->toBe($mixedBefore);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$mixedPoints->id}", validEntryPayload($this->area, [
+        'short_name' => 'MP', 'properties_mode' => 'fixed', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]))->assertOk()->assertJsonPath('data.properties_mode', 'fixed');
+    expect($mixedPoints->fresh()->properties_mode)->toBe('fixed');
+});
+
+test('ignores non grading entries in group types and allows category or area removal from groups', function () {
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000821';
+    $p1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all',
+    ]);
+    $p2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'allowed_entry_types' => 'all',
+    ]);
+    $e1 = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p1->id, 'short_name' => 'PT1', 'properties_mode' => 'points',
+        'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+    $nonGrading = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'teaching_entry_grading_part_id' => $p1->id, 'short_name' => 'VG', 'category' => 'Weitere',
+        'properties_mode' => 'fixed', 'fixed_properties' => ['+', '-'],
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]],
+        ])->assertOk();
+
+    $freePoints = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'PT2', 'properties_mode' => 'points', 'maximum_points' => 20, 'fixed_properties' => [],
+    ]);
+    $freeGrades = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'FRG', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$p2->id}/entries", [
+        'teaching_entry_definition_id' => $freePoints->id,
+    ])->assertOk();
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$p1->id}/entries", [
+        'teaching_entry_definition_id' => $freeGrades->id,
+    ])->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_definition_id');
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$nonGrading->id}", validEntryPayload($this->area, [
+        'short_name' => 'VG', 'category' => 'Weitere', 'name' => 'Vermerk geändert',
+    ]))->assertOk();
+    expect($nonGrading->fresh()->name)->toBe('Vermerk geändert')
+        ->and($nonGrading->fresh()->category)->toBe('Weitere')
+        ->and($nonGrading->fresh()->teaching_entry_grading_part_id)->toBeNull();
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$e1->id}", validEntryPayload($this->area, [
+        'short_name' => 'PT1', 'category' => 'Weitere', 'properties_mode' => 'fixed', 'fixed_properties' => ['info'],
+    ]))->assertOk()->assertJsonPath('data.teaching_entry_grading_part_id', null);
+    expect($e1->fresh()->teaching_entry_grading_part_id)->toBeNull();
+});

@@ -104,8 +104,8 @@ export const routes = [
         redirect: to => ({ path: '/admin/teaching/settings', query: { ...to.query, panel: 'backup', scope: 'school' } }),
     },
     { path: '/admin/teaching/:section?', component: Teaching, meta: { capability: 'teaching', teachingWorkspace: true } },
-    { path: '/admin/teaching-tools', redirect: '/admin/teaching-tools/multiple-choice', meta: { capability: 'teaching' } },
-    { path: '/admin/teaching-tools/multiple-choice', component: TeachingTools, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools', component: TeachingTools, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/multiple-choice', component: TeachingTools, props: { section: 'multiple-choice' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/tests', component: TeachingTools, props: { section: 'tests' }, meta: { capability: 'teaching' } },
     {
         path: networkTestsPath,
@@ -163,6 +163,7 @@ export const routes = [
     },
     { path: '/admin/teaching-tools/explanations/projekt-blink', component: TeachingTools, props: { section: 'explanations', explanation: 'projekt-blink' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/button-led', component: TeachingTools, props: { section: 'explanations', explanation: 'button-led' }, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/explanations/databases/skill-check', component: TeachingTools, props: { section: 'explanations', category: 'database-skill-check' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases/workshop', component: TeachingTools, props: { section: 'explanations', category: 'database-workshop' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/database-workshop', redirect: '/admin/teaching-tools/explanations/databases/workshop' },
     { path: '/admin/teaching-tools/explanations/table-design', component: TeachingTools, props: { section: 'explanations', explanation: 'table-design' }, meta: { capability: 'teaching' } },

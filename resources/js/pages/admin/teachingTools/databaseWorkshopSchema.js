@@ -51,7 +51,7 @@ export const columnTypes = [
 
 export const maxDatabaseSize = 16 * 1024 * 1024
 export const maxTableRecords = 200
-export const recordPageSize = 30
+export const recordPageSize = 10
 
 export function quoteIdentifier(value) {
     if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) {

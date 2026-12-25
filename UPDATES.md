@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.59.0
+
+- Unter „Berechnung neu“ lassen sich Gruppen aus Leistungsarten bilden, bearbeiten und auflösen. Für Gruppen mit Standardnoten können die Untergrenzen für die Noten 1 bis 4 festgelegt werden.
+- Die Startseite des Unterrichtslabors hebt neue Inhalte hervor. Das Datenbank-Labor bietet einen „BASIC / Skill Check“. In der SQL-Werkstatt lassen sich die Datensätze einer Tabelle seitenweise durchblättern.
+- Das Raspberry-Pi-Projekt „Button & LED“ enthält eine interaktive Schritt-für-Schritt-Anleitung für die Verkabelung sowie ein PDF zum Herunterladen.
+- Die Startseite bietet eine Suche nach Schulnamen oder Kürzel. Bei genau einem Treffer lässt sich die Schule mit der Eingabetaste auswählen.
+
 ## 3.58.37
 
 - Aktualisiert die Redis-Bibliothek Predis auf die Sicherheitsversion 3.8.2. Dieser Patch enthält auch die Änderungen aus 3.58.36.

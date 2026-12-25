@@ -1537,3 +1537,262 @@ test('previous year import does not copy area opt-in or direct part flags', func
         ->and($sourceArea->fresh()->exclude_unassigned_from_grade)->toBeTrue()
         ->and($importedArea->gradingParts()->where('is_direct_grading', true)->exists())->toBeFalse();
 });
+
+test('rejects adding a foreign type entry to a grouped part with 422 and leaves assignment unchanged', function (string $groupType, string $entryType) {
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000701';
+    $partA = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $gId,
+    ]);
+    $partB = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $gId,
+    ]);
+    gradingPartGroupTypeEntryFor($partA, $groupType);
+    gradingPartGroupTypeEntryFor($partB, $groupType);
+    $this->area->update(['grading_part_groups' => [['id' => $gId, 'name' => 'Gruppe', 'part_ids' => [$partA->id, $partB->id]]]]);
+
+    $entry = gradingPartGroupTypeEntryFor($partA, $entryType, ['teaching_entry_grading_part_id' => null]);
+    $entryBefore = $entry->fresh()->getRawOriginal();
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->postJson("/api/admin/teaching/entry_grading_parts/{$partA->id}/entries", [
+            'teaching_entry_definition_id' => $entry->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_definition_id');
+
+    expect($entry->fresh()->getRawOriginal())->toBe($entryBefore)
+        ->and($partA->fresh()->entryDefinitions()->count())->toBe(1)
+        ->and($partA->fresh()->grading_group_id)->toBe($gId);
+})->with([
+    'grades entry into points group' => ['points', 'grades'],
+    'signs entry into points group' => ['points', 'signs'],
+    'points entry into grades group' => ['grades', 'points'],
+    'grades entry into signs group' => ['signs', 'grades'],
+]);
+
+test('rejects adding a first entry to a child group part when ancestor group would mix with 422 and allows matching entry', function () {
+    $pA = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all',
+    ]);
+    $c1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all',
+    ]);
+    $c2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all',
+    ]);
+    gradingPartGroupTypeEntryFor($pA, 'points');
+
+    $gParent = '18b12f8d-a9a2-4c09-bca4-000000000711';
+    $gChild = '18b12f8d-a9a2-4c09-bca4-000000000712';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [
+                ['id' => $gChild, 'name' => 'Kind', 'parent_group_id' => $gParent, 'part_ids' => [$c1->id, $c2->id]],
+                ['id' => $gParent, 'name' => 'Eltern', 'part_ids' => [$pA->id]],
+            ],
+        ])->assertOk();
+
+    $gradesEntry = gradingPartGroupTypeEntryFor($pA, 'grades', ['teaching_entry_grading_part_id' => null]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$c1->id}/entries", [
+        'teaching_entry_definition_id' => $gradesEntry->id,
+    ])->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_definition_id');
+    expect($gradesEntry->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($c1->fresh()->entryDefinitions()->count())->toBe(0);
+
+    $pointsEntry = gradingPartGroupTypeEntryFor($pA, 'points', ['teaching_entry_grading_part_id' => null]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$c1->id}/entries", [
+        'teaching_entry_definition_id' => $pointsEntry->id,
+    ])->assertOk()->assertJsonPath('data.teaching_entry_grading_part_id', $c1->id);
+    expect($pointsEntry->fresh()->teaching_entry_grading_part_id)->toBe($c1->id);
+});
+
+test('allows matching entry additions to grouped parts and entry removal from legacy mixed groups', function () {
+    $p1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all',
+    ]);
+    $p2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all',
+    ]);
+    gradingPartGroupTypeEntryFor($p1, 'points');
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000721';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]],
+        ])->assertOk();
+
+    $extraPoints = gradingPartGroupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$p2->id}/entries", [
+        'teaching_entry_definition_id' => $extraPoints->id,
+    ])->assertOk()->assertJsonPath('data.teaching_entry_grading_part_id', $p2->id);
+
+    $mId = '18b12f8d-a9a2-4c09-bca4-000000000722';
+    $m1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $mId,
+    ]);
+    $m2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'allowed_entry_types' => 'all', 'grading_group_id' => $mId,
+    ]);
+    $mixedPoint = gradingPartGroupTypeEntryFor($m1, 'points');
+    gradingPartGroupTypeEntryFor($m2, 'grades');
+    $this->area->update(['grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]],
+        ['id' => $mId, 'name' => 'Alt gemischt', 'part_ids' => [$m1->id, $m2->id]],
+    ]]);
+
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$m1->id}/entries/{$mixedPoint->id}")->assertNoContent();
+    expect($mixedPoint->fresh()->teaching_entry_grading_part_id)->toBeNull();
+
+    $extraGrades = gradingPartGroupTypeEntryFor($m2, 'grades', ['teaching_entry_grading_part_id' => null]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$m2->id}/entries", [
+        'teaching_entry_definition_id' => $extraGrades->id,
+    ])->assertOk()->assertJsonPath('data.teaching_entry_grading_part_id', $m2->id);
+});
+
+test('rejects switching an adjustment part to normal mode when its entries would mix a homogeneous group with 422', function () {
+    $p1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'individual',
+    ]);
+    $p2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'sign_adjust',
+    ]);
+    gradingPartGroupTypeEntryFor($p1, 'grades');
+    gradingPartGroupTypeEntryFor($p2, 'signs');
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000731';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Noten mit Anpassung', 'part_ids' => [$p1->id, $p2->id]]],
+        ])->assertOk();
+
+    $this->putJson("/api/admin/teaching/entry_grading_parts/{$p2->id}", [
+        'name' => $p2->name,
+        'points_assessment_mode' => 'individual',
+    ])->assertUnprocessable()->assertJsonValidationErrors('points_assessment_mode');
+
+    expect($p2->fresh()->points_assessment_mode)->toBe('sign_adjust')
+        ->and($p1->fresh()->grading_group_id)->toBe($gId)
+        ->and($p2->fresh()->grading_group_id)->toBe($gId);
+});
+
+test('rejects switching an adjustment part to normal mode when entries stay mixed in a legacy group with 422', function () {
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000732';
+    $attributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'grading_group_id' => $gId,
+    ];
+    $p1 = TeachingEntryGradingPart::factory()->create([...$attributes, 'points_assessment_mode' => 'individual']);
+    $p2 = TeachingEntryGradingPart::factory()->create([...$attributes, 'points_assessment_mode' => 'individual']);
+    $p3 = TeachingEntryGradingPart::factory()->create([...$attributes, 'points_assessment_mode' => 'sign_adjust']);
+    gradingPartGroupTypeEntryFor($p1, 'grades');
+    gradingPartGroupTypeEntryFor($p2, 'points');
+    gradingPartGroupTypeEntryFor($p3, 'signs');
+    $this->area->update(['grading_part_groups' => [['id' => $gId, 'name' => 'Alt gemischt', 'part_ids' => [$p1->id, $p2->id, $p3->id]]]]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_grading_parts/{$p3->id}", [
+            'name' => $p3->name,
+            'points_assessment_mode' => 'individual',
+        ])->assertUnprocessable()->assertJsonValidationErrors('points_assessment_mode');
+
+    expect($p3->fresh()->points_assessment_mode)->toBe('sign_adjust');
+});
+
+test('allows switching an adjustment part to normal mode when group stays homogeneous or part is ungrouped', function () {
+    $s1 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'individual',
+    ]);
+    $s2 = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'sign_adjust',
+    ]);
+    gradingPartGroupTypeEntryFor($s1, 'signs');
+    gradingPartGroupTypeEntryFor($s2, 'signs');
+
+    $u = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'sign_adjust',
+    ]);
+    $v = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'points_assessment_mode' => 'individual',
+    ]);
+    gradingPartGroupTypeEntryFor($u, 'signs');
+    gradingPartGroupTypeEntryFor($v, 'grades');
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000741';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$this->area->id}", [
+            'name' => $this->area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Zeichen mit Anpassung', 'part_ids' => [$s1->id, $s2->id]]],
+        ])->assertOk();
+
+    $this->putJson("/api/admin/teaching/entry_grading_parts/{$s2->id}", [
+        'name' => $s2->name,
+        'points_assessment_mode' => 'individual',
+    ])->assertOk()->assertJsonPath('data.points_assessment_mode', 'individual');
+
+    $this->putJson("/api/admin/teaching/entry_grading_parts/{$u->id}", [
+        'name' => $u->name,
+        'points_assessment_mode' => 'individual',
+    ])->assertOk()->assertJsonPath('data.points_assessment_mode', 'individual');
+
+    expect($s2->fresh()->points_assessment_mode)->toBe('individual')
+        ->and($u->fresh()->points_assessment_mode)->toBe('individual')
+        ->and($u->fresh()->grading_group_id)->toBeNull();
+});
+
+function gradingPartGroupTypeEntryFor(TeachingEntryGradingPart $part, string $type, array $overrides = []): TeachingEntryDefinition
+{
+    static $sequence = 0;
+    $sequence++;
+    $mode = match ($type) {
+        'points' => 'points',
+        'signs' => 'plus_minus',
+        default => 'fixed',
+    };
+
+    return TeachingEntryDefinition::factory()->create([
+        'school_id' => $part->school_id,
+        'schoolyear_id' => $part->schoolyear_id,
+        'user_id' => $part->user_id,
+        'teaching_entry_area_id' => $part->teaching_entry_area_id,
+        'teaching_entry_grading_part_id' => $part->id,
+        'short_name' => 'G'.$sequence,
+        'category' => 'Benotung',
+        'has_properties' => true,
+        'properties_mode' => $mode,
+        'maximum_points' => $type === 'points' ? 20 : null,
+        'fixed_properties' => $type === 'grades' ? ['1', '2', '3', '4', '5'] : [],
+        ...$overrides,
+    ]);
+}

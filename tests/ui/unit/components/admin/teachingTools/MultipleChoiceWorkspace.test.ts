@@ -684,7 +684,7 @@ describe('Multiple Choice URL navigation', () => {
         await flushPromises()
         await clickText(wrapper, 'Änderungen verwerfen')
         expect(wrapper.router.currentRoute.value.query).toEqual({})
-        expect(wrapper.text()).toContain('Meine Fragenkataloge')
+        expect(wrapper.text()).toContain('Multiple Choice Tests')
     })
 
     it('shows a recoverable access error when a linked test is no longer accessible', async () => {
@@ -859,7 +859,7 @@ describe('Multiple Choice teacher workflow', () => {
         ] })
         await flushPromises()
 
-        expect(wrapper.text()).toContain('Meine Fragenkataloge')
+        expect(wrapper.text()).toContain('Multiple Choice Tests')
         expect(wrapper.text()).toContain('Netzwerke')
         expect(wrapper.text()).toContain('E-Mail')
         expect(wrapper.find('[aria-label="Bezeichnung des Katalogs"]').exists()).toBe(false)
@@ -875,7 +875,7 @@ describe('Multiple Choice teacher workflow', () => {
         expect(wrapper.text()).not.toContain('Katalog speichern')
         expect(wrapper.findComponent(QuestionEditor).props('questions')).toEqual([validQuestion()])
         await clickText(wrapper, 'Zur Katalogübersicht')
-        expect(wrapper.text()).toContain('Meine Fragenkataloge')
+        expect(wrapper.text()).toContain('Multiple Choice Tests')
         expect(wrapper.findComponent(QuestionEditor).exists()).toBe(false)
         expect(axios.patch).not.toHaveBeenCalled()
     })
@@ -1825,7 +1825,7 @@ it('confirms the full catalog deletion scope and returns to the catalog overview
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { available: true, catalogs: [], tests: [] } })
     await clickText(wrapper, 'Dauerhaft löschen')
     expect(axios.delete).toHaveBeenCalledWith('/api/admin/multiple-choice/catalogs/4', { data: { test_ids: [7] } })
-    expect(wrapper.text()).toContain('Meine Fragenkataloge')
+    expect(wrapper.text()).toContain('Multiple Choice Tests')
     expect(wrapper.text()).toContain('Neuer Katalog')
 })
 

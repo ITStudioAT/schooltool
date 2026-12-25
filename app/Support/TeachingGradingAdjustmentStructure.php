@@ -96,13 +96,14 @@ class TeachingGradingAdjustmentStructure
     /**
      * @param  list<array{id: string, parent_group_id?: ?string, part_ids: list<int>}>|null  $groups
      * @param  array{id: int, points_assessment_mode: string}|null  $partChange
+     * @param  list<array{id: int, grading_group_id?: ?string, points_assessment_mode: string}>|null  $previousParts
      */
-    public static function assertChange(TeachingEntryArea $area, string $field, ?array $groups = null, ?array $partChange = null): void
+    public static function assertChange(TeachingEntryArea $area, string $field, ?array $groups = null, ?array $partChange = null, ?array $previousParts = null): void
     {
         $parts = $area->gradingParts()->where('user_id', $area->user_id)
             ->where('school_id', $area->school_id)->where('schoolyear_id', $area->schoolyear_id)
             ->lockForUpdate()->get(['id', 'grading_group_id', 'points_assessment_mode'])->toArray();
-        $before = self::issues($area->grading_part_groups ?? [], $parts);
+        $before = self::issues($area->grading_part_groups ?? [], $previousParts ?? $parts);
         if ($groups !== null) {
             foreach ($parts as &$part) {
                 $part['grading_group_id'] = null;

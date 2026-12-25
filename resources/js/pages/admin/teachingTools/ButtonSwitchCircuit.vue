@@ -51,7 +51,7 @@
                 {{ pressed ? '0 V' : '3,3 V' }}
             </text>
 
-            <text x="260" y="166" text-anchor="middle" font-size="20" font-weight="700" fill="#193247">Pico-Eingang</text>
+            <text x="260" y="166" text-anchor="middle" font-size="20" font-weight="700" fill="#193247">Eingang am Pico 2</text>
 
             <text x="172" y="254" font-size="19" font-weight="700" fill="#193247">Taster</text>
             <text x="172" y="277" font-size="18" font-weight="700" fill="#193247">
@@ -77,7 +77,7 @@ const props = defineProps({
 })
 
 const ariaLabel = computed(() => props.pressed
-    ? 'Pull-up-Beispielschaltung: Taster gedrückt und geschlossen. Am Messpunkt liegen 0 V an, der Pico-Eingang misst gegen GND ebenfalls 0 V. Der hervorgehobene Strom fließt von 3,3 V durch den Pull-up-Widerstand und den geschlossenen Taster nach GND (0 V). Der waagrechte Ast zum Pico-Eingang führt keinen nennenswerten Strom.'
+    ? 'Pull-up-Beispielschaltung: Taster gedrückt und geschlossen. Am Messpunkt liegen 0 V an, der Eingang am Pico 2 misst gegen GND ebenfalls 0 V. Der hervorgehobene Strom fließt von 3,3 V durch den Pull-up-Widerstand und den geschlossenen Taster nach GND (0 V). Der waagrechte Ast zum Eingang führt keinen nennenswerten Strom.'
     : 'Pull-up-Beispielschaltung: Taster losgelassen und offen mit sichtbarer Kontaktlücke. Am Messpunkt liegen über den Pull-up-Widerstand etwa 3,3 V an. Zum GND-Anschluss (0 V) ist der Weg unterbrochen.')
 </script>
 

@@ -551,6 +551,14 @@
                                 v-if="neuOverviewBlocks.length"
                                 :blocks="neuOverviewBlocks"
                                 :adjustment-states="gradingAdjustmentStates">
+                                <template #group-lf-type="{ group }">
+                                    <span> · LF-Typ: {{ gradingGroupLfTypeLabel(gradingGroupDerivedType(group)) }}</span>
+                                </template>
+                                <template #group-calculation="{ group }">
+                                    <p v-if="gradingOverviewLimits[group.id]" class="grading-overview-calculation-limits">
+                                        Grenzen: {{ gradingOverviewLimits[group.id] }}
+                                    </p>
+                                </template>
                                 <template #group-actions="{ group }">
                                     <v-btn
                                         variant="text"
@@ -624,23 +632,172 @@
                 </section>
             </template>
 
-            <v-dialog v-model="gradingGroupDialogOpen" persistent max-width="660">
+            <v-dialog v-model="gradingGroupDialogOpen" persistent scrollable max-width="660">
                 <v-card rounded="xl">
-                    <v-card-title>{{ gradingGroupDissolving ? 'Gruppe auflösen' : editingGradingGroupId ? 'Gruppe bearbeiten' : 'Gruppe bilden' }}</v-card-title>
+                    <v-card-title class="text-h6 font-weight-bold">{{ gradingGroupDissolving ? 'Gruppe auflösen' : editingGradingGroupId ? 'Gruppe bearbeiten' : 'Gruppe bilden' }}</v-card-title>
                     <v-card-text>
                         <template v-if="gradingGroupDissolving"><p>Gruppe „{{ gradingGroupForm.name }}“ auflösen? Alle Benotungsteile, Einträge und Bewertungen bleiben erhalten.</p></template>
                         <template v-else>
-                            <v-text-field v-model="gradingGroupForm.name" label="Gruppenname" maxlength="100" :disabled="isSavingGradingGroup" />
-                            <v-checkbox v-for="item in gradingGroupSelectionItems" :key="item.key" :model-value="item.group_id ? gradingGroupForm.child_group_ids.includes(item.group_id) : gradingGroupForm.part_ids.includes(item.part_id)"
-                                :label="item.name" :disabled="isSavingGradingGroup" hide-details @update:model-value="toggleGradingGroupItem(item, $event)" />
-                            <p v-if="gradingGroupForm.part_ids.length + gradingGroupForm.child_group_ids.length < 2" class="text-body-2 mt-2">Mindestens zwei Bausteine auswählen.</p>
+                            <v-text-field v-model="gradingGroupForm.name" label="Gruppenname" variant="outlined" maxlength="100" hide-details="auto" :disabled="isSavingGradingGroup" />
+                            <div class="grading-group-lf-type">
+                                <strong>LF-Typ</strong>
+                                <span class="grading-group-lf-type-value">{{ gradingGroupFormLfTypeLabel }}</span>
+                            </div>
+                            <p class="grading-group-lf-type-hint text-body-2 text-medium-emphasis" aria-live="polite">{{ gradingGroupFormTypeHint }}</p>
+                            <div class="grading-group-items-heading">
+                                <strong>Bausteine</strong>
+                                <span class="text-body-2 text-medium-emphasis">{{ gradingGroupSelectedCount }} ausgewählt</span>
+                            </div>
+                            <div class="grading-group-options" role="group" aria-label="Bausteine">
+                                <button
+                                    v-for="item in visibleGradingGroupDialogItems"
+                                    :key="item.key"
+                                    type="button"
+                                    class="grading-group-option"
+                                    :class="{ 'grading-group-option--selected': item.selected }"
+                                    :aria-pressed="item.selected"
+                                    :disabled="item.disabled"
+                                    :title="item.lockReason || item.name"
+                                    @click="toggleGradingGroupItem(item, !item.selected)">
+                                    <v-icon
+                                        class="grading-group-option-icon"
+                                        :icon="item.selected ? 'mdi-check' : 'mdi-plus'"
+                                        :color="item.selected ? 'primary' : undefined"
+                                        size="20"
+                                        aria-hidden="true" />
+                                    <span class="grading-group-option-content">
+                                        <span class="grading-group-option-name">{{ item.name }}</span>
+                                        <span v-if="item.lockReason" class="grading-group-option-reason">{{ item.lockReason }}</span>
+                                    </span>
+                                    <span class="grading-group-option-type">{{ item.typeLabel }}</span>
+                                </button>
+                            </div>
+                            <p v-if="gradingGroupSelectedCount < 2" class="text-body-2 mt-2 mb-0">Mindestens zwei Bausteine auswählen.</p>
+
+                            <section v-if="activeCategory === 'Berechnung neu'" class="mt-4" aria-labelledby="group-calculation-label">
+                                <strong id="group-calculation-label">Art der Berechnung</strong>
+                                <v-btn-toggle
+                                    v-model="gradingGroupForm.calculation_type"
+                                    aria-labelledby="group-calculation-label"
+                                    role="group"
+                                    class="grading-group-calculation-toggle mt-2"
+                                    color="primary"
+                                    variant="outlined"
+                                    mandatory
+                                    :disabled="isSavingGradingGroup">
+                                    <v-btn value="preset" :aria-pressed="gradingGroupForm.calculation_type === 'preset'">Vorgabe</v-btn>
+                                    <v-btn value="custom" :aria-pressed="gradingGroupForm.calculation_type === 'custom'">Eigene</v-btn>
+                                </v-btn-toggle>
+                                <template v-if="gradingGroupFormUsesPointScale">
+                                    <p class="text-body-2 text-medium-emphasis mt-2 mb-0">
+                                        Mit gespeicherten Grenzen zählt die Punktesumme, ohne Gewichtung der einzelnen Bausteine.
+                                    </p>
+                                    <div v-if="gradingGroupForm.calculation_type === 'preset'" class="mt-3">
+                                        <strong id="group-pass-threshold-label">Positivgrenze</strong>
+                                        <v-btn-toggle
+                                            v-model="gradingGroupForm.preset_pass_threshold"
+                                            aria-labelledby="group-pass-threshold-label"
+                                            role="group"
+                                            class="grading-group-calculation-toggle mt-2"
+                                            color="primary"
+                                            variant="outlined"
+                                            mandatory
+                                            :disabled="isSavingGradingGroup">
+                                            <v-btn value="at_50" :aria-pressed="gradingGroupForm.preset_pass_threshold === 'at_50'">Ab 50 %</v-btn>
+                                            <v-btn value="over_50" :aria-pressed="gradingGroupForm.preset_pass_threshold === 'over_50'">Über 50 %</v-btn>
+                                        </v-btn-toggle>
+                                        <p class="text-body-2 text-medium-emphasis mt-2 mb-0">
+                                            Grenzen: 3 ab 62,5 %, 2 ab 75 %, 1 ab 87,5 %.
+                                            <span>
+                                                Note 4 {{ gradingGroupForm.preset_pass_threshold === 'over_50' ? 'über' : 'ab' }} 50 %,
+                                                Note 5 {{ gradingGroupForm.preset_pass_threshold === 'over_50' ? 'bis einschließlich' : 'unter' }} 50 %.
+                                            </span>
+                                        </p>
+                                    </div>
+                                    <div v-else class="mt-3">
+                                        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                                            <strong>Notenbereiche</strong>
+                                            <v-btn
+                                                type="button"
+                                                variant="tonal"
+                                                color="primary"
+                                                min-height="44"
+                                                title="Leere Grenzen gleichmäßig zwischen den vorhandenen Grenzen verteilen"
+                                                :disabled="isSavingGradingGroup || !gradingGroupRemainingThresholds"
+                                                @click="fillGradingGroupRemainingThresholds">Rest berechnen</v-btn>
+                                        </div>
+                                        <p class="text-body-2 text-medium-emphasis mb-2">
+                                            Gib für die Noten 1 bis 4 jeweils die Untergrenze ein. Ein Bereich endet vor der nächsten höheren Grenze.
+                                        </p>
+                                        <div class="grading-group-thresholds">
+                                            <template v-for="grade in [1, 2, 3, 4]" :key="grade">
+                                                <span>Note {{ grade }}</span>
+                                                <v-text-field
+                                                    v-model="gradingGroupForm.custom_grade_thresholds[grade]"
+                                                    :aria-label="`Untergrenze für Note ${grade} in Prozent`"
+                                                    inputmode="decimal"
+                                                    density="compact"
+                                                    variant="outlined"
+                                                    prefix="ab"
+                                                    suffix="%"
+                                                    :disabled="isSavingGradingGroup"
+                                                    hide-details />
+                                                <span class="text-body-2 text-medium-emphasis">
+                                                    {{ grade === 1 ? 'bis 100 %' : gradingGroupUpperThresholdLabel(grade - 1) }}
+                                                </span>
+                                            </template>
+                                            <span>Note 5</span>
+                                            <span class="text-body-2 text-medium-emphasis">ab 0 %</span>
+                                            <span class="text-body-2 text-medium-emphasis">{{ gradingGroupUpperThresholdLabel(4) }}</span>
+                                        </div>
+                                        <p v-if="gradingGroupCustomThresholdError" class="form-error" aria-live="polite">{{ gradingGroupCustomThresholdError }}</p>
+                                    </div>
+                                </template>
+                                <p v-else-if="gradingGroupFormLfType === 'points'" class="text-body-2 text-medium-emphasis mt-2 mb-0">
+                                    Für Gruppen mit einer Notenanpassung gilt weiterhin die bestehende Berechnung.
+                                </p>
+                            </section>
+                            <div v-if="visibleGradingGroupUnassignedItems.length" class="grading-group-unassigned">
+                                <div class="grading-group-items-heading grading-group-unassigned-heading">
+                                    <strong>Noch nicht zugeordnete Leistungsarten</strong>
+                                </div>
+                                <div class="grading-group-options" role="group" aria-label="Noch nicht zugeordnete Leistungsarten">
+                                    <button
+                                        v-for="item in visibleGradingGroupUnassignedItems"
+                                        :key="item.key"
+                                        type="button"
+                                        class="grading-group-option"
+                                        :class="{ 'grading-group-option--selected': item.selected }"
+                                        :aria-pressed="item.selected"
+                                        :disabled="item.disabled"
+                                        :title="item.lockReason || item.name"
+                                        @click="toggleGradingGroupItem(item, !item.selected)">
+                                        <v-icon
+                                            class="grading-group-option-icon"
+                                            :icon="item.selected ? 'mdi-check' : 'mdi-plus'"
+                                            :color="item.selected ? 'primary' : undefined"
+                                            size="20"
+                                            aria-hidden="true" />
+                                        <span class="grading-group-option-content">
+                                            <span class="grading-group-option-name">{{ item.name }}</span>
+                                            <span v-if="item.lockReason" class="grading-group-option-reason">{{ item.lockReason }}</span>
+                                        </span>
+                                        <span class="grading-group-option-type">{{ item.typeLabel }}</span>
+                                    </button>
+                                </div>
+                            </div>
                         </template>
                         <v-alert v-if="gradingGroupError" type="error" variant="tonal" class="mt-3">{{ gradingGroupError }}</v-alert>
                     </v-card-text>
                     <v-card-actions>
                         <v-spacer />
                         <v-btn variant="text" :disabled="isSavingGradingGroup" @click="closeGradingGroupDialog">Abbrechen</v-btn>
-                        <v-btn :color="gradingGroupDissolving ? 'error' : 'primary'" variant="flat" :loading="isSavingGradingGroup" :disabled="!gradingGroupDissolving && (!gradingGroupForm.name.trim() || gradingGroupForm.part_ids.length + gradingGroupForm.child_group_ids.length < 2)" @click="saveGradingGroup">{{ gradingGroupDissolving ? 'Auflösen' : 'Speichern' }}</v-btn>
+                        <v-btn
+                            :color="gradingGroupDissolving ? 'error' : 'primary'"
+                            variant="flat"
+                            :loading="isSavingGradingGroup"
+                            :disabled="!gradingGroupDissolving && (!gradingGroupForm.name.trim() || gradingGroupSelectedCount < 2 || Boolean(gradingGroupCustomThresholdError))"
+                            @click="saveGradingGroup">{{ gradingGroupDissolving ? 'Auflösen' : 'Speichern' }}</v-btn>
                     </v-card-actions>
                 </v-card>
             </v-dialog>
@@ -1403,21 +1560,35 @@
                                                     <span class="sign-scale-row-property">{{ item.row.property }}</span>
                                                     <span class="sign-scale-row-value">{{ signScaleValueLabel(item.row.value) }}</span>
                                                 </div>
-                                                <v-btn
-                                                    :id="`sign-scale-edit-${item.row.id}`"
-                                                    class="sign-scale-edit"
-                                                    icon="mdi-pencil-outline"
-                                                    color="primary"
-                                                    variant="text"
-                                                    type="button"
-                                                    min-height="44"
-                                                    min-width="44"
-                                                    :aria-label="`Stufe ${item.row.property} bearbeiten`"
-                                                    title="Stufe bearbeiten"
-                                                    :disabled="isSaving || signScaleEditingId !== null"
-                                                    @click="editSignScaleRow(item.row.id)"
-                                                    @keydown.up.prevent="focusAdjacentSignScaleRow(item.row.id, -1)"
-                                                    @keydown.down.prevent="focusAdjacentSignScaleRow(item.row.id, 1)" />
+                                                <div class="sign-scale-row-actions">
+                                                    <v-btn
+                                                        :id="`sign-scale-edit-${item.row.id}`"
+                                                        class="sign-scale-edit"
+                                                        icon="mdi-pencil-outline"
+                                                        color="primary"
+                                                        variant="text"
+                                                        type="button"
+                                                        min-height="44"
+                                                        min-width="44"
+                                                        :aria-label="`Stufe ${item.row.property} bearbeiten`"
+                                                        title="Stufe bearbeiten"
+                                                        :disabled="isSaving || signScaleEditingId !== null"
+                                                        @click="editSignScaleRow(item.row.id)"
+                                                        @keydown.up.prevent="focusAdjacentSignScaleRow(item.row.id, -1)"
+                                                        @keydown.down.prevent="focusAdjacentSignScaleRow(item.row.id, 1)" />
+                                                    <v-btn
+                                                        class="sign-scale-remove-compact"
+                                                        icon="mdi-delete-outline"
+                                                        color="error"
+                                                        variant="text"
+                                                        type="button"
+                                                        min-height="44"
+                                                        min-width="44"
+                                                        :aria-label="`Stufe ${item.row.property} entfernen`"
+                                                        title="Stufe entfernen"
+                                                        :disabled="isSaving || signScaleEditingId !== null"
+                                                        @click="removeSignScaleRow(item.row.id)" />
+                                                </div>
                                                 <div v-if="item.serverErrors.length" class="sign-scale-row-server-errors">
                                                     <p v-for="(message, messageIndex) in item.serverErrors" :key="messageIndex" class="form-error" role="alert">{{ message }}</p>
                                                 </div>
@@ -1642,7 +1813,10 @@ import GradingGroupFrame from './GradingGroupFrame.vue'
 import GradingOverviewList from './GradingOverviewList.vue'
 import GradingOverallSummary from './GradingOverallSummary.vue'
 import { standardPercentageGrades } from '@/helpers/gradeCalculation'
-import { isStoredSimulationValue, simulationEntryGrade, simulationPartGrade, simulationPartSummary, simulationPartExplanation, simulationStructure } from '@/helpers/gradingSimulation'
+import {
+    explicitPointsGroupRule, isStoredSimulationValue, simulationEntryGrade, simulationPartGrade,
+    simulationPartSummary, simulationPartExplanation, simulationStructure,
+} from '@/helpers/gradingSimulation'
 import { gradingAdjustmentState, gradingAdjustmentChangeError } from '@/helpers/gradingAdjustmentStructure'
 import { teachingSignScaleItems } from '@/helpers/teachingSignScale'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -1719,6 +1893,109 @@ const entryTypeGroupShortLabels = {
     grades: 'Noten',
 }
 
+const gradingGroupLfTypeLabels = {
+    points: 'Punkte',
+    signs: 'Plus und Minus',
+    grades: 'Standardnoten',
+    mixed: 'Gemischt',
+}
+
+function isLfTypeAdjustmentPart(part) {
+    return ['sign_adjust', 'sign_points'].includes(part?.points_assessment_mode)
+}
+
+function partLfTypeGroups(part) {
+    if (!part || isLfTypeAdjustmentPart(part)) return []
+    return [...new Set((part.entries || [])
+        .filter((entry) => entry && (entry.category === undefined || entry.category === 'Benotung'))
+        .map((entry) => entryTypeGroup(entry)))]
+}
+
+function lfTypeFromGroups(types) {
+    const unique = [...new Set(types)]
+    if (!unique.length) return null
+    return unique.length === 1 ? unique[0] : 'mixed'
+}
+
+function collectGradingGroupParts(rootGroup, groups, parts) {
+    const collected = []
+    const visitedGroupIds = new Set()
+    const visitedPartIds = new Set()
+    const visit = (group) => {
+        if (!group || visitedGroupIds.has(group.id)) return
+        visitedGroupIds.add(group.id)
+        for (const partId of group.part_ids || []) {
+            if (visitedPartIds.has(partId)) continue
+            visitedPartIds.add(partId)
+            const part = parts.find((candidate) => candidate.gradingPartId === partId)
+            if (part) collected.push(part)
+        }
+        for (const child of groups) {
+            if (child.parent_group_id === group.id && !visitedGroupIds.has(child.id)) visit(child)
+        }
+    }
+    visit(rootGroup)
+    return collected
+}
+
+function gradingGroupTypeGroupsForGroup(group, groups, parts) {
+    if (!group) return []
+    const collected = collectGradingGroupParts(group, groups || [], parts || [])
+    return [...new Set(collected.flatMap((part) => partLfTypeGroups(part)))]
+}
+
+function deriveGradingGroupType(group, groups, parts) {
+    return lfTypeFromGroups(gradingGroupTypeGroupsForGroup(group, groups, parts))
+}
+
+function lfGroupAllowedTypeGroupsForPart(gradingPart, groups, parts) {
+    const partId = gradingPart?.gradingPartId ?? gradingPart?.id
+    const groupList = groups || []
+    if (!gradingPart || isLfTypeAdjustmentPart(gradingPart) || partId === null || partId === undefined) return null
+    const owner = groupList.find((group) => (group.part_ids || []).includes(partId))
+    if (!owner) return null
+    let allowed = [...entryTypeGroupOrder]
+    for (const group of gradingGroupAndAncestors(owner, groupList)) {
+        const groupType = deriveGradingGroupType(group, groupList, parts)
+        if (groupType === 'mixed') allowed = []
+        else if (groupType) allowed = allowed.filter((typeGroup) => typeGroup === groupType)
+    }
+    return allowed
+}
+
+function lfGroupAssignmentErrorForPart(gradingPart, additions, groups, parts) {
+    if (!additions?.length) return ''
+    const allowed = lfGroupAllowedTypeGroupsForPart(gradingPart, groups, parts)
+    if (!allowed) return ''
+    const additionGroups = new Set(additions.map((entry) => entryTypeGroup(entry)))
+    const violatesGroup = [...additionGroups].some((typeGroup) => !allowed.includes(typeGroup))
+        || (allowed.length > 1 && additionGroups.size > 1)
+    return violatesGroup
+        ? 'Ausgewählte Leistungsarten passen nicht zum LF-Typ der Gruppe. Es wurden keine Änderungen gespeichert.'
+        : ''
+}
+
+function gradingGroupAndAncestors(group, groups) {
+    const chain = []
+    const visited = new Set()
+    let current = group
+    while (current && !visited.has(current.id)) {
+        visited.add(current.id)
+        chain.push(current)
+        current = groups.find((candidate) => candidate.id === current.parent_group_id)
+    }
+    return chain
+}
+
+function canAddGradingGroupItemToSelection(candidate, selectedItems) {
+    if (lfTypeFromGroups(candidate.lfTypes) === 'mixed') return false
+    const selectedType = lfTypeFromGroups(selectedItems.flatMap((item) => item.lfTypes))
+    if (!selectedType) return true
+    if (!candidate.lfTypes.length) return true
+    if (selectedType === 'mixed') return false
+    return candidate.lfTypes.length === 1 && candidate.lfTypes[0] === selectedType
+}
+
 function allowedEntryTypeGroupList(mode) {
     if (!mode || mode === 'all') return [...entryTypeGroupOrder]
     return entryTypeGroups(mode)
@@ -1777,6 +2054,29 @@ function entryAdjustmentError(plus, minus) {
 function parseGradingNumber(value) {
     if (value === null || value === undefined || typeof value === 'boolean' || String(value).trim() === '') return NaN
     return Number(String(value).trim().replace(',', '.'))
+}
+
+function interpolateGradingGroupThresholds(thresholds) {
+    const grades = [4, 3, 2, 1]
+    const entered = grades.flatMap((grade, index) => String(thresholds[grade] ?? '').trim() === ''
+        ? []
+        : [[index + 1, parseGradingNumber(thresholds[grade])]])
+    if (!entered.length || entered.length === grades.length
+        || entered.some(([, limit], index) => !Number.isFinite(limit) || limit <= (entered[index - 1]?.[1] ?? 0) || limit > 100)) return null
+
+    const anchors = [[0, 0], ...entered, [5, 100]]
+    const result = { ...thresholds }
+    for (let index = 1; index < anchors.length; index += 1) {
+        const [start, lower] = anchors[index - 1]
+        const [end, upper] = anchors[index]
+        for (let position = start + 1; position < end; position += 1) {
+            const limit = lower + (upper - lower) * (position - start) / (end - start)
+            result[grades[position - 1]] = String(Number(limit.toFixed(6))).replace('.', ',')
+        }
+    }
+
+    const limits = grades.map((grade) => parseGradingNumber(result[grade]))
+    return limits.every((limit, index) => limit > (limits[index - 1] ?? 0) && limit <= 100) ? result : null
 }
 
 function usesOtherPlusGrading(entry, allowsMaximum, mode) {
@@ -2011,7 +2311,15 @@ export default {
             gradingGroupDialogOpen: false,
             gradingGroupDissolving: false,
             editingGradingGroupId: null,
-            gradingGroupForm: { name: '', part_ids: [], child_group_ids: [] },
+            gradingGroupForm: {
+                name: '',
+                calculation_type: 'preset',
+                preset_pass_threshold: 'at_50',
+                custom_grade_thresholds: {},
+                part_ids: [],
+                child_group_ids: [],
+                entry_definition_ids: [],
+            },
             gradingGroupError: '',
             isSavingGradingGroup: false,
             gradingPartDialogMode: 'settings',
@@ -2381,6 +2689,10 @@ export default {
             } else if (this.neuAssignmentDraftLockGroup) {
                 groups = groups.filter((group) => group === this.neuAssignmentDraftLockGroup)
             }
+            const lfAllowedGroups = lfGroupAllowedTypeGroupsForPart(this.gradingPartPendingAssignment, this.gradingGroups, this.calculationAreas)
+            if (lfAllowedGroups) {
+                groups = groups.filter((group) => lfAllowedGroups.includes(group))
+            }
             return groups
         },
         neuAssignmentSummaryText() {
@@ -2439,6 +2751,9 @@ export default {
             return area?.exclude_unassigned_from_grade === true
                 ? 'Nicht ausgewählte Leistungsarten zählen nicht mit.'
                 : 'Noch keiner Bewertung zugeordnet.'
+        },
+        gradingOverviewLimits() {
+            return Object.fromEntries(this.gradingGroups.map((group) => [group.id, this.gradingOverviewGroupLimits(group)]))
         },
         neuOverviewBlocks() {
             const isDirectBlock = (block) => !block.group && this.isDirectGradingPart(block.parts?.[0])
@@ -2553,6 +2868,121 @@ export default {
             })
             return [...eligibleGroups.map((group) => ({ key: `group:${group.id}`, group_id: group.id, name: group.name })),
                 ...eligibleParts.map((part) => ({ key: `part:${part.gradingPartId}`, part_id: part.gradingPartId, name: part.name }))]
+        },
+        gradingGroupAllItems() {
+            const selectedPartIds = this.gradingGroupForm?.part_ids || []
+            const selectedGroupIds = this.gradingGroupForm?.child_group_ids || []
+            const selectedEntryIds = this.gradingGroupForm?.entry_definition_ids || []
+            const bausteine = this.gradingGroupSelectionItems.map((item) => {
+                let lfTypes = []
+                let typeLabel = 'Ohne Leistungsart'
+                if (item.group_id) {
+                    const group = this.gradingGroups.find((candidate) => candidate.id === item.group_id)
+                    lfTypes = group ? this.gradingGroupTypeGroupsForGroup(group) : []
+                    if (lfTypes.length) typeLabel = this.gradingGroupLfTypeLabel(lfTypeFromGroups(lfTypes))
+                } else {
+                    const part = this.calculationAreas.find((candidate) => candidate.gradingPartId === item.part_id)
+                    lfTypes = partLfTypeGroups(part)
+                    if (isLfTypeAdjustmentPart(part)) typeLabel = 'Notenanpassung'
+                    else if (lfTypes.length) typeLabel = this.gradingGroupLfTypeLabel(lfTypeFromGroups(lfTypes))
+                }
+                const selected = item.group_id ? selectedGroupIds.includes(item.group_id) : selectedPartIds.includes(item.part_id)
+                return { ...item, lfTypes, typeLabel, selected }
+            })
+            const unassigned = this.unassignedCalculationEntries.map((entry) => ({
+                key: `entry:${entry.id}`,
+                entry_definition_id: entry.id,
+                name: entry.name,
+                lfTypes: [entryTypeGroup(entry)],
+                typeLabel: this.gradingGroupLfTypeLabel(entryTypeGroup(entry)),
+                selected: selectedEntryIds.includes(entry.id),
+                hasExistingAssignment: entry.teaching_entry_grading_part_id !== null && entry.teaching_entry_grading_part_id !== undefined,
+            }))
+            const items = [...bausteine, ...unassigned]
+            const selectedItems = items.filter((item) => item.selected)
+            const selectedType = lfTypeFromGroups(selectedItems.flatMap((item) => item.lfTypes))
+            return items.map((item) => {
+                const typeCompatible = canAddGradingGroupItemToSelection(item, selectedItems)
+                if (item.hasExistingAssignment) {
+                    return {
+                        ...item,
+                        typeCompatible,
+                        lockReason: item.selected ? '' : 'Bestehende Zuordnung prüfen',
+                        disabled: this.isSavingGradingGroup || !item.selected,
+                    }
+                }
+                const isMixedCandidate = lfTypeFromGroups(item.lfTypes) === 'mixed'
+                const addable = item.selected || typeCompatible
+                const lockReason = addable ? '' : isMixedCandidate
+                    ? 'Enthält unterschiedliche LF-Typen'
+                    : selectedType === 'mixed'
+                        ? 'Bei gemischter Auswahl nicht hinzufügbar'
+                        : `Nur ${entryTypeGroupAssignmentLabels[selectedType]} passen zum LF-Typ`
+                return { ...item, typeCompatible, lockReason, disabled: this.isSavingGradingGroup || Boolean(lockReason) }
+            })
+        },
+        gradingGroupDialogItems() {
+            return this.gradingGroupAllItems.filter((item) => item.entry_definition_id === undefined)
+        },
+        gradingGroupUnassignedItems() {
+            return this.gradingGroupAllItems.filter((item) => item.entry_definition_id !== undefined)
+        },
+        visibleGradingGroupDialogItems() {
+            return this.gradingGroupDialogItems.filter((item) => item.selected || item.typeCompatible)
+        },
+        visibleGradingGroupUnassignedItems() {
+            return this.gradingGroupUnassignedItems.filter((item) => item.selected || item.typeCompatible)
+        },
+        gradingGroupFormLfType() {
+            const selectedItems = this.gradingGroupAllItems.filter((item) => item.selected)
+            return lfTypeFromGroups(selectedItems.flatMap((item) => item.lfTypes))
+        },
+        gradingGroupFormLfTypeLabel() {
+            return this.gradingGroupLfTypeLabel(this.gradingGroupFormLfType)
+        },
+        gradingGroupFormUsesPointScale() {
+            if (this.gradingGroupFormLfType !== 'points') return false
+
+            const partIds = this.gradingGroupForm.part_ids ?? []
+            if (this.calculationAreas.some((part) => partIds.includes(part.gradingPartId) && isLfTypeAdjustmentPart(part))) return false
+
+            const childGroupIds = this.gradingGroupForm.child_group_ids ?? []
+            return !this.gradingGroups.some((group) => childGroupIds.includes(group.id)
+                && collectGradingGroupParts(group, this.gradingGroups, this.calculationAreas).some(isLfTypeAdjustmentPart))
+        },
+        gradingGroupFormTypeHint() {
+            if (this.gradingGroupFormLfType === 'mixed') {
+                return 'Gemischte Auswahl: Keine weiteren typisierten Bausteine können hinzugefügt werden. Ausgewählte Bausteine bleiben entfernbar.'
+            }
+            if (this.gradingGroupFormLfType) {
+                return `Nur ${entryTypeGroupAssignmentLabels[this.gradingGroupFormLfType]} können hinzugefügt werden.`
+            }
+            return 'Die erste Leistungsart legt den LF-Typ fest.'
+        },
+        gradingGroupCustomThresholdError() {
+            if (this.activeCategory !== 'Berechnung neu' || !this.gradingGroupFormUsesPointScale
+                || this.gradingGroupForm.calculation_type !== 'custom') return ''
+
+            const thresholds = [1, 2, 3, 4].map((grade) => this.gradingGroupForm.custom_grade_thresholds[grade])
+                .filter((value) => String(value ?? '').trim() !== '').map(parseGradingNumber)
+            const storedGroup = this.gradingGroups.find((group) => group.id === this.editingGradingGroupId)
+            if (!thresholds.length && storedGroup?.calculation_type === 'custom' && !storedGroup.custom_grade_thresholds) return ''
+
+            if (thresholds.some((value) => !Number.isFinite(value) || value <= 0 || value > 100)) {
+                return 'Gib für jede Note von 1 bis 4 eine Grenze über 0 % und bis 100 % ein.'
+            }
+            if (thresholds.some((value, index) => index > 0 && value >= thresholds[index - 1])) {
+                return 'Die Grenzen müssen von Note 1 bis Note 4 jeweils niedriger werden.'
+            }
+            return thresholds.length < 4 ? 'Gib die Untergrenzen für alle vier Noten ein.' : ''
+        },
+        gradingGroupRemainingThresholds() {
+            return interpolateGradingGroupThresholds(this.gradingGroupForm.custom_grade_thresholds)
+        },
+        gradingGroupSelectedCount() {
+            return (this.gradingGroupForm?.part_ids?.length || 0)
+                + (this.gradingGroupForm?.child_group_ids?.length || 0)
+                + (this.gradingGroupForm?.entry_definition_ids?.length || 0)
         },
         hasGradingEntryAssignmentChanges() {
             if (this.assignmentAllowedEntryTypes === 'none') return false
@@ -2950,10 +3380,46 @@ export default {
         gradingPartMeanError(occurrence) {
             return standardGradeMeanError(occurrence)
         },
+        gradingGroupLfTypeLabel(value) {
+            return gradingGroupLfTypeLabels[value] ?? 'Nicht festgelegt'
+        },
+        gradingGroupTypeGroupsForGroup(group) {
+            return gradingGroupTypeGroupsForGroup(group, this.gradingGroups, this.calculationAreas)
+        },
+        gradingGroupDerivedType(group) {
+            return deriveGradingGroupType(group, this.gradingGroups, this.calculationAreas)
+        },
+        gradingOverviewGroupLimits(group) {
+            const parts = collectGradingGroupParts(group, this.gradingGroups, this.calculationAreas)
+            if (lfTypeFromGroups(parts.flatMap(partLfTypeGroups)) !== 'points' || parts.some(isLfTypeAdjustmentPart)) return ''
+
+            const rule = explicitPointsGroupRule(group)
+            if (!rule) return ''
+
+            const threshold = (grade, standard) => this.gradingNumberInput(
+                rule.type === 'custom' ? group.custom_grade_thresholds[grade] : standard,
+            )
+            const strict = rule.passThreshold === 'over_50'
+            const limits = standardPercentageGrades.slice(0, 4).map(({ grade, min }) =>
+                `${grade} ${grade === 4 && strict ? 'über' : 'ab'} ${threshold(grade, min)} %`)
+            limits.push(`5 ${strict ? 'bis einschließlich' : 'unter'} ${threshold(4, 50)} %`)
+
+            return limits.reverse().join(' · ')
+        },
         openGradingGroupDialog(group = null) {
             this.editingGradingGroupId = group?.id ?? null
             this.gradingGroupDissolving = false
-            this.gradingGroupForm = { name: group?.name ?? 'Basisgruppe', part_ids: [...(group?.part_ids ?? [])], child_group_ids: group ? this.gradingGroups.filter((child) => child.parent_group_id === group.id).map((child) => child.id) : [] }
+            this.gradingGroupForm = {
+                name: group?.name ?? 'Basisgruppe',
+                calculation_type: group?.calculation_type ?? 'preset',
+                preset_pass_threshold: group?.preset_pass_threshold === 'over_50' ? 'over_50' : 'at_50',
+                custom_grade_thresholds: Object.fromEntries([1, 2, 3, 4].map((grade) => [
+                    grade, String(group?.custom_grade_thresholds?.[grade] ?? '').replace('.', ','),
+                ])),
+                part_ids: [...(group?.part_ids ?? [])],
+                child_group_ids: group ? this.gradingGroups.filter((child) => child.parent_group_id === group.id).map((child) => child.id) : [],
+                entry_definition_ids: [],
+            }
             this.gradingGroupError = ''
             this.gradingGroupDialogOpen = true
         },
@@ -2965,18 +3431,62 @@ export default {
             this.gradingGroupDialogOpen = false
             this.gradingGroupError = ''
         },
+        gradingGroupUpperThresholdLabel(grade) {
+            const limit = parseGradingNumber(this.gradingGroupForm.custom_grade_thresholds[grade])
+            return Number.isFinite(limit) && limit > 0 && limit <= 100 ? `unter ${this.gradingNumberInput(limit)} %` : '—'
+        },
+        fillGradingGroupRemainingThresholds() {
+            if (!this.isSavingGradingGroup && this.gradingGroupRemainingThresholds) {
+                this.gradingGroupForm.custom_grade_thresholds = this.gradingGroupRemainingThresholds
+            }
+        },
         gradingGroupPartLabel(part) {
             const group = this.gradingGroups.find((group) => group.part_ids.includes(part.gradingPartId))
             return group ? `${part.name} · ${group.name}` : part.name
         },
         toggleGradingGroupItem(item, selected) {
-            const field = item.group_id ? 'child_group_ids' : 'part_ids'
-            const id = item.group_id || item.part_id
-            this.gradingGroupForm[field] = this.gradingGroupForm[field].filter((candidate) => candidate !== id)
-            if (selected) this.gradingGroupForm[field].push(id)
+            if (this.isSavingGradingGroup || !item) return
+            const candidates = [...this.gradingGroupDialogItems, ...this.gradingGroupUnassignedItems]
+            const canonical = candidates.find((candidate) => {
+                if (item.key) return candidate.key === item.key
+                if (item.entry_definition_id !== null && item.entry_definition_id !== undefined) {
+                    return candidate.entry_definition_id === item.entry_definition_id
+                }
+                if (item.group_id !== null && item.group_id !== undefined) return candidate.group_id === item.group_id
+                return candidate.entry_definition_id === undefined && !candidate.group_id
+                    && item.part_id !== null && item.part_id !== undefined && candidate.part_id === item.part_id
+            })
+            if (!canonical) return
+
+            const field = canonical.entry_definition_id !== undefined
+                ? 'entry_definition_ids'
+                : canonical.group_id ? 'child_group_ids' : 'part_ids'
+            const id = canonical.entry_definition_id !== undefined ? canonical.entry_definition_id : canonical.group_id || canonical.part_id
+            const currentValues = Array.isArray(this.gradingGroupForm[field]) ? this.gradingGroupForm[field] : []
+            const isSelected = currentValues.includes(id)
+            const nextSelected = typeof selected === 'boolean' ? selected : !isSelected
+
+            if (!nextSelected) {
+                if (!isSelected) return
+                this.gradingGroupForm[field] = currentValues.filter((candidate) => candidate !== id)
+                return
+            }
+
+            if (isSelected) return
+            if (canonical.entry_definition_id !== undefined) {
+                const entry = this.unassignedCalculationEntries.find((candidate) => candidate.id === canonical.entry_definition_id)
+                if (entry && entry.teaching_entry_grading_part_id !== null && entry.teaching_entry_grading_part_id !== undefined) return
+            }
+            const selectedItems = candidates.filter((candidate) => candidate.selected)
+            if (!canAddGradingGroupItemToSelection(canonical, selectedItems)) return
+            this.gradingGroupForm[field] = [...currentValues, id]
         },
         async saveGradingGroup() {
-            if (this.isSavingGradingGroup || (!this.gradingGroupDissolving && (!this.gradingGroupForm.name.trim() || this.gradingGroupForm.part_ids.length + (this.gradingGroupForm.child_group_ids?.length || 0) < 2))) return
+            const selectedCount = (this.gradingGroupForm.part_ids?.length || 0)
+                + (this.gradingGroupForm.child_group_ids?.length || 0)
+                + (this.gradingGroupForm.entry_definition_ids?.length || 0)
+            if (this.isSavingGradingGroup || (!this.gradingGroupDissolving
+                && (!this.gradingGroupForm.name.trim() || selectedCount < 2 || this.gradingGroupCustomThresholdError))) return
             const area = this.areas.find((area) => area.id === this.activeAreaId)
             if (!area) return
             const id = this.editingGradingGroupId || crypto.randomUUID()
@@ -2994,7 +3504,26 @@ export default {
                 if (group.id === parentId) partIds.push(...(this.gradingGroupDissolving ? current?.part_ids || [] : (current?.part_ids || []).filter((partId) => !selected.has(partId))))
                 return { id: group.id, name: group.name, parent_group_id: nextParent, part_ids: [...new Set(partIds)] }
             })
-            if (!this.gradingGroupDissolving) groups.push({ id, name: this.gradingGroupForm.name.trim(), parent_group_id: parentId, part_ids: [...selected] })
+            if (!this.gradingGroupDissolving) {
+                const group = { id, name: this.gradingGroupForm.name.trim(), parent_group_id: parentId, part_ids: [...selected] }
+                const directEntryIds = [...new Set(this.gradingGroupForm.entry_definition_ids || [])]
+                if (directEntryIds.length) group.direct_entry_definition_ids = directEntryIds
+                const calculationType = this.gradingGroupForm.calculation_type ?? 'preset'
+                if (calculationType !== (current?.calculation_type ?? 'preset')) group.calculation_type = calculationType
+                if (this.activeCategory === 'Berechnung neu' && this.gradingGroupFormUsesPointScale) {
+                    if (calculationType === 'preset') {
+                        const passThreshold = this.gradingGroupForm.preset_pass_threshold
+                        if (passThreshold && passThreshold !== current?.preset_pass_threshold) group.preset_pass_threshold = passThreshold
+                    } else {
+                        const thresholds = [1, 2, 3, 4].map((grade) => [grade, parseGradingNumber(this.gradingGroupForm.custom_grade_thresholds[grade])])
+                        if (thresholds.every(([, value]) => Number.isFinite(value))
+                            && thresholds.some(([grade, value]) => value !== current?.custom_grade_thresholds?.[grade])) {
+                            group.custom_grade_thresholds = Object.fromEntries(thresholds)
+                        }
+                    }
+                }
+                groups.push(group)
+            }
             const parts = (this.gradingParts || []).filter((part) => part.teaching_entry_area_id === this.activeAreaId)
             const structureError = gradingAdjustmentChangeError(this.gradingGroups, parts, groups, parts)
             if (structureError) {
@@ -3007,6 +3536,13 @@ export default {
                 const response = await axios.put(updateEntryArea.url(area.id), { name: area.name, grading_part_groups: groups })
                 const index = this.areas.findIndex((candidate) => candidate.id === area.id)
                 if (index !== -1) this.areas.splice(index, 1, response.data.data)
+                for (const savedPart of response.data?.grading_parts || []) {
+                    if (!savedPart) continue
+                    const partIndex = this.gradingParts.findIndex((candidate) => candidate.id === savedPart.id)
+                    if (partIndex === -1) this.gradingParts.push(savedPart)
+                    else this.gradingParts.splice(partIndex, 1, savedPart)
+                }
+                for (const updatedEntry of response.data?.entry_definitions || []) this.replaceGradingEntry(updatedEntry)
                 this.closeGradingGroupDialog()
             } catch (error) {
                 this.gradingGroupError = Object.values(error?.response?.data?.errors || {}).flat().join(' ') || error?.response?.data?.message || 'Die Gruppe konnte nicht gespeichert werden.'
@@ -3486,10 +4022,14 @@ export default {
             this.focusSignScaleTarget(backup?.isNew ? null : `sign-scale-edit-${id}`)
         },
         removeSignScaleRow(id) {
-            if (this.isSaving) return
+            if (this.isSaving || (this.signScaleEditingId !== null && this.signScaleEditingId !== id)) return
 
             const index = this.signScaleRows.findIndex((row) => row.id === id)
             if (index === -1) return
+
+            const displayIndex = this.signScaleDisplayRows
+                .filter((item) => item.type === 'row')
+                .findIndex((item) => item.row.id === id)
 
             this.signScaleRows = this.signScaleRows.filter((row) => row.id !== id)
             if (this.signScaleEditingId === id) {
@@ -3498,8 +4038,9 @@ export default {
             }
             this.formErrors = Object.fromEntries(Object.entries(this.formErrors || {}).filter(([field]) => !field.startsWith('sign_scale.')))
             this.$nextTick(() => {
-                const neighbor = this.signScaleRows[index] || this.signScaleRows[index - 1]
-                const target = document.getElementById(neighbor ? `sign-scale-edit-${neighbor.id}` : 'sign-scale-add-button')
+                const remainingRows = this.signScaleDisplayRows.filter((item) => item.type === 'row')
+                const neighbor = remainingRows[displayIndex] || remainingRows[displayIndex - 1]
+                const target = document.getElementById(neighbor ? `sign-scale-edit-${neighbor.row.id}` : 'sign-scale-add-button')
                 target?.focus?.()
             })
         },
@@ -3970,6 +4511,14 @@ export default {
                 this.notifyError(new Error('Ausgewählte Einträge passen nicht zu den Typengruppen. Bitte aktivieren Sie die passende Gruppe und entfernen Sie diese Auswahl ausdrücklich.'))
                 return
             }
+            const lfGroupAdditions = this.calculationEntries.filter(
+                (entry) => selectedEntryIds.has(entry.id) && entry.teaching_entry_grading_part_id !== gradingPartId,
+            )
+            const lfGroupError = lfGroupAssignmentErrorForPart(gradingPart, lfGroupAdditions, this.gradingGroups, this.calculationAreas)
+            if (lfGroupError) {
+                this.notifyError(new Error(lfGroupError))
+                return
+            }
             const changedEntries = this.calculationEntries.filter(
                 (entry) => selectedEntryIds.has(entry.id)
                     ? entry.teaching_entry_grading_part_id !== gradingPartId
@@ -4038,6 +4587,12 @@ export default {
                     this.notifyError(new Error('Ausgewählte Leistungsarten passen nicht zu den zulässigen Typgruppen. Es wurden keine Änderungen gespeichert.'))
                     return
                 }
+            }
+
+            const lfGroupError = lfGroupAssignmentErrorForPart(gradingPart, additions, this.gradingGroups, this.calculationAreas)
+            if (lfGroupError) {
+                this.notifyError(new Error(lfGroupError))
+                return
             }
 
             const changedEntries = this.calculationEntries.filter(
@@ -5446,7 +6001,14 @@ export default {
     font-weight: 600;
     white-space: nowrap;
 }
-.sign-scale-edit {
+.sign-scale-row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+.sign-scale-edit,
+.sign-scale-remove-compact {
     min-width: 44px !important;
     min-height: 44px !important;
 }
@@ -5602,6 +6164,14 @@ export default {
 .grading-overview-main {
     min-width: 0;
     max-width: 100%;
+}
+
+.grading-overview-calculation-limits {
+    margin: 2px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+    font-variant-numeric: tabular-nums;
 }
 
 @container grading-overview (min-width: 720px) {
@@ -5812,6 +6382,146 @@ export default {
 
 .entry-assignment-empty {
     margin: 10px 0 0;
+}
+
+.grading-group-unassigned {
+    margin-top: 16px;
+}
+
+.grading-group-unassigned-heading {
+    margin-top: 0;
+}
+
+.grading-group-lf-type {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 14px 0 4px;
+}
+
+.grading-group-lf-type-value {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(var(--v-theme-on-surface), 0.07);
+    color: rgb(var(--v-theme-on-surface));
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.grading-group-lf-type-hint {
+    margin: 0 0 4px;
+}
+
+.grading-group-calculation-toggle {
+    display: flex;
+    width: 100%;
+    height: 44px;
+}
+
+.grading-group-calculation-toggle :deep(.v-btn) {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 8px;
+    text-transform: none;
+}
+
+.grading-group-thresholds {
+    display: grid;
+    grid-template-columns: auto minmax(0, 7rem) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 6px;
+}
+
+.grading-group-items-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin: 16px 0 8px;
+}
+
+.grading-group-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+}
+
+.grading-group-option {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 46px;
+    padding: 8px 12px;
+    border: 1px solid rgba(var(--v-border-color), 0.28);
+    border-radius: 10px;
+    background: rgb(var(--v-theme-surface));
+    color: rgb(var(--v-theme-on-surface));
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.grading-group-option:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.grading-group-option--selected {
+    border-color: rgba(var(--v-theme-primary), 0.38);
+    background: rgba(var(--v-theme-primary), 0.08);
+}
+
+.grading-group-option:disabled {
+    background: rgba(var(--v-theme-on-surface), 0.03);
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+    cursor: not-allowed;
+}
+
+.grading-group-option:disabled.grading-group-option--selected {
+    background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.grading-group-option-icon {
+    justify-self: center;
+}
+
+.grading-group-option:disabled .grading-group-option-icon {
+    opacity: 0.55;
+}
+
+.grading-group-option-content {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.grading-group-option-name {
+    font-size: 0.9rem;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.grading-group-option-reason {
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.grading-group-option-type {
+    font-size: 0.8125rem;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+    text-align: right;
+    white-space: nowrap;
 }
 
 .grading-danger-action {

@@ -1141,3 +1141,451 @@ test('opt-in survives removing the direct part and never blocks unassigned types
         ->and($after['status'])->toBe('empty')
         ->and(collect($after['unassigned_types'])->pluck('id')->sort()->values()->all())->toBe(collect([$selected->id, $other->id])->sort()->values()->all());
 });
+
+function groupPointsPart($test, ?string $groupId, array $attributes = []): TeachingEntryGradingPart
+{
+    return TeachingEntryGradingPart::factory()->create([
+        'school_id' => $test->school->id, 'schoolyear_id' => $test->year->id, 'user_id' => $test->teacher->id,
+        'teaching_entry_area_id' => $test->area->id, 'grading_group_id' => $groupId,
+        'allowed_entry_types' => 'points', 'points_assessment_mode' => 'individual', ...$attributes,
+    ]);
+}
+
+test('sums unequal point types as raw points at exact preset boundaries for at and over 50', function (array $rule, string $aPoints, string $bPoints, float $expectedSum, float $expectedPercentage, int $expectedGrade) {
+    $groupId = '00000000-0000-4000-8000-000000000101';
+    $this->part->update(['grading_group_id' => $groupId, 'is_required' => true, 'allowed_entry_types' => 'points', 'points_assessment_mode' => 'individual']);
+    $partB = groupPointsPart($this, $groupId, ['is_required' => true]);
+    $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 20, 'points_grade_thresholds' => [1 => 18, 2 => 15, 3 => 12, 4 => 10]]);
+    $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 60, 'points_grade_thresholds' => [1 => 54, 2 => 45, 3 => 36, 4 => 30]]);
+    evaluationEntry($this, $typeA, $aPoints);
+    evaluationEntry($this, $typeB, $bPoints);
+    $this->area->update([
+        'grading_part_groups' => [[...$rule, 'id' => $groupId, 'name' => 'Punktegruppe', 'weights' => [['part_id' => $this->part->id, 'weight' => 1], ['part_id' => $partB->id, 'weight' => 1]]]],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 2]],
+    ]);
+
+    $semester = evaluationSemester($this);
+    $group = collect($semester['groups'])->firstWhere('id', $groupId);
+
+    expect($group['status'])->toBe('complete')
+        ->and($group['result'])->toBe((float) $expectedGrade)
+        ->and($group['result_exact'])->toBe((string) $expectedGrade)
+        ->and($group['trace']['method'])->toBe('group_points_sum')
+        ->and($group['trace']['sum'])->toBe($expectedSum)
+        ->and($group['trace']['maximum'])->toBe(80.0)
+        ->and($group['trace']['percentage'])->toBe($expectedPercentage)
+        ->and($group['trace'])->not->toHaveKey('weights')
+        ->and($semester['status'])->toBe('complete')
+        ->and($semester['result'])->toBe($expectedGrade)
+        ->and($semester['result_exact'])->toBe((string) $expectedGrade)
+        ->and($this->roster->fresh()->sem_grade)->toBe('4');
+})->with([
+    'at 50 exact 50 is grade 4' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'at_50'], '10', '30', 40.0, 50.0, 4],
+    'at 50 below 50 is grade 5' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'at_50'], '9.9', '30', 39.9, 49.875, 5],
+    'at 50 above 50 is grade 4' => [['preset_pass_threshold' => 'at_50'], '10.1', '30', 40.1, 50.125, 4],
+    'at 50 exact 62.5 is grade 3' => [['preset_pass_threshold' => 'at_50'], '10', '40', 50.0, 62.5, 3],
+    'at 50 below 62.5 is grade 4' => [['preset_pass_threshold' => 'at_50'], '9.9', '40', 49.9, 62.375, 4],
+    'at 50 exact 75 is grade 2' => [['preset_pass_threshold' => 'at_50'], '10', '50', 60.0, 75.0, 2],
+    'at 50 below 75 is grade 3' => [['preset_pass_threshold' => 'at_50'], '9.9', '50', 59.9, 74.875, 3],
+    'at 50 exact 87.5 is grade 1' => [['preset_pass_threshold' => 'at_50'], '10', '60', 70.0, 87.5, 1],
+    'at 50 below 87.5 is grade 2' => [['preset_pass_threshold' => 'at_50'], '9.9', '60', 69.9, 87.375, 2],
+    'over 50 exact 50 is grade 5' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'over_50'], '10', '30', 40.0, 50.0, 5],
+    'over 50 with missing calculation_type exact 50 is grade 5' => [['preset_pass_threshold' => 'over_50'], '10', '30', 40.0, 50.0, 5],
+    'over 50 just above 50 is grade 4' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'over_50'], '10.1', '30', 40.1, 50.125, 4],
+    'over 50 exact 62.5 is grade 3' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'over_50'], '10', '40', 50.0, 62.5, 3],
+    'over 50 exact 87.5 is grade 1' => [['calculation_type' => 'preset', 'preset_pass_threshold' => 'over_50'], '10', '60', 70.0, 87.5, 1],
+    'unequal raw sums beat equal child grades' => [['preset_pass_threshold' => 'at_50'], '18', '12', 30.0, 37.5, 5],
+]);
+
+test('pools raw points per repetition without individual thresholds or inner weights and keeps weights stored', function () {
+    $groupId = '00000000-0000-4000-8000-000000000102';
+    $this->part->update(['grading_group_id' => $groupId, 'is_required' => true, 'points_assessment_mode' => 'individual']);
+    $partB = groupPointsPart($this, $groupId, ['is_required' => true]);
+    $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 10, 'points_grade_thresholds' => [1 => 9, 2 => 7, 3 => 5, 4 => 2]]);
+    $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 30, 'points_grade_thresholds' => [1 => 28, 2 => 26, 3 => 24, 4 => 22]]);
+    $innerWeights = [['part_id' => $this->part->id, 'weight' => 99], ['part_id' => $partB->id, 'weight' => 1]];
+    $this->area->update([
+        'grading_part_groups' => [['id' => $groupId, 'name' => 'Punkte', 'preset_pass_threshold' => 'at_50', 'weights' => $innerWeights]],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 1]],
+    ]);
+    evaluationEntry($this, $typeA, '9');
+    evaluationEntry($this, $typeB, '21');
+
+    $first = evaluationSemester($this);
+    $group = collect($first['groups'])->firstWhere('id', $groupId);
+    // Child grades are 1 and 5; weighted inner average would be 26/25. Raw points are 30 of 40 = 75 % -> grade 2.
+    expect($group['result_exact'])->toBe('2')->and($group['trace']['sum_exact'])->toBe('30')->and($group['trace']['maximum_exact'])->toBe('40');
+
+    evaluationEntry($this, $typeA, '0', ['date' => '2026-10-15']);
+    $repeated = evaluationSemester($this);
+    $group = collect($repeated['groups'])->firstWhere('id', $groupId);
+    // Second repetition of type A adds its 10 maximum points again: 30 of 50 = 60 % -> grade 4.
+    expect($group['result_exact'])->toBe('4')
+        ->and($group['trace']['sum_exact'])->toBe('30')
+        ->and($group['trace']['maximum_exact'])->toBe('50')
+        ->and($group['trace']['count'])->toBe(3)
+        ->and($group['trace']['percentage'])->toBe(60.0);
+
+    $typeA->update(['points_grade_thresholds' => null]);
+    $typeB->update(['points_grade_thresholds' => null]);
+    $withoutIndividualThresholds = evaluationSemester($this);
+    $group = collect($withoutIndividualThresholds['groups'])->firstWhere('id', $groupId);
+    expect(collect($withoutIndividualThresholds['parts'])->every(fn (array $part): bool => $part['status'] === 'incomplete'))->toBeTrue()
+        ->and($group['status'])->toBe('complete')
+        ->and($group['result_exact'])->toBe('4')
+        ->and($withoutIndividualThresholds['status'])->toBe('complete')
+        ->and($withoutIndividualThresholds['result'])->toBe(4)
+        ->and($withoutIndividualThresholds['result_exact'])->toBe('4')
+        ->and($this->area->fresh()->grading_part_groups[0]['weights'])->toEqual($innerWeights)
+        ->and($this->roster->fresh()->sem_grade)->toBe('4');
+});
+
+test('applies inclusive custom group thresholds exactly and ignores stored preset threshold in custom mode', function (array $thresholds, string $aPoints, string $bPoints, float $expectedPercentage, int $expectedGrade) {
+    $groupId = '00000000-0000-4000-8000-000000000103';
+    $this->part->update(['grading_group_id' => $groupId, 'is_required' => true, 'points_assessment_mode' => 'sum_percent', 'allowed_entry_types' => 'points']);
+    $partB = groupPointsPart($this, $groupId, ['is_required' => true, 'points_assessment_mode' => 'sum_percent']);
+    $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 100, 'points_grade_thresholds' => null]);
+    $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 300, 'points_grade_thresholds' => null]);
+    evaluationEntry($this, $typeA, $aPoints);
+    evaluationEntry($this, $typeB, $bPoints);
+    $this->area->update([
+        'grading_part_groups' => [[
+            'id' => $groupId, 'name' => 'Eigene Grenzen', 'calculation_type' => 'custom',
+            'custom_grade_thresholds' => $thresholds, 'preset_pass_threshold' => 'over_50',
+        ]],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 1]],
+    ]);
+
+    $semester = evaluationSemester($this);
+    $group = collect($semester['groups'])->firstWhere('id', $groupId);
+
+    expect($group['status'])->toBe('complete')
+        ->and($group['result'])->toBe((float) $expectedGrade)
+        ->and($group['result_exact'])->toBe((string) $expectedGrade)
+        ->and($group['trace']['method'])->toBe('group_points_sum')
+        ->and($group['trace']['calculation_type'])->toBe('custom')
+        ->and($group['trace']['maximum'])->toBe(400.0)
+        ->and($group['trace']['percentage'])->toBe($expectedPercentage)
+        ->and($semester['result_exact'])->toBe((string) $expectedGrade);
+})->with([
+    'exact custom lower bound 50.5 inclusive' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '2', '200', 50.5, 4],
+    'just below custom lower bound 50.5' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '1', '200', 50.25, 5],
+    'exact custom 64 grade 3' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '56', '200', 64.0, 3],
+    'below custom 64 upper end of grade 4 exclusive' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '55', '200', 63.75, 4],
+    'exact custom 81.25 grade 2' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '25', '300', 81.25, 2],
+    'below custom 81.25' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '24', '300', 81.0, 3],
+    'exact custom 92.5 grade 1' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '70', '300', 92.5, 1],
+    'below custom 92.5' => [['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5], '69', '300', 92.25, 2],
+    'custom threshold 4 of 50 beats stored over_50 preset' => [['1' => 87.5, '2' => 75, '3' => 62.5, '4' => 50], '0', '200', 50.0, 4],
+    'custom grade 1 at 100 percent only exact 100' => [['1' => 100, '2' => 80, '3' => 60, '4' => 50], '100', '300', 100.0, 1],
+    'custom grade 1 at 100 percent below 100 is grade 2' => [['1' => 100, '2' => 80, '3' => 60, '4' => 50], '99', '300', 99.75, 2],
+    'float threshold 50.00000000000001 stays distinct from 50 at exact 50 percent' => [['1' => 90, '2' => 75, '3' => 62.5, '4' => 50.00000000000001], '0', '200', 50.0, 5],
+    'float threshold 50.0 includes exact 50 percent' => [['1' => 90, '2' => 75, '3' => 62.5, '4' => 50.0], '0', '200', 50.0, 4],
+    'adjacent float thresholds 50.00000000000001 and 50 remain valid and ordered' => [['1' => 90, '2' => 75, '3' => 50.00000000000001, '4' => 50], '0', '200', 50.0, 4],
+]);
+
+test('uses exact raw point strings instead of float values at 50 and over 50 boundaries', function () {
+    $groupId = '00000000-0000-4000-8000-000000000104';
+    $this->part->update(['grading_group_id' => $groupId, 'is_required' => true, 'points_assessment_mode' => 'sum_percent', 'allowed_entry_types' => 'points']);
+    $type = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 20, 'points_grade_thresholds' => null]);
+    $this->area->update([
+        'grading_part_groups' => [['id' => $groupId, 'name' => 'Punkte', 'preset_pass_threshold' => 'at_50']],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 1]],
+    ]);
+    evaluationEntry($this, $type, '9.999999999999999999');
+
+    $at50 = evaluationSemester($this);
+    $group = collect($at50['groups'])->firstWhere('id', $groupId);
+    expect($at50['parts'][0]['trace']['sum_exact'])->toBe('10')
+        ->and($group['trace']['sum_exact'])->toBe('9999999999999999999/1000000000000000000')
+        ->and($group['result_exact'])->toBe('5');
+
+    $entry = TeachingCourseStudentEntry::query()->firstOrFail();
+    $entry->update(['grade' => '10.000000000000000001']);
+    $this->area->update(['grading_part_groups' => [['id' => $groupId, 'name' => 'Punkte', 'preset_pass_threshold' => 'over_50']]]);
+    $over50 = evaluationSemester($this);
+    $group = collect($over50['groups'])->firstWhere('id', $groupId);
+    expect($over50['parts'][0]['trace']['sum_exact'])->toBe('10')
+        ->and($group['trace']['sum_exact'])->toBe('10000000000000000001/1000000000000000000')
+        ->and($group['result_exact'])->toBe('4');
+
+    foreach ([['1e-100000', 'included'], ['1e100000', 'incomplete']] as [$unboundedExponent, $modelRowStatus]) {
+        $entry->update(['grade' => $unboundedExponent]);
+        $bounded = evaluationSemester($this);
+        $group = collect($bounded['groups'])->firstWhere('id', $groupId);
+        expect($bounded['parts'][0]['types'][0]['entries'][0]['status'])->toBe($modelRowStatus)
+            ->and($group['status'])->toBe('incomplete')
+            ->and($group['result'])->toBeNull()
+            ->and(array_column($group['issues'], 'code'))->toContain('group_points_invalid_value');
+    }
+});
+
+test('pools nested subgroup raw points without double counting and weights group grade outward', function () {
+    $p = '00000000-0000-4000-8000-000000000111';
+    $s = '00000000-0000-4000-8000-000000000112';
+    $d = '00000000-0000-4000-8000-000000000113';
+    $partA = groupPointsPart($this, $p, ['is_required' => true, 'points_assessment_mode' => 'sum_percent']);
+    $partB = groupPointsPart($this, $s, ['is_required' => true, 'points_assessment_mode' => 'sum_percent']);
+    $partC = groupPointsPart($this, $d, ['is_required' => true, 'points_assessment_mode' => 'sum_percent']);
+    $this->part->update(['grading_group_id' => null, 'is_required' => true]);
+
+    $typeA = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partA->id, 'properties_mode' => 'points', 'maximum_points' => 10, 'points_grade_thresholds' => null]);
+    $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 20, 'points_grade_thresholds' => null]);
+    $typeC = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partC->id, 'properties_mode' => 'points', 'maximum_points' => 60, 'points_grade_thresholds' => null]);
+    $exam = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $this->part->id]);
+
+    evaluationEntry($this, $typeA, '1');
+    evaluationEntry($this, $typeA, '1', ['date' => '2026-10-08']);
+    evaluationEntry($this, $typeB, '2');
+    evaluationEntry($this, $typeC, '54');
+    evaluationEntry($this, $exam, '2');
+
+    $parentInnerWeights = [['part_id' => $partA->id, 'weight' => 50]];
+    $this->area->update([
+        'grading_part_groups' => [
+            ['id' => $p, 'name' => 'Eltern', 'preset_pass_threshold' => 'at_50', 'weights' => $parentInnerWeights],
+            ['id' => $s, 'name' => 'Zwischen (ohne Regel)', 'parent_group_id' => $p, 'weights' => [['group_id' => $d, 'weight' => 1], ['part_id' => $partB->id, 'weight' => 1]]],
+            ['id' => $d, 'name' => 'Tiefe (eigene Regel)', 'parent_group_id' => $s, 'calculation_type' => 'preset', 'preset_pass_threshold' => 'over_50'],
+        ],
+        'grading_level_weights' => [['group_id' => $p, 'weight' => 3], ['part_id' => $this->part->id, 'weight' => 1]],
+    ]);
+
+    $semester = evaluationSemester($this);
+    $groups = collect($semester['groups'])->keyBy('id');
+
+    // P pools 1+1 (max 20) + 2 (max 20) + 54 (max 60) = 58/100 = 58 % -> grade 4; ignores child grades and inner weights.
+    expect($groups[$p]['result_exact'])->toBe('4')
+        ->and($groups[$p]['trace']['method'])->toBe('group_points_sum')
+        ->and($groups[$p]['trace']['sum_exact'])->toBe('58')
+        ->and($groups[$p]['trace']['maximum_exact'])->toBe('100')
+        ->and($groups[$p]['trace']['count'])->toBe(4)
+        ->and($groups[$p]['trace']['percentage'])->toBe(58.0)
+        // D has its own rule and computes its own group grade (54/60 = 90 % -> 1), unused by P.
+        ->and($groups[$d]['result_exact'])->toBe('1')
+        ->and($groups[$d]['trace']['method'])->toBe('group_points_sum')
+        ->and($groups[$d]['trace']['preset_pass_threshold'])->toBe('over_50')
+        // Unconfigured S keeps weighted_children from partB (5) and D (1).
+        ->and($groups[$s]['result_exact'])->toBe('3')
+        ->and($groups[$s]['trace']['method'])->toBe('weighted_children')
+        ->and($semester['result_exact'])->toBe('7/2')
+        ->and($semester['result'])->toBe(4)
+        ->and($semester['status'])->toBe('complete')
+        ->and(collect($this->area->fresh()->grading_part_groups)->firstWhere('id', $p)['weights'])->toEqual($parentInnerWeights);
+});
+
+test('keeps groups without matching active pure-point rule on unchanged legacy calculation and adjustments', function (string $scenario) {
+    $g = '00000000-0000-4000-8000-000000000121';
+    $s = '00000000-0000-4000-8000-000000000122';
+    $group = ['id' => $g, 'name' => 'Gruppe', 'preset_pass_threshold' => 'at_50', 'calculation_type' => 'preset'];
+    $groups = [];
+    $expectedMethod = 'weighted_children';
+    $expectedResultExact = '3';
+
+    if (in_array($scenario, ['legacy_preset_no_threshold', 'legacy_null_threshold', 'custom_equal_thresholds', 'custom_missing_thresholds', 'custom_threshold_above_100', 'custom_bool_threshold_inert', 'custom_list_threshold_inert'], true)) {
+        $this->part->update(['grading_group_id' => $g, 'points_assessment_mode' => 'sum_percent']);
+        $partB = groupPointsPart($this, $g, ['points_assessment_mode' => 'sum_percent']);
+        $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 10]);
+        $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 20]);
+        evaluationEntry($this, $typeA, '10');
+        evaluationEntry($this, $typeB, '5');
+        $group['weights'] = [['part_id' => $this->part->id, 'weight' => 1], ['part_id' => $partB->id, 'weight' => 1]];
+        if ($scenario === 'legacy_preset_no_threshold') {
+            unset($group['preset_pass_threshold']);
+        } elseif ($scenario === 'legacy_null_threshold') {
+            $group['preset_pass_threshold'] = null;
+        } elseif ($scenario === 'custom_equal_thresholds') {
+            $group['calculation_type'] = 'custom';
+            $group['custom_grade_thresholds'] = [1 => 80, 2 => 80, 3 => 60, 4 => 50];
+        } elseif ($scenario === 'custom_missing_thresholds') {
+            $group['calculation_type'] = 'custom';
+        } elseif ($scenario === 'custom_bool_threshold_inert') {
+            $group['calculation_type'] = 'custom';
+            $group['custom_grade_thresholds'] = [1 => 90, 2 => 80, 3 => 60, 4 => true];
+        } elseif ($scenario === 'custom_list_threshold_inert') {
+            $group['calculation_type'] = 'custom';
+            $group['custom_grade_thresholds'] = [1 => 90, 2 => 80, 3 => [60], 4 => 50];
+        } else {
+            $group['calculation_type'] = 'custom';
+            $group['custom_grade_thresholds'] = [1 => 100.5, 2 => 80, 3 => 60, 4 => 50];
+        }
+        $groups = [$group];
+    } elseif ($scenario === 'mixed_point_and_grade_lf') {
+        $this->part->update(['grading_group_id' => $g, 'points_assessment_mode' => 'sum_percent']);
+        $gradePart = groupPointsPart($this, $g, ['allowed_entry_types' => 'all', 'points_assessment_mode' => 'individual']);
+        $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 20]);
+        $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $gradePart->id]);
+        evaluationEntry($this, $typeA, '18');
+        evaluationEntry($this, $typeB, '2');
+        $group['weights'] = [['part_id' => $this->part->id, 'weight' => 1], ['part_id' => $gradePart->id, 'weight' => 1]];
+        $groups = [$group];
+        $expectedResultExact = '3/2';
+    } elseif ($scenario === 'sign_adjust_direct_in_group') {
+        $this->part->update(['grading_group_id' => $g, 'points_assessment_mode' => 'sum_percent']);
+        $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 20]);
+        $adjustment = groupPointsPart($this, $g, ['allowed_entry_types' => 'all', 'points_assessment_mode' => 'sign_adjust',
+            'sign_adjustment' => ['improvement_factor' => '0.25', 'max_improvement' => '1', 'deterioration_factor' => '0.5', 'max_deterioration' => '1']]);
+        $signs = evaluationDefinition($this, ['properties_mode' => 'plus_minus', 'teaching_entry_grading_part_id' => $adjustment->id]);
+        evaluationEntry($this, $typeA, '12');
+        evaluationEntry($this, $signs, '+');
+        $groups = [$group];
+        $expectedMethod = 'sign_adjust';
+        $expectedResultExact = null;
+    } elseif (in_array($scenario, ['sign_adjust_in_child_subgroup', 'sign_points_in_child_subgroup'], true)) {
+        $isPoints = $scenario === 'sign_points_in_child_subgroup';
+        $this->part->update(['grading_group_id' => $g, 'points_assessment_mode' => 'sum_percent']);
+        $partB = groupPointsPart($this, $s, ['points_assessment_mode' => 'sum_percent']);
+        $adjustment = groupPointsPart($this, $s, ['allowed_entry_types' => 'all', 'points_assessment_mode' => $isPoints ? 'sign_points' : 'sign_adjust',
+            'sign_adjustment' => $isPoints
+                ? ['improvement_factor' => '5', 'deterioration_factor' => '5']
+                : ['improvement_factor' => '0.25', 'max_improvement' => '1', 'deterioration_factor' => '0.5', 'max_deterioration' => '1']]);
+        $typeA = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 20]);
+        $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 20]);
+        $signs = evaluationDefinition($this, ['properties_mode' => 'plus_minus', 'teaching_entry_grading_part_id' => $adjustment->id]);
+        evaluationEntry($this, $typeA, '12');
+        evaluationEntry($this, $typeB, '16');
+        evaluationEntry($this, $signs, '+');
+        $group['weights'] = [['part_id' => $this->part->id, 'weight' => 1], ['group_id' => $s, 'weight' => 1]];
+        $groups = [$group, ['id' => $s, 'name' => 'Kindgruppe', 'parent_group_id' => $g]];
+        $expectedResultExact = null;
+    }
+
+    $this->area->update([
+        'grading_part_groups' => $groups,
+        'grading_level_weights' => [['group_id' => $g, 'weight' => 1]],
+    ]);
+    $withRule = evaluationSemester($this);
+
+    $plainGroups = array_map(function (array $row): array {
+        unset($row['calculation_type'], $row['preset_pass_threshold'], $row['custom_grade_thresholds']);
+
+        return $row;
+    }, $groups);
+    $this->area->update(['grading_part_groups' => $plainGroups]);
+    $baseline = evaluationSemester($this);
+
+    $groupReport = collect($withRule['groups'])->firstWhere('id', $g);
+    expect($withRule)->toEqual($baseline)
+        ->and($groupReport['trace']['method'])->toBe($expectedMethod)
+        ->and($withRule['status'])->toBe('complete');
+    if ($expectedResultExact !== null) {
+        expect($groupReport['result_exact'])->toBe($expectedResultExact);
+    } else {
+        expect($groupReport['result_exact'])->not->toBeNull();
+    }
+})->with([
+    'legacy preset without threshold' => ['legacy_preset_no_threshold'],
+    'legacy null threshold' => ['legacy_null_threshold'],
+    'custom equal thresholds falls back to legacy not preset' => ['custom_equal_thresholds'],
+    'custom missing thresholds' => ['custom_missing_thresholds'],
+    'custom threshold above 100' => ['custom_threshold_above_100'],
+    'custom bool threshold stays inert' => ['custom_bool_threshold_inert'],
+    'custom list threshold stays inert without TypeError' => ['custom_list_threshold_inert'],
+    'mixed point and grade LF with preset threshold' => ['mixed_point_and_grade_lf'],
+    'direct sign_adjust keeps adjustment' => ['sign_adjust_direct_in_group'],
+    'sign_adjust in child subgroup disables group point sum' => ['sign_adjust_in_child_subgroup'],
+    'sign_points in child subgroup disables group point sum' => ['sign_points_in_child_subgroup'],
+]);
+
+test('handles optional, ignored, excluded, missing required, invalid value and invalid maximum rows in active point groups', function () {
+    $groupId = '00000000-0000-4000-8000-000000000131';
+    $this->part->update(['grading_group_id' => $groupId, 'is_required' => true, 'allowed_entry_types' => 'points', 'points_assessment_mode' => 'individual']);
+    $partB = groupPointsPart($this, $groupId, ['is_required' => false]);
+    $typeA = evaluationDefinition($this, [
+        'properties_mode' => 'points', 'maximum_points' => 10, 'points_grade_thresholds' => null,
+        'property_evaluations' => [['property' => 'NA', 'evaluation' => 'ignored']],
+    ]);
+    $typeB = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 30, 'points_grade_thresholds' => null]);
+    $this->area->update([
+        'grading_part_groups' => [['id' => $groupId, 'name' => 'Punkte', 'preset_pass_threshold' => 'at_50']],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 1]],
+    ]);
+    evaluationEntry($this, $typeA, '8');
+    evaluationEntry($this, $typeA, 'NA', ['date' => '2026-10-03']);
+    evaluationEntry($this, $typeA, '10', ['date' => '2027-03-01']);
+
+    $readGroup = fn (): array => collect(evaluationSemester($this)['groups'])->firstWhere('id', $groupId);
+
+    $step1 = $readGroup();
+    expect($step1['status'])->toBe('complete')
+        ->and($step1['result_exact'])->toBe('2')
+        ->and($step1['trace']['sum_exact'])->toBe('8')
+        ->and($step1['trace']['maximum_exact'])->toBe('10')
+        ->and($step1['trace']['count'])->toBe(1);
+    expect(collect(evaluationSemester($this)['excluded_entries'])->pluck('raw_value')->all())->toBe(['10']);
+
+    $entryB = evaluationEntry($this, $typeB, '15');
+    $step2 = $readGroup();
+    expect($step2['result_exact'])->toBe('4')
+        ->and($step2['trace']['sum_exact'])->toBe('23')
+        ->and($step2['trace']['maximum_exact'])->toBe('40');
+
+    $typeB->update(['maximum_points' => 0]);
+    $step3 = $readGroup();
+    expect($step3['status'])->toBe('incomplete')->and($step3['result'])->toBeNull()
+        ->and(array_column($step3['issues'], 'code'))->toContain('group_points_invalid_maximum')
+        ->and(evaluationSemester($this)['result'])->toBeNull();
+
+    $typeB->update(['maximum_points' => 30]);
+    $entryB->update(['grade' => 'unbekannt']);
+    $step4 = $readGroup();
+    expect($step4['status'])->toBe('incomplete')->and($step4['result'])->toBeNull()
+        ->and(array_column($step4['issues'], 'code'))->toContain('group_points_invalid_value')
+        ->and(array_column($step4['issues'], 'code'))->not->toContain('group_points_invalid_maximum');
+
+    // Non-numeric special value mapped to a numeric evaluation is still not a raw point, even when row status is included.
+    $typeB->update(['property_evaluations' => [['property' => 'VL', 'evaluation' => 5]]]);
+    $entryB->update(['grade' => 'VL']);
+    $step5Report = evaluationSemester($this);
+    $partBReport = collect($step5Report['parts'])->firstWhere('id', $partB->id);
+    $step5 = collect($step5Report['groups'])->firstWhere('id', $groupId);
+    expect($partBReport['types'][0]['entries'][0]['status'])->toBe('included')
+        ->and($partBReport['types'][0]['entries'][0]['numeric_value'])->toBe(5)
+        ->and($step5['status'])->toBe('incomplete')
+        ->and($step5['result'])->toBeNull()
+        ->and(array_column($step5['issues'], 'code'))->toContain('group_points_invalid_value');
+
+    $typeB->update(['property_evaluations' => []]);
+    $entryB->update(['grade' => '15']);
+    $partC = groupPointsPart($this, $groupId, ['is_required' => true]);
+    $typeC = evaluationDefinition($this, [
+        'teaching_entry_grading_part_id' => $partC->id, 'properties_mode' => 'points', 'maximum_points' => 5, 'points_grade_thresholds' => null,
+        'property_evaluations' => [['property' => 'NA', 'evaluation' => 'ignored']],
+    ]);
+    $missingRequired = $readGroup();
+    expect($missingRequired['status'])->toBe('incomplete')
+        ->and(array_column($missingRequired['issues'], 'code'))->toContain('group_points_required_part_missing');
+
+    evaluationEntry($this, $typeC, 'NA');
+    expect($readGroup()['status'])->toBe('incomplete');
+
+    evaluationEntry($this, $typeC, '3');
+    $completeAgain = $readGroup();
+    expect($completeAgain['status'])->toBe('complete')
+        ->and($completeAgain['result_exact'])->toBe('4')
+        ->and($completeAgain['trace']['sum_exact'])->toBe('26')
+        ->and($completeAgain['trace']['maximum_exact'])->toBe('45');
+});
+
+test('omits a completely empty optional active point group beside a root exam grade', function () {
+    $groupId = '00000000-0000-4000-8000-000000000132';
+    $partA = groupPointsPart($this, $groupId, ['is_required' => false]);
+    $partB = groupPointsPart($this, $groupId, ['is_required' => false]);
+    evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partA->id, 'properties_mode' => 'points', 'maximum_points' => 10]);
+    evaluationDefinition($this, ['teaching_entry_grading_part_id' => $partB->id, 'properties_mode' => 'points', 'maximum_points' => 20]);
+    $exam = evaluationDefinition($this, ['teaching_entry_grading_part_id' => $this->part->id]);
+    evaluationEntry($this, $exam, '2');
+    $this->area->update([
+        'grading_part_groups' => [['id' => $groupId, 'name' => 'Leere optionale Punkte', 'preset_pass_threshold' => 'at_50']],
+        'grading_level_weights' => [['group_id' => $groupId, 'weight' => 2], ['part_id' => $this->part->id, 'weight' => 1]],
+    ]);
+
+    $semester = evaluationSemester($this);
+    $group = collect($semester['groups'])->firstWhere('id', $groupId);
+    expect($group['status'])->toBe('empty')
+        ->and($group['result'])->toBeNull()
+        ->and($group['trace']['method'])->toBe('group_points_sum')
+        ->and($group['trace']['maximum'])->toBe(0.0)
+        ->and($semester['status'])->toBe('complete')
+        ->and($semester['result'])->toBe(2)
+        ->and($semester['result_exact'])->toBe('2');
+});

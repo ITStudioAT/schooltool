@@ -20,7 +20,7 @@ describe('Admin app navigation', () => {
         ['/admin/register_system', 'Anmeldetool'],
         ['/admin/register_system/details', 'Anmeldetool'],
         ['/admin/spiele/orbitwache', 'Spiele'],
-        ['/admin/teaching-tools', 'Multiple Choice'],
+        ['/admin/teaching-tools', 'Unterricht Tools'],
         ['/admin/teaching-tools/multiple-choice', 'Multiple Choice'],
         ['/admin/teaching-tools/tests', 'Tests'],
         ['/admin/teaching-tools/tests/networks/build-network/room-plan/1', 'Tests'],

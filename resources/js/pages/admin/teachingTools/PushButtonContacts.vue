@@ -1,5 +1,5 @@
 <template>
-    <section class="push-button-contacts" aria-labelledby="push-button-contacts-title">
+    <section v-if="!showBreadboard" class="push-button-contacts" aria-labelledby="push-button-contacts-title">
         <h3 id="push-button-contacts-title" class="push-button-title">Der vierbeinige Momenttaster</h3>
         <p class="push-button-intro">
             Ein offener Taster ist wie eine Lücke im Kabel. Beim Drücken schließt er die Lücke, beim Loslassen
@@ -28,7 +28,7 @@
 
         <div class="push-button-status" aria-live="polite" aria-atomic="true">
             <p class="push-button-status-text">{{ stateInfo.status }}</p>
-            <p>Der Pico liest in diesem Beispiel <strong>{{ isPressed ? '0 (LOW)' : '1 (HIGH)' }}</strong>.</p>
+            <p>Der Pico 2 liest in diesem Beispiel <strong>{{ isPressed ? '0 (LOW)' : '1 (HIGH)' }}</strong>.</p>
         </div>
 
         <div class="push-button-diagrams">
@@ -124,9 +124,9 @@
             </figure>
 
             <section class="push-button-figure" aria-labelledby="push-button-circuit-title">
-                <h4 id="push-button-circuit-title" class="push-button-figure-title">So erkennt der Pico den Tastendruck</h4>
+                <h4 id="push-button-circuit-title" class="push-button-figure-title">So erkennt der Pico 2 den Tastendruck</h4>
                 <p class="push-button-circuit-intro">
-                    Der Pico vergleicht die Spannung am Eingang mit <strong>GND (0 V)</strong>.
+                    Der Pico 2 vergleicht die Spannung am Eingang mit <strong>GND (0 V)</strong>.
                     Er unterscheidet nur: nahe 0 V ist <strong>0</strong>, nahe 3,3 V ist <strong>1</strong>.
                 </p>
                 <ButtonSwitchCircuit :pressed="isPressed" />
@@ -172,11 +172,136 @@
             </ul>
         </div>
     </section>
+
+    <div v-else class="push-button-contacts push-button-contacts--breadboard">
+        <section class="push-button-breadboard" aria-labelledby="push-button-breadboard-title">
+            <h3 id="push-button-breadboard-title" class="push-button-breadboard-title">Die Schaltung auf dem Steckbrett</h3>
+            <p class="push-button-breadboard-intro">
+                Der Widerstand <strong>5–6</strong> ist der externe Pull-up. Unter „Zusammenbau“ baust du diese
+                Tasterschaltung nach und testest sie mit der eingebauten LED des Pico 2.
+            </p>
+
+            <figure class="push-button-breadboard-figure">
+                <img
+                    class="push-button-breadboard-image"
+                    :src="picoTasterOhneLed"
+                    width="984"
+                    height="590"
+                    alt="Raspberry Pi Pico 2 auf einem Steckbrett mit Taster ohne LED: Die Tasterfüße sind mit 1 (oben links), 2 (oben rechts), 3 (unten links) und 4 (unten rechts) nummeriert, der Pull-up-Widerstand mit 5 (am roten Kabel zu 3V3) und 6, der Serienwiderstand mit 7 (am grünen Kabel zu GP13) und 8. Das schwarze Kabel verbindet GND mit 4."
+                />
+                <figcaption class="push-button-caption">
+                    Steckbrettschaltung ohne LED mit den nummerierten Anschlüssen 1 bis 8.
+                    <a
+                        class="push-button-breadboard-link"
+                        :href="picoTasterOhneLed"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >Zeichnung vergrößern</a>
+                </figcaption>
+            </figure>
+
+            <div class="push-button-table-wrap">
+                <table class="push-button-table">
+                    <caption class="push-button-table-caption">
+                        Spannungen an den Anschlüssen, jeweils gegen GND (0 V) gemessen
+                    </caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Anschluss</th>
+                            <th scope="col">Losgelassen</th>
+                            <th scope="col">Gedrückt</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <th scope="row">5</th>
+                            <td>3,3 V</td>
+                            <td>3,3 V</td>
+                        </tr>
+                        <tr>
+                            <th scope="row">6·1·3·8</th>
+                            <td>3,3 V</td>
+                            <td>0 V</td>
+                        </tr>
+                        <tr>
+                            <th scope="row">2·4</th>
+                            <td>0 V</td>
+                            <td>0 V</td>
+                        </tr>
+                        <tr>
+                            <th scope="row">7·GP13</th>
+                            <td>ca. 3,3 V → 1</td>
+                            <td>ca. 0 V → 0</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="push-button-lesson">
+                <div class="push-button-lesson-box">
+                    <h4 class="push-button-lesson-heading">Was ist direkt verbunden?</h4>
+                    <ul class="push-button-contact-list">
+                        <li><strong>Im Taster:</strong> 1 mit 3, 2 mit 4. Erst beim Drücken sind beide Paare verbunden.</li>
+                        <li><strong>Am Steckbrett:</strong> 6 mit 1, 3 mit 8 und 7 über das grüne Kabel mit GP13.</li>
+                    </ul>
+                </div>
+
+                <div class="push-button-state-grid">
+                    <div class="push-button-lesson-box">
+                        <h4 class="push-button-lesson-heading">Losgelassen</h4>
+                        <p class="push-button-reading"><strong>GP13: 3,3 V → 1</strong></p>
+                        <p>Der Weg zu GND ist offen. Der Pull-up <strong>5–6</strong> hält den Eingang auf 3,3 V.</p>
+                    </div>
+                    <div class="push-button-lesson-box">
+                        <h4 class="push-button-lesson-heading">Gedrückt</h4>
+                        <p class="push-button-reading"><strong>GP13: 0 V → 0</strong></p>
+                        <p>Der Taster verbindet <strong>3 und 8</strong> mit GND. Auch der Eingang liegt jetzt bei 0 V.</p>
+                    </div>
+                </div>
+
+                <div class="push-button-lesson-box push-button-calculation">
+                    <h4 class="push-button-lesson-heading">Wie viel Strom fließt beim Drücken?</h4>
+                    <p>An 5 liegen 3,3 V, an 6 liegen 0 V. Der Widerstand dazwischen hat 10 kΩ.</p>
+                    <p class="push-button-formula">
+                        I = U / R = 3,3 V / 10 000 Ω = 0,00033 A = <strong>0,33 mA</strong>
+                    </p>
+                    <p>Der Strom fließt über <strong>5–6 und den Taster nach GND</strong>, nicht in den Eingang GP13.</p>
+                </div>
+
+                <div class="push-button-lesson-box">
+                    <h4 class="push-button-lesson-heading">Warum gibt es den zweiten Widerstand 7–8?</h4>
+                    <p>GP13 zieht als Eingang fast keinen Strom. An 7–8 fällt deshalb in beiden Zuständen kaum Spannung ab.</p>
+                    <p>
+                        Zum Einlesen ist 7–8 nicht nötig. Ist GP13 aber versehentlich ein Ausgang auf HIGH, begrenzt
+                        7–8 beim Drücken den Strom nach GND. Das <strong>schützt den Pico 2</strong>, nicht den Taster.
+                    </p>
+                </div>
+
+                <details class="push-button-lesson-box push-button-extra">
+                    <summary class="push-button-lesson-heading">Warum den Pull-up nicht nach unten setzen?</summary>
+                    <p>
+                        Ersetzt du 5–6 oben durch einen Draht und setzt den Widerstand in die schwarze Leitung,
+                        bleibt GP13 direkt an 3,3 V – auch beim Drücken.
+                    </p>
+                    <p>
+                        Ein <strong>Pull-down</strong> ist anders verdrahtet: Der Widerstand verbindet den Eingang
+                        mit GND, der Taster beim Drücken mit 3,3 V. Dann gilt: losgelassen 0, gedrückt 1.
+                    </p>
+                </details>
+            </div>
+        </section>
+
+    </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
+import picoTasterOhneLed from '../../../../images/teaching-tools/pico-taster-ohne-led.svg'
 import ButtonSwitchCircuit from './ButtonSwitchCircuit.vue'
+
+defineProps({
+    showBreadboard: Boolean,
+})
 
 const isPressed = ref(false)
 
@@ -208,6 +333,14 @@ const stateInfo = computed(() => isPressed.value ? states.pressed : states.relea
 }
 .push-button-contacts :where(h3, h4, p, ul, figure) {
     margin: 0;
+}
+.push-button-contacts--breadboard {
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+.push-button-contacts--breadboard .push-button-breadboard {
+    margin-top: 0;
 }
 .push-button-title {
     margin-bottom: 10px;
@@ -321,6 +454,160 @@ const stateInfo = computed(() => isPressed.value ? states.pressed : states.relea
 .push-button-circuit-value {
     margin-bottom: 4px;
     font-weight: 750;
+}
+.push-button-breadboard {
+    min-width: 0;
+    margin-top: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--line, #cddbe4);
+    border-radius: 10px;
+    background: #ffffff;
+}
+.push-button-breadboard-title {
+    margin-bottom: 8px;
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+.push-button-breadboard-intro {
+    max-width: 80ch;
+    font-size: 1.125rem;
+    line-height: 1.55;
+}
+.push-button-breadboard-figure {
+    max-width: 100%;
+    margin-top: 12px;
+    padding: 8px;
+    border: 1px solid var(--line, #cddbe4);
+    border-radius: 8px;
+    background: #ffffff;
+}
+.push-button-breadboard-image {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.push-button-breadboard-link {
+    margin-left: 6px;
+    color: var(--accent, #006b70);
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    overflow-wrap: break-word;
+}
+.push-button-breadboard-link:hover {
+    color: #005256;
+}
+.push-button-breadboard-link:focus-visible {
+    outline: 3px solid var(--accent, #006b70);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+.push-button-table-wrap {
+    max-width: 100%;
+    margin-top: 12px;
+    overflow-x: auto;
+}
+.push-button-table {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    font-size: clamp(.875rem, 2.2vw, 1rem);
+    line-height: 1.45;
+}
+.push-button-table-caption {
+    margin-bottom: 8px;
+    caption-side: top;
+    color: var(--ink, #193247);
+    font-weight: 650;
+    text-align: left;
+}
+.push-button-table th,
+.push-button-table td {
+    padding: 8px 10px;
+    border: 1px solid var(--line, #cddbe4);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.push-button-table thead th {
+    background: #eaf4f3;
+    color: var(--ink, #193247);
+    font-weight: 700;
+}
+.push-button-table tbody th {
+    background: #f5f8fa;
+    font-weight: 700;
+}
+.push-button-lesson,
+.push-button-state-grid {
+    display: grid;
+    gap: 12px;
+}
+.push-button-lesson {
+    margin-top: 16px;
+    font-size: 1.0625rem;
+    line-height: 1.5;
+}
+.push-button-state-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.push-button-lesson-box {
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--line, #cddbe4);
+    border-radius: 8px;
+    background: #f5f8fa;
+}
+.push-button-lesson-heading {
+    margin: 0 0 6px;
+    font-size: 1.0625rem;
+    font-weight: 750;
+    line-height: 1.35;
+}
+.push-button-lesson-box p + p,
+.push-button-contact-list li + li {
+    margin-top: 6px;
+}
+.push-button-contact-list {
+    padding-inline-start: 1.25em;
+}
+.push-button-reading,
+.push-button-formula {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.push-button-reading {
+    color: var(--accent, #006b70);
+}
+.push-button-calculation {
+    background: var(--active, #e0f3f0);
+    border-color: #b8dcd6;
+}
+.push-button-formula strong {
+    white-space: nowrap;
+}
+.push-button-extra summary {
+    margin: 0;
+    padding-block: 4px;
+    cursor: pointer;
+    color: var(--accent, #006b70);
+}
+.push-button-extra summary:focus-visible {
+    outline: 2px solid var(--accent, #006b70);
+    outline-offset: 3px;
+}
+.push-button-extra[open] summary {
+    margin-bottom: 8px;
+}
+@media (max-width: 480px) {
+    .push-button-breadboard {
+        padding-inline: 10px;
+    }
+    .push-button-table th,
+    .push-button-table td {
+        padding-inline: 6px;
+    }
 }
 .push-button-tip {
     margin-top: 16px;

@@ -17,6 +17,16 @@ const menu = [
 ]
 
 describe('AdminTileNavigation', () => {
+    it('opens the Unterricht Tools landing page from the teaching section', async () => {
+        const teachingTools = { title: 'Unterricht Tools', to: '/admin/teaching-tools', is_active: true }
+        const { emitted } = render(AdminTileNavigation, { props: { menu: [...menu, teachingTools] } })
+        const teachingSection = within(screen.getByRole('region', { name: 'Unterricht und Lernen' }))
+
+        await fireEvent.click(teachingSection.getByRole('button', { name: 'Unterricht Tools', exact: true }))
+
+        expect(emitted('navigate-menu-route')).toEqual([['/admin/teaching-tools']])
+    })
+
     it('applies SEPP tile visibility to the authorized dashboard menu', async () => {
         const sepp = { title: 'SEPP', to: '/admin/students-timetables', is_active: true }
         const { rerender } = render(AdminTileNavigation, { props: { menu: [...menu, sepp] } })

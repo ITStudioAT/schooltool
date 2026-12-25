@@ -873,17 +873,56 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('.teaching-nav')
 
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/multiple-choice')
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Erklärungen', 'Multiple Choice', 'Tests', 'Spiele'])
         expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(true)
         expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
     })
-    it('keeps Multiple Choice as the default and opens the existing workspace', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools')
+    it.each([false, true])('opens a menu item and deselects it on a second click (V4 = %s)', async (v4) => {
+        const landingPath = '/admin/teaching-tools'
+        const { wrapper, router } = await renderTools(landingPath, 'mailpit', 1, ['teacher'], v4)
+        const navigation = wrapper.get('[aria-label="Unterricht Tools"]')
+        const multipleChoice = navigation.get(`a[href="${landingPath}/multiple-choice"]`)
 
-        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/multiple-choice')
+        expect(router.currentRoute.value.path).toBe(landingPath)
+        expect(navigation.findAll('[aria-pressed="false"]')).toHaveLength(4)
+        expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(false)
+        expect(axios.get).not.toHaveBeenCalled()
+
+        await multipleChoice.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(`${landingPath}/multiple-choice`)
+        expect(multipleChoice.attributes('aria-pressed')).toBe('true')
         expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(true)
-        expect(wrapper.find('a[href="/admin/teaching-tools/multiple-choice"]').attributes('aria-pressed')).toBe('true')
-        expect(wrapper.find('a[href="/admin/teaching-tools/games"]').text()).toBe('Spiele')
+
+        await multipleChoice.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(landingPath)
+        expect(navigation.findAll('[aria-pressed="false"]')).toHaveLength(4)
+        expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(false)
+    })
+
+    it('opens both landing highlights and restores the unselected menu when returning', async () => {
+        const landingPath = '/admin/teaching-tools'
+        const { wrapper, router } = await renderTools(landingPath, 'mailpit', 1, ['teacher'], true)
+        const highlights = [
+            { title: 'Button & LED', path: `${landingPath}/explanations/button-led` },
+            { title: 'SQL-Werkstatt', path: `${landingPath}/explanations/databases/workshop` },
+        ]
+
+        for (const { title, path } of highlights) {
+            const link = wrapper.get(`a[href="${path}"]`)
+            expect(link.get('h3').text()).toBe(title)
+            await link.trigger('click')
+            await flushPromises()
+            expect(router.currentRoute.value.path).toBe(path)
+            expect(wrapper.find(`a[href="${path}"] h3`).exists()).toBe(false)
+            router.back()
+            await flushPromises()
+            expect(router.currentRoute.value.path).toBe(landingPath)
+            expect(wrapper.get('[aria-label="Unterricht Tools"]').findAll('[aria-pressed="false"]')).toHaveLength(4)
+        }
     })
 
     it('lists Tests immediately after Multiple Choice and shows the Netzwerke card', async () => {
@@ -892,7 +931,7 @@ describe('Teaching tools navigation', () => {
         const navigation = wrapper.get('[aria-label="Unterricht Tools"]')
 
         expect(navigation.findAll('a').map(link => link.text())).toEqual([
-            'Multiple Choice', 'Tests', 'Spiele', 'Erklärungen',
+            'Erklärungen', 'Multiple Choice', 'Tests', 'Spiele',
         ])
         await navigation.get(`a[href="${testsPath}"]`).trigger('click')
         await flushPromises()
@@ -1707,7 +1746,7 @@ describe('Teaching tools navigation', () => {
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases/overview')
 
-        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="BASIC öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
 
@@ -1830,9 +1869,11 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.path).toBe(overviewPath)
         expect(wrapper.get('h1').text()).toBe('Datenbanken')
         const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
-        expect(cards.findAll('li')).toHaveLength(2)
-        expect(cards.findAll('a')).toHaveLength(2)
-        expect(cards.get('[aria-label="Datenbank Labor öffnen"]').attributes('href')).toBe(labPath)
+        expect(cards.findAll('li')).toHaveLength(3)
+        expect(cards.findAll('a')).toHaveLength(3)
+        expect(cards.findAll('li h2').map(heading => heading.text())).toEqual(['BASIC', 'BASIC /\nSkill Check', 'SQL-Werkstätte'])
+        expect(cards.get('[aria-label="BASIC öffnen"]').attributes('href')).toBe(labPath)
+        expect(cards.get('[aria-label="BASIC / Skill Check öffnen"]').attributes('href')).toBe(`${labPath}/skill-check`)
         expect(cards.get('[aria-label="SQL-Werkstätte öffnen"]').attributes('href')).toBe(workshopPath)
 
         await router.push({
@@ -1842,7 +1883,7 @@ describe('Teaching tools navigation', () => {
         })
         await flushPromises()
 
-        const labCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]')
+        const labCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="BASIC öffnen"]')
         const labTarget = router.resolve(labCard.attributes('href')!)
         expect(labTarget.path).toBe(labPath)
         expect(labTarget.query).toMatchObject(lessonQuery)
@@ -1857,7 +1898,7 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.query.focus).toBe('1')
         expect(router.currentRoute.value.query.preview).toBeUndefined()
         expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Erklärungen', 'Multiple Choice', 'Tests', 'Spiele'])
         expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
@@ -1893,7 +1934,7 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.query.focus).toBe('1')
         expect(router.currentRoute.value.query.preview).toBeUndefined()
         expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Erklärungen', 'Multiple Choice', 'Tests', 'Spiele'])
         expect(navigation.get('[aria-pressed="true"]').text()).toBe('Erklärungen')
         expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
         expect(wrapper.find('.database-lab').exists()).toBe(false)
@@ -1908,7 +1949,7 @@ describe('Teaching tools navigation', () => {
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(overviewPath)
 
-        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="BASIC öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(labPath)
         await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="database-lab-title"] #database-lab-step').text()).toBe(lesson))
@@ -1919,6 +1960,145 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.fullPath).toBe(`${workshopPath}?quelle=kurs#workshop-title`)
         await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
         expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+    })
+
+    it.each([false, true])('opens Skill Check beside BASIC, selects a topic and returns without preview (V4 = %s)', async (v4) => {
+        const labPath = '/admin/teaching-tools/explanations/databases'
+        const overviewPath = `${labPath}/overview`
+        const skillCheckPath = `${labPath}/skill-check`
+        const { wrapper, router } = await renderTools(overviewPath, 'mailpit', 42, ['teacher'], v4)
+
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        expect(cards.findAll('li h2').map(heading => heading.text())).toEqual(['BASIC', 'BASIC /\nSkill Check', 'SQL-Werkstätte'])
+        const skillCheckCard = cards.get('[aria-label="BASIC / Skill Check öffnen"]')
+        expect(skillCheckCard.attributes('href')).toBe(skillCheckPath)
+        expect(skillCheckCard.find('v-icon').attributes('icon')).toBe('mdi-clipboard-check-outline')
+        expect(router.resolve(skillCheckCard.attributes('href')!).meta.capability).toBe('teaching')
+
+        await skillCheckCard.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(skillCheckPath)
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+        expect(workspace.classes()).toContain('database-lab')
+        expect(wrapper.findAll('h1')).toHaveLength(1)
+        expect(workspace.get('h1').text()).toBe('BASIC /\nSkill Check')
+        const topics = workspace.get('[aria-label="Themen für den Skill Check"]')
+        const topicButtons = topics.findAll('button')
+        expect(topicButtons.map(button => button.text())).toEqual([
+            'Tabellenentwurf inkl. Datentypen',
+            'Einfache Selektionsabfragen',
+            'Relationen',
+        ])
+        expect(topics.find('[aria-pressed="true"]').exists()).toBe(false)
+        await topicButtons[0].trigger('click')
+        expect(topics.findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Tabellenentwurf inkl. Datentypen'])
+        await topicButtons[2].trigger('click')
+        expect(topics.findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Relationen'])
+        await topicButtons[2].trigger('click')
+        expect(topics.find('[aria-pressed="true"]').exists()).toBe(false)
+        expect(workspace.findAll('p, nav, table, h2, a, [role="status"]')).toHaveLength(0)
+        expect(wrapper.find('#database-lab-step, #workshop-title, .explanation-access, [role="dialog"], .explanation-tools button').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Vorschau')
+        expect(window.axios.get).not.toHaveBeenCalled()
+        expect(window.axios.post).not.toHaveBeenCalled()
+
+        await router.push({
+            path: skillCheckPath,
+            query: { preview: '1', previewChapter: 'tabellenentwurf', previewStep: 'dezimalzahlen', chapter: 'tabellenentwurf' },
+        })
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(skillCheckPath)
+        expect(router.currentRoute.value.query.preview).toBe('1')
+        expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+        expect(wrapper.find('#database-lab-step, #workshop-title, .explanation-access, .lab-chapters, iframe').exists()).toBe(false)
+        expect(wrapper.findAll('h1')).toHaveLength(1)
+        expect(wrapper.get('#database-skill-check-title').text()).toBe('BASIC /\nSkill Check')
+        expect(window.axios.get).not.toHaveBeenCalled()
+
+        const backLink = wrapper.get('a.explanations__back')
+        expect(backLink.text().trim()).toBe('← Zur Auswahl Datenbanken')
+        await backLink.trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe(overviewPath)
+        expect(router.currentRoute.value.query.preview).toBeUndefined()
+        expect(router.currentRoute.value.query.previewChapter).toBeUndefined()
+        expect(router.currentRoute.value.query.previewStep).toBeUndefined()
+        expect(router.currentRoute.value.query.chapter).toBe('tabellenentwurf')
+        expect(wrapper.find('article[aria-labelledby="database-skill-check-title"]').exists()).toBe(false)
+
+        await router.push({ path: overviewPath, query: { preview: '1', quelle: 'kurs' } })
+        await flushPromises()
+        const skillCheckTarget = router.resolve(wrapper.get('[aria-label="BASIC / Skill Check öffnen"]').attributes('href')!)
+        expect(skillCheckTarget.path).toBe(skillCheckPath)
+        expect(skillCheckTarget.query).toEqual({ quelle: 'kurs' })
+        expect(window.axios.get).not.toHaveBeenCalled()
+    })
+
+    it('shows the customers task and closed example schema for table choices in Skill Check', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases/skill-check')
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+        const topicButton = (label: string) => workspace.get('[aria-label="Themen für den Skill Check"]')
+            .findAll('button').find(button => button.text() === label)!
+        const tables = () => workspace.get('[aria-label="Tabellen für den Tabellenentwurf"]')
+        const tableButton = (label: string) => tables().findAll('button').find(button => button.text() === label)!
+
+        expect(workspace.find('[aria-label="Tabellen für den Tabellenentwurf"]').exists()).toBe(false)
+        await topicButton('Tabellenentwurf inkl. Datentypen').trigger('click')
+
+        expect(tables().findAll('button').map(button => button.text())).toEqual([
+            'Kunden', 'Artikel', 'Speisen', 'Nachrichten',
+        ])
+        expect(tables().findAll('button').every(button => button.attributes('aria-pressed') !== undefined)).toBe(true)
+        expect(tables().findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Kunden'])
+
+        const customers = () => workspace.get('section[aria-labelledby="skill-check-customers-title"]')
+        expect(customers().get('h2').text()).toBe('Kunden')
+        expect(customers().text()).toContain('Stellen Sie sich vor, Sie würden ein Bekleidungsgeschäft besitzen. Sie wollen für Ihre Kundenverwaltung eine Tabelle erstellen, in der Sie alle wichtigen Daten zu Ihren Kunden speichern.')
+        expect(customers().text()).toContain('Die Kundentabelle soll mindestens 15 sinnvolle Datenfelder beinhalten und jedenfalls über folgende Datentypen verfügen:')
+        expect(customers().findAll('li').map(item => item.text())).toEqual([
+            'Textfeld mit variabler Länge',
+            'Zahlenfeld für Ganzzahlen',
+            'Zahlenfeld für Dezimalzahlen',
+            'Datumsfeld',
+            'Wahr/Falsch-Feld',
+        ])
+
+        const disclosure = customers().get('details')
+        expect(disclosure.attributes('open')).toBeUndefined()
+        expect(disclosure.get('summary').text()).toBe('Mögliche Lösung - Schema')
+        const schemaTable = disclosure.get('table')
+        expect(schemaTable.get('caption').text()).toBe('Tabelle kunden · 17 Datenfelder')
+        expect(schemaTable.get('thead').findAll('th').map(header => header.text()))
+            .toEqual(['Feld', 'MySQL-Datentyp', 'Zweck'])
+        const rows = schemaTable.get('tbody').findAll('tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(rows.map(row => row[0])).toEqual([
+            'id', 'kundennummer', 'vorname', 'nachname', 'email', 'telefon', 'strasse', 'plz', 'ort', 'land', 'geburtsdatum',
+            'registriert_am', 'treuepunkte', 'rabatt_prozent', 'newsletter', 'aktiv', 'bemerkungen',
+        ])
+        const typeFamilies = [...new Set(rows.map(row => row[1].split(/[ (]/)[0].replace(/^INTEGER$/, 'INT')))].sort()
+        expect(typeFamilies).toEqual(['BOOLEAN', 'DATE', 'DECIMAL', 'INT', 'VARCHAR'])
+        expect(rows[0]).toEqual(['id', 'INTEGER', 'AUTO_INCREMENT, Primärschlüssel'])
+        expect(rows[1]).toEqual(['kundennummer', 'VARCHAR(10)', 'In Kundennummern können auch Buchstaben verwendet werden.'])
+        expect(rows.find(row => row[0] === 'plz')![2]).toContain('führende Nullen')
+
+        for (const label of ['Artikel', 'Speisen', 'Nachrichten']) {
+            await tableButton(label).trigger('click')
+            expect(tables().findAll('[aria-pressed="true"]').map(button => button.text())).toEqual([label])
+            expect(workspace.find('section[aria-labelledby="skill-check-customers-title"]').exists()).toBe(false)
+            expect(workspace.text()).not.toContain('Bekleidungsgeschäft')
+        }
+
+        await tableButton('Kunden').trigger('click')
+        expect(workspace.text()).toContain('Bekleidungsgeschäft')
+
+        await tableButton('Speisen').trigger('click')
+        await topicButton('Relationen').trigger('click')
+        expect(workspace.find('[aria-label="Tabellen für den Tabellenentwurf"]').exists()).toBe(false)
+        await topicButton('Tabellenentwurf inkl. Datentypen').trigger('click')
+        expect(tables().get('[aria-pressed="true"]').text()).toBe('Speisen')
     })
 
     it.each([false, true])('previews the database lab in student mode and restores the teaching lesson (V4 = %s)', async (v4) => {
@@ -2186,13 +2366,187 @@ describe('Teaching tools navigation', () => {
         expect(article().get('h2').text()).toBe('Ziel')
     })
 
-    it('opens Button & LED and restores the illustrated material list from its own URL', async () => {
+    it('separates Button & LED material, assembly and programming across navigation and history', async () => {
         const path = '/admin/teaching-tools/explanations/button-led'
-        const { wrapper, router } = await renderTools(`${path}?seite=material`, 'mailpit', 42, ['teacher'], true)
+        const startUrl = `${path}?seite=material&quelle=kurs#aufbau`
+        const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
+        const lesson = () => wrapper.get('.explanation-detail article.button-led-explanation')
+        const pageNav = () => lesson().get('.button-led-page-nav')
+        const action = (label: string) => lesson().findAll('button').find(button => button.text() === label)!
+
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Materialliste'))
+        expect(pageNav().findAll('button').map(button => button.text())).toEqual([
+            '1 · Ziel', '2 · Taster verstehen', '3 · Material', '4 · Zusammenbau', '5 · Programmierung', '6 · Erweiterung',
+        ])
+        expect(pageNav().get('[aria-current="step"]').text()).toBe('3 · Material')
+        expect(lesson().get('.button-led-page-status').text()).toBe('Seite 3 von 6')
+        expect(lesson().get('section.button-led-section').findAll('li').map(item => item.text().replace(/\s+/g, ' ').trim())).toEqual([
+            '1 Raspberry Pi Pico 2 mit Stiftleisten',
+            '1 vierbeiniger Drucktaster',
+            '1 Steckbrett mit Mittelgraben (mindestens 36 Spalten)',
+            '2 Widerstände mit je 10 kΩ',
+            '3 Jumperkabel: rot, grün und schwarz',
+        ])
+        expect(lesson().text()).not.toContain('Micro-USB')
+        expect(lesson().find('.button-led-wiring-guide').exists()).toBe(false)
+        expect(lesson().find('.button-led-safety').exists()).toBe(false)
+        expect(lesson().find('.button-led-pinout').exists()).toBe(false)
+        expect(lesson().find('pre').exists()).toBe(false)
+        expect(action('Zurück').attributes()).not.toHaveProperty('disabled')
+        expect(action('Weiter').attributes()).not.toHaveProperty('disabled')
+
+        await action('Weiter').trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Zusammenbau')
+        expect(lesson().get('.button-led-page-status').text()).toBe('Seite 4 von 6')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'zusammenbau', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#aufbau')
+        expect(pageNav().get('[aria-current="step"]').text()).toBe('4 · Zusammenbau')
+        expect(lesson().get('.button-led-safety').text()).toContain('Nur ohne Strom verkabeln.')
+        expect(lesson().get('.button-led-wiring-guide').exists()).toBe(true)
+        expect(lesson().get('.button-led-wiring-guide [aria-label="Aufbauschritte"] [aria-current="step"]').text())
+            .toBe('0 · Pico 2 bereitlegen')
+        expect(lesson().findAll('.button-led-pinout summary').map(summary => summary.text()))
+            .toEqual(['Pinbelegung des Pico 2 nachschlagen'])
+        expect(lesson().get('.button-led-pinout').text()).toContain('Pin 36 – 3V3 (OUT)')
+        expect(lesson().find('pre').exists()).toBe(false)
+
+        await action('Weiter').trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Programmierung')
+        expect(lesson().get('.button-led-page-status').text()).toBe('Seite 5 von 6')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'programmierung', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#aufbau')
+        expect(action('Weiter').attributes()).not.toHaveProperty('disabled')
+        expect(lesson().find('.button-led-wiring-guide').exists()).toBe(false)
+        expect(lesson().find('.button-led-safety').exists()).toBe(false)
+        expect(lesson().find('.button-led-pinout').exists()).toBe(false)
+        expect(lesson().text()).toContain('Micro-USB-Datenkabel')
+        expect(lesson().text()).toContain('Kontrolle')
+        expect(lesson().text()).toContain('Thonny')
+        const code = lesson().get('pre.button-led-code code')
+        expect(code.element.closest('details')).toBeNull()
+        const program = code.element.textContent ?? ''
+        expect(program).toContain('led = Pin("LED",Pin.OUT)\nbutton = Pin(13,Pin.IN)')
+        expect(program).toContain('led.on()\nsleep(1)\nled.off()')
+        expect(program).toContain('if button.value() == 0:')
+        expect(program).toContain('except KeyboardInterrupt:')
+        expect(program).toMatch(/sleep\(0\.5\)\n {4}led\.off\(\)$/)
+        const codeCard = lesson().get('figure[aria-labelledby="button-led-code-title"]')
+        expect(codeCard.get('figcaption').text()).toBe('MicroPython-Programm · für Thonny')
+        const numberedLines = codeCard.get('ol[aria-hidden="true"]').findAll('li').map(line => Number(line.text()))
+        expect(numberedLines).toEqual(program.split('\n').map((_, index) => index + 1))
+
+        await action('Zurück').trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Zusammenbau')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'zusammenbau', quelle: 'kurs' })
+
+        await pageNav().findAll('button').find(button => button.text() === '3 · Material')!.trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Materialliste')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'material', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#aufbau')
+
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Zusammenbau'))
+        expect(router.currentRoute.value.query.seite).toBe('zusammenbau')
+
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Programmierung'))
+        expect(router.currentRoute.value.query).toEqual({ seite: 'programmierung', quelle: 'kurs' })
+
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Zusammenbau'))
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Materialliste'))
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+        expect(lesson().find('.button-led-wiring-guide').exists()).toBe(false)
+        expect(lesson().find('pre').exists()).toBe(false)
+
+        await action('6 · Erweiterung').trigger('click')
+        await flushPromises()
+        expect(pageNav().get('[aria-current="step"]').text()).toBe('6 · Erweiterung')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'erweiterung', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#aufbau')
+    })
+
+    it('opens Button & LED and restores the onboard LED guide from its assembly URL', async () => {
+        const path = '/admin/teaching-tools/explanations/button-led'
+        const { wrapper, router } = await renderTools(`${path}?seite=zusammenbau`, 'mailpit', 42, ['teacher'], true)
         const lesson = () => wrapper.get('.explanation-detail article')
-        await vi.waitFor(() => expect(lesson().get('img').attributes('src')).toContain('button-led-material.png'))
-        expect(lesson().findAll('li').map(item => item.text())).toContain('2 Widerstände mit je 10 kΩ')
-        expect(lesson().text()).toMatch(/220\s*Ω/)
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Zusammenbau'))
+        expect(lesson().get('.button-led-safety').text()).toContain('Nur ohne Strom verkabeln.')
+        expect(lesson().get('.button-led-pinout').text()).toMatch(/hier liest der Pico 2 den Taster/i)
+        expect(lesson().find('pre').exists()).toBe(false)
+
+        const wiring = () => lesson().get('.button-led-wiring-guide')
+        const activeWiring = () => wiring().get('[aria-label="Aufbauschritte"] [aria-current="step"]').text()
+        const wiringButton = (label: string) => wiring().findAll('button').find(button => button.text() === label)!
+        const overlayButton = () => wiring().findAll('button').find(button => button.attributes('aria-label') === 'Taster in der Zeichnung')
+        const svgLabel = () => wiring().get('svg[role="img"]').attributes('aria-label') ?? ''
+
+        expect(activeWiring()).toBe('0 · Pico 2 bereitlegen')
+        expect(wiring().text()).toContain('Noch nicht eingesteckt')
+        expect(wiring().find('[data-usb-cable]').exists()).toBe(false)
+        expect(wiring().findAll('[data-jumper]')).toHaveLength(0)
+        expect(wiring().findAll('[data-resistor]')).toHaveLength(0)
+        expect(overlayButton()).toBeUndefined()
+        expect(wiring().findAll('[data-loose-pico-pads="top"] > circle')).toHaveLength(20)
+        expect(wiring().findAll('[data-loose-pico-pads="bottom"] > circle')).toHaveLength(20)
+
+        await wiringButton('Fertigen Aufbau ansehen').trigger('click')
+        await flushPromises()
+        expect(activeWiring()).toBe('5 · GND und Kontrolle')
+        expect(wiring().findAll('[data-jumper]')).toHaveLength(3)
+        expect(wiring().findAll('[data-resistor]')).toHaveLength(2)
+        expect(wiring().find('[data-usb-cable]').exists()).toBe(false)
+        expect(wiring().get('.wiring-endpoints').text()).toContain('I17 → I29')
+        expect(wiring().get('.wiring-endpoints').text()).toContain('J29 → J32')
+        expect(wiring().get('.wiring-endpoints').text()).toContain('B5 → B29')
+        expect(wiring().get('.wiring-endpoints').text()).toContain('D29 → D32')
+        expect(wiring().get('.wiring-endpoints').text()).toContain('J18 → J34')
+        expect(wiring().text()).not.toContain('I17 → I24')
+        expect(wiringButton('Gedrückt')).toBeUndefined()
+        expect(overlayButton()).toBeUndefined()
+        expect(svgLabel()).toContain('abgezogen')
+
+        await wiringButton('Nächster Aufbauschritt').trigger('click')
+        await flushPromises()
+        expect(activeWiring()).toBe('6 · LED testen')
+        expect(wiring().find('[data-usb-cable]').exists()).toBe(true)
+        expect(wiring().findAll('[data-jumper]')).toHaveLength(3)
+        expect(wiring().findAll('[data-resistor]')).toHaveLength(2)
+        expect(wiring().get('[role="status"]').text()).toContain('GP13 = 1 (HIGH)')
+        expect(wiring().get('[role="status"]').text()).toContain('Board-LED: aus')
+        expect(overlayButton()).toBeDefined()
+
+        const drawnButton = overlayButton()!
+        await drawnButton.trigger('pointerdown', { button: 0, pointerId: 1 })
+        expect(wiring().get('[role="status"]').text()).toContain('GP13 = 0 (LOW)')
+        expect(wiring().get('[data-board-led]').attributes('data-board-led')).toBe('an')
+        await drawnButton.trigger('pointerup', { button: 0, pointerId: 1 })
+        expect(wiring().get('[role="status"]').text()).toContain('GP13 = 1 (HIGH)')
+        expect(wiring().get('[data-board-led]').attributes('data-board-led')).toBe('aus')
+
+        await wiringButton('Gedrückt').trigger('click')
+        expect(wiring().get('[role="status"]').text()).toContain('GP13 = 0 (LOW)')
+        expect(wiring().get('[role="status"]').text()).toContain('Board-LED: an (grün)')
+        expect(wiring().get('[data-board-led]').attributes('data-board-led')).toBe('an')
+
+        await wiringButton('Losgelassen').trigger('click')
+        expect(wiring().get('[role="status"]').text()).toContain('GP13 = 1 (HIGH)')
+        expect(wiring().get('[role="status"]').text()).toContain('Board-LED: aus')
+        expect(wiring().get('[data-board-led]').attributes('data-board-led')).toBe('aus')
+
+        await wiringButton('Gedrückt').trigger('click')
+        await wiringButton('Aufbau neu starten').trigger('click')
+        await flushPromises()
+        expect(activeWiring()).toBe('0 · Pico 2 bereitlegen')
+        expect(wiringButton('Gedrückt')).toBeUndefined()
+        expect(overlayButton()).toBeUndefined()
+        expect(wiring().find('[data-usb-cable]').exists()).toBe(false)
+        expect(wiring().find('[data-board-led]').exists()).toBe(false)
 
         await lesson().findAll('button').find(button => /^1\s*·?\s*Ziel$/.test(button.text()))!.trigger('click')
         await flushPromises()
@@ -2203,19 +2557,26 @@ describe('Teaching tools navigation', () => {
         expect(lesson().find('img').exists()).toBe(false)
 
         router.back()
-        await vi.waitFor(() => expect(lesson().get('img').attributes('src')).toContain('button-led-material.png'))
-        expect(router.currentRoute.value.query.seite).toBe('material')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Zusammenbau'))
+        expect(router.currentRoute.value.query.seite).toBe('zusammenbau')
+        await vi.waitFor(() => expect(lesson().get('.button-led-wiring-guide').exists()).toBe(true))
+        expect(lesson().get('.button-led-wiring-guide [aria-label="Aufbauschritte"] [aria-current="step"]').text())
+            .toBe('0 · Pico 2 bereitlegen')
+        expect(lesson().find('[data-usb-cable]').exists()).toBe(false)
     })
 
-    it('shows the same button state in the contacts and the general Pico circuit in Button & LED', async () => {
+    it('shows the same button state in both diagrams and puts its breadboard on a separate Button & LED subpage', async () => {
         const path = '/admin/teaching-tools/explanations/button-led'
         const { wrapper, router } = await renderTools(`${path}?seite=taster`, 'mailpit', 42, ['teacher'], true)
+        const lesson = () => wrapper.get('article.button-led-explanation')
         const contacts = () => wrapper.get('section[aria-labelledby="button-led-contacts-title"]')
         await vi.waitFor(() => expect(contacts().get('h2').text()).toBe('Taster verstehen'))
         const state = (label: string) => contacts().findAll('button').find(button => button.text() === label)!
+        const nextPage = () => lesson().findAll('button').find(button => button.text() === 'Weiter')!.trigger('click')
         const status = () => contacts().get('[aria-live="polite"]').text()
         const diagramLabels = () => contacts().findAll('svg[role="img"]').map(diagram => diagram.attributes('aria-label'))
 
+        expect(contacts().find('table').exists()).toBe(false)
         expect(state('Losgelassen').attributes('aria-pressed')).toBe('true')
         expect(status()).toMatch(/getrennt|offen/)
         expect(status()).toContain('1 (HIGH)')
@@ -2228,11 +2589,45 @@ describe('Teaching tools navigation', () => {
         expect(status()).toContain('0 (LOW)')
         expect(diagramLabels()).toEqual([expect.stringContaining('gedrückt'), expect.stringContaining('Am Messpunkt liegen 0 V an')])
         expect(contacts().text()).toContain('Oben bleiben 3,3 V')
-        expect(contacts().text()).not.toContain('GP13')
-        expect(router.currentRoute.value.query.seite).toBe('taster')
 
         await state('Losgelassen').trigger('click')
         expect(status()).toMatch(/getrennt|offen/)
+
+        await nextPage()
+        await vi.waitFor(() => expect(contacts().get('h2').text()).toBe('Steckbrett und Messwerte'))
+        expect(router.currentRoute.value.query.seite).toBe('taster-steckbrett')
+        expect(lesson().get('nav[aria-label="Projektseiten"] [aria-current="step"]').text()).toBe('2 · Taster verstehen')
+        const partNavigation = () => contacts().get('nav[aria-label="Teilseiten zu Taster verstehen"]')
+        expect(partNavigation().get('[aria-current="step"]').text()).toBe('2 · Steckbrett und Messwerte')
+        expect(diagramLabels()).toHaveLength(0)
+
+        const breadboard = contacts().get('section[aria-labelledby="push-button-breadboard-title"]')
+        const drawing = breadboard.get('img')
+        expect(drawing.attributes('alt')).toContain('Steckbrett')
+        expect(drawing.attributes('alt')).toContain('GP13')
+        expect(drawing.attributes('src')).toBeTruthy()
+        expect(drawing.attributes('width')).toBe('984')
+        expect(drawing.attributes('height')).toBe('590')
+        const enlarge = breadboard.findAll('a').find(link => link.text() === 'Zeichnung vergrößern')!
+        expect(enlarge.attributes('href')).toBe(drawing.attributes('src'))
+        expect(enlarge.attributes('target')).toBe('_blank')
+
+        const voltageTable = breadboard.get('table')
+        expect(voltageTable.text()).toContain('GND')
+        expect(voltageTable.get('thead').findAll('th').map(header => header.text())).toEqual(['Anschluss', 'Losgelassen', 'Gedrückt'])
+        expect(voltageTable.get('tbody').findAll('tr').map(row => row.findAll('th, td').map(cell => cell.text()))).toEqual([
+            ['5', '3,3 V', '3,3 V'],
+            ['6·1·3·8', '3,3 V', '0 V'],
+            ['2·4', '0 V', '0 V'],
+            ['7·GP13', 'ca. 3,3 V → 1', 'ca. 0 V → 0'],
+        ])
+        router.back()
+        await vi.waitFor(() => expect(contacts().get('h2').text()).toBe('Taster verstehen'))
+        expect(router.currentRoute.value.query.seite).toBe('taster')
+        await partNavigation().findAll('button').find(button => button.text() === '2 · Steckbrett und Messwerte')!.trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.seite).toBe('taster-steckbrett'))
+        await nextPage()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Materialliste'))
     })
 
     it('opens Projekt Blink with legacy focus=1 in the normal view and keeps page, query and hash during navigation and preview', async () => {
@@ -2277,10 +2672,12 @@ describe('Teaching tools navigation', () => {
         const startUrl = `${path}?seite=material&focus=1&quelle=kurs#taster`
         const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
         const lesson = () => wrapper.get('article.button-led-explanation')
-        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Das brauchst du'))
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Materialliste'))
 
+        expect(lesson().get('section.button-led-section').findAll('li')).toHaveLength(5)
+        expect(lesson().find('.button-led-wiring-guide').exists()).toBe(false)
+        expect(lesson().find('pre').exists()).toBe(false)
         expect(router.currentRoute.value.fullPath).toBe(startUrl)
-        expect(lesson().get('img').attributes('src')).toContain('button-led-material.png')
         expectNoFocusMode(wrapper)
 
         await lesson().get('.button-led-page-nav').findAll('button')
@@ -2291,7 +2688,7 @@ describe('Teaching tools navigation', () => {
         expectNoFocusMode(wrapper)
 
         router.back()
-        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Das brauchst du'))
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Materialliste'))
         expect(router.currentRoute.value.fullPath).toBe(startUrl)
         expectNoFocusMode(wrapper)
     })
@@ -2899,7 +3296,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('a.explanations__back').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(overviewPath)
-        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
+        await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="BASIC öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(labPath)
         await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe(lessonTitle))

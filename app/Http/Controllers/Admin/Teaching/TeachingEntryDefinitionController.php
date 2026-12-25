@@ -8,13 +8,17 @@ use App\Http\Requests\Admin\Teaching\UpdateTeachingEntryDefinitionRequest;
 use App\Http\Resources\Admin\Teaching\TeachingEntryDefinitionResource;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseWork;
+use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
+use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
 use App\Services\TeachingCourseStudentEntryService;
+use App\Support\TeachingGradingGroupTypes;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -58,61 +62,83 @@ class TeachingEntryDefinitionController extends Controller
         TeachingEntryDefinition $entryDefinition
     ): TeachingEntryDefinitionResource {
         $authUser = $this->authorizedUser();
-        $this->ensureEntryBelongsToUser($entryDefinition, $authUser);
 
-        $payload = $this->entryPayload($request->validated(), $entryDefinition);
-        if (! in_array($entryDefinition->grading_part_other_assessment_mode, TeachingEntryDefinition::allowedOtherAssessmentModes($payload['properties_mode']), true)) {
-            $payload['grading_part_other_assessment_mode'] = null;
-        }
-        if ($entryDefinition->gradingPart && ! $entryDefinition->gradingPart->allowsEntry(new TeachingEntryDefinition($payload))) {
-            throw ValidationException::withMessages(['properties_mode' => 'Dieser Eintragstyp ist für den zugeordneten Benotungsteil nicht zulässig. Bitte zuerst die Zuordnung entfernen.']);
-        }
-        if ($payload['properties_mode'] !== 'points'
-            || collect($entryDefinition->points_grade_thresholds ?? [])->contains(fn (mixed $threshold): bool => $threshold > $payload['maximum_points'])) {
-            $payload['points_grade_thresholds'] = null;
-        }
-        if (! (new TeachingEntryDefinition($payload))->supportsFreeGrading()) {
-            $payload['free_grading_mode'] = null;
-            $payload['free_deficit_grade_thresholds'] = null;
-            $payload['free_points_grade_thresholds'] = null;
-        }
-        if ($payload['properties_mode'] !== 'plus') {
-            $payload['allows_maximum_plus'] = false;
-            $payload['sum_plus_evaluations'] = false;
-            $payload['maximum_plus_grading_mode'] = null;
-            $payload['maximum_plus_grade_thresholds'] = null;
-        }
-        $hasFreeProperties = $payload['has_properties'] && $payload['properties_mode'] === 'free';
-        $propertyPattern = $payload['has_properties'] ? TeachingCourseStudentEntryService::propertyPattern($payload['properties_mode']) : null;
-        $specialProperties = TeachingEntryDefinition::SpecialProperties;
-        if (! $payload['has_properties']) {
-            $payload['calculation_mode'] = 'individual';
-        }
+        return DB::transaction(function () use ($request, $entryDefinition, $authUser): TeachingEntryDefinitionResource {
+            $area = TeachingEntryArea::query()
+                ->whereKey($entryDefinition->teaching_entry_area_id)
+                ->whereBelongsTo($authUser)
+                ->where('school_id', $authUser->school_id)
+                ->where('schoolyear_id', $authUser->schoolyear_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $entryDefinition = TeachingEntryDefinition::query()->whereKey($entryDefinition->id)->lockForUpdate()->firstOrFail();
+            $this->ensureEntryBelongsToUser($entryDefinition, $authUser);
 
-        $hasConfiguredSignScale = $payload['has_properties'] && $payload['properties_mode'] === 'plus_minus'
-            && in_array('+', $payload['fixed_properties'], true)
-            && in_array('-', $payload['fixed_properties'], true);
+            $payload = $this->entryPayload($request->validated(), $entryDefinition);
+            if (! in_array($entryDefinition->grading_part_other_assessment_mode, TeachingEntryDefinition::allowedOtherAssessmentModes($payload['properties_mode']), true)) {
+                $payload['grading_part_other_assessment_mode'] = null;
+            }
+            if ($entryDefinition->gradingPart && ! $entryDefinition->gradingPart->allowsEntry(new TeachingEntryDefinition($payload))) {
+                throw ValidationException::withMessages(['properties_mode' => 'Dieser Eintragstyp ist für den zugeordneten Benotungsteil nicht zulässig. Bitte zuerst die Zuordnung entfernen.']);
+            }
+            if ($payload['properties_mode'] !== 'points'
+                || collect($entryDefinition->points_grade_thresholds ?? [])->contains(fn (mixed $threshold): bool => $threshold > $payload['maximum_points'])) {
+                $payload['points_grade_thresholds'] = null;
+            }
+            if (! (new TeachingEntryDefinition($payload))->supportsFreeGrading()) {
+                $payload['free_grading_mode'] = null;
+                $payload['free_deficit_grade_thresholds'] = null;
+                $payload['free_points_grade_thresholds'] = null;
+            }
+            if ($payload['properties_mode'] !== 'plus') {
+                $payload['allows_maximum_plus'] = false;
+                $payload['sum_plus_evaluations'] = false;
+                $payload['maximum_plus_grading_mode'] = null;
+                $payload['maximum_plus_grade_thresholds'] = null;
+            }
+            $hasFreeProperties = $payload['has_properties'] && $payload['properties_mode'] === 'free';
+            $propertyPattern = $payload['has_properties'] ? TeachingCourseStudentEntryService::propertyPattern($payload['properties_mode']) : null;
+            $specialProperties = TeachingEntryDefinition::SpecialProperties;
+            if (! $payload['has_properties']) {
+                $payload['calculation_mode'] = 'individual';
+            }
 
-        $payload['property_evaluations'] = collect($payload['property_evaluations'] ?? $entryDefinition->property_evaluations ?? [])
-            ->filter(fn (array $evaluation): bool => ($payload['has_properties'] && in_array($evaluation['property'], $specialProperties, true)) || $hasFreeProperties || ($hasConfiguredSignScale && in_array($evaluation['property'], $payload['fixed_properties'], true)) || ($propertyPattern !== null
-                ? preg_match($propertyPattern, $evaluation['property']) === 1
-                : in_array($evaluation['property'], $payload['fixed_properties'], true)))
-            ->values()
-            ->all();
+            $hasConfiguredSignScale = $payload['has_properties'] && $payload['properties_mode'] === 'plus_minus'
+                && in_array('+', $payload['fixed_properties'], true)
+                && in_array('-', $payload['fixed_properties'], true);
 
-        if ($entryDefinition->teaching_entry_grading_part_id !== null
-            && ($payload['category'] !== 'Benotung'
-                || $payload['teaching_entry_area_id'] !== $entryDefinition->teaching_entry_area_id)) {
-            $payload['teaching_entry_grading_part_id'] = null;
-        }
+            $payload['property_evaluations'] = collect($payload['property_evaluations'] ?? $entryDefinition->property_evaluations ?? [])
+                ->filter(fn (array $evaluation): bool => ($payload['has_properties'] && in_array($evaluation['property'], $specialProperties, true)) || $hasFreeProperties || ($hasConfiguredSignScale && in_array($evaluation['property'], $payload['fixed_properties'], true)) || ($propertyPattern !== null
+                    ? preg_match($propertyPattern, $evaluation['property']) === 1
+                    : in_array($evaluation['property'], $payload['fixed_properties'], true)))
+                ->values()
+                ->all();
 
-        $this->ensureSignScalePreservesRecordedValues($entryDefinition, $payload);
+            if ($entryDefinition->teaching_entry_grading_part_id !== null
+                && ($payload['category'] !== 'Benotung'
+                    || $payload['teaching_entry_area_id'] !== $entryDefinition->teaching_entry_area_id)) {
+                $payload['teaching_entry_grading_part_id'] = null;
+            }
 
-        $entryDefinition->update($payload);
-        $entryDefinition->refresh();
-        $entryDefinition->setAttribute('is_in_use', $entryDefinition->isInUse());
+            $this->ensureSignScalePreservesRecordedValues($entryDefinition, $payload);
 
-        return new TeachingEntryDefinitionResource($entryDefinition);
+            $nextPartId = array_key_exists('teaching_entry_grading_part_id', $payload)
+                ? $payload['teaching_entry_grading_part_id']
+                : $entryDefinition->teaching_entry_grading_part_id;
+            TeachingGradingGroupTypes::assertChange($area, 'properties_mode', entryChange: [
+                'id' => (int) $entryDefinition->id,
+                'part_id' => $nextPartId !== null ? (int) $nextPartId : null,
+                'type' => $payload['category'] === 'Benotung'
+                    ? TeachingEntryGradingPart::entryTypeGroup(new TeachingEntryDefinition($payload))
+                    : null,
+            ]);
+
+            $entryDefinition->update($payload);
+            $entryDefinition->refresh();
+            $entryDefinition->setAttribute('is_in_use', $entryDefinition->isInUse());
+
+            return new TeachingEntryDefinitionResource($entryDefinition);
+        });
     }
 
     public function destroy(TeachingEntryDefinition $entryDefinition): JsonResponse|Response

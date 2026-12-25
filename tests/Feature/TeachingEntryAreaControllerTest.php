@@ -410,6 +410,363 @@ test('groups existing grading parts and preserves all entry settings when rename
     expect($entry->fresh()->getRawOriginal())->toBe($entryBefore);
 });
 
+test('derives group types from actual grading entries across nested groups and ignores unrelated settings', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Gruppentypen');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+
+    $pointsA = TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => 'Notenteil A', 'allowed_entry_types' => 'grades']);
+    $pointsB = TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => 'Notenteil B', 'allowed_entry_types' => 'grades']);
+    groupTypeEntryFor($pointsA, 'points');
+    groupTypeEntryFor($pointsB, 'points');
+    groupTypeEntryFor($pointsA, 'signs', ['category' => 'Verhalten', 'properties_mode' => 'plus', 'fixed_properties' => []]);
+
+    $gradesA = TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => 'Punkte A', 'allowed_entry_types' => 'points']);
+    $gradesB = TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => 'Punkte B', 'allowed_entry_types' => 'points']);
+    groupTypeEntryFor($gradesA, 'grades');
+    groupTypeEntryFor($gradesB, 'grades');
+
+    $signsA = TeachingEntryGradingPart::factory()->create($attributes);
+    $signsB = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($signsA, 'signs');
+    groupTypeEntryFor($signsB, 'signs', ['properties_mode' => 'plus', 'fixed_properties' => []]);
+
+    $emptyA = TeachingEntryGradingPart::factory()->create($attributes);
+    $emptyB = TeachingEntryGradingPart::factory()->create($attributes);
+
+    $gPoints = '18b12f8d-a9a2-4c09-bca4-000000000101';
+    $gGrades = '18b12f8d-a9a2-4c09-bca4-000000000102';
+    $gSigns = '18b12f8d-a9a2-4c09-bca4-000000000103';
+    $gUntyped = '18b12f8d-a9a2-4c09-bca4-000000000104';
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gPoints, 'name' => 'Punkte', 'part_ids' => [$pointsA->id, $pointsB->id]],
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$gradesA->id, $gradesB->id]],
+        ['id' => $gSigns, 'name' => 'Zeichen', 'part_ids' => [$signsA->id, $signsB->id]],
+        ['id' => $gUntyped, 'name' => 'Leer', 'part_ids' => [$emptyA->id, $emptyB->id]],
+    ]])->assertOk()->assertJsonCount(4, 'data.grading_part_groups');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gPoints, 'name' => 'Punkte', 'part_ids' => [$pointsA->id, $pointsB->id]],
+        ['id' => $gUntyped, 'name' => 'Leer verschachtelt', 'parent_group_id' => $gPoints, 'part_ids' => [$emptyA->id, $emptyB->id]],
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$gradesA->id, $gradesB->id]],
+        ['id' => $gSigns, 'name' => 'Zeichen', 'part_ids' => [$signsA->id, $signsB->id]],
+    ]])->assertOk()->assertJsonPath('data.grading_part_groups.1.parent_group_id', $gPoints);
+
+    expect($pointsA->fresh()->grading_group_id)->toBe($gPoints)
+        ->and($pointsB->fresh()->grading_group_id)->toBe($gPoints)
+        ->and($emptyA->fresh()->grading_group_id)->toBe($gUntyped)
+        ->and($gradesA->fresh()->grading_group_id)->toBe($gGrades)
+        ->and($signsA->fresh()->grading_group_id)->toBe($gSigns);
+    foreach ($area->fresh()->grading_part_groups as $group) {
+        expect($group)->not->toHaveKey('lf_type');
+    }
+});
+
+test('rejects mixing foreign entry types into points groups at any depth with 422 and no partial writes', function (string $foreignType) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Homogen');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $p1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $p2 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p1, 'points');
+    groupTypeEntryFor($p2, 'points');
+
+    $foreignA = TeachingEntryGradingPart::factory()->create($attributes);
+    $foreignB = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($foreignA, $foreignType);
+    groupTypeEntryFor($foreignB, $foreignType);
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000201';
+    $parentId = '18b12f8d-a9a2-4c09-bca4-000000000202';
+    $foreignGroupId = '18b12f8d-a9a2-4c09-bca4-000000000203';
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Punktebasis', 'part_ids' => [$p1->id, $p2->id]],
+    ]])->assertOk();
+    $groupsBefore = $area->fresh()->grading_part_groups;
+    $entriesBefore = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($entry) => $entry->getRawOriginal())->all();
+
+    $this->putJson($url, ['name' => 'Darf nicht umbenennen', 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Gemischt', 'part_ids' => [$p1->id, $p2->id, $foreignA->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    $this->putJson($url, ['name' => 'Darf nicht umbenennen', 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Punktebasis', 'parent_group_id' => $parentId, 'part_ids' => [$p1->id, $p2->id]],
+        ['id' => $parentId, 'name' => 'Eltern', 'part_ids' => [$foreignA->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    $this->putJson($url, ['name' => 'Darf nicht umbenennen', 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Punktebasis', 'part_ids' => [$p1->id, $p2->id]],
+        ['id' => $foreignGroupId, 'name' => 'Fremdgruppe', 'parent_group_id' => $gId, 'part_ids' => [$foreignA->id, $foreignB->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect($area->fresh()->name)->toBe('Homogen')
+        ->and($area->fresh()->grading_part_groups)->toEqual($groupsBefore)
+        ->and($p1->fresh()->grading_group_id)->toBe($gId)
+        ->and($p2->fresh()->grading_group_id)->toBe($gId)
+        ->and($foreignA->fresh()->grading_group_id)->toBeNull()
+        ->and($foreignB->fresh()->grading_group_id)->toBeNull();
+    expect(TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($entry) => $entry->getRawOriginal())->all())->toBe($entriesBefore);
+})->with(['grades', 'signs']);
+
+test('leaves mixed ungrouped parts at root unconstrained by group homogeneity', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Wurzel');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $ungrouped = TeachingEntryGradingPart::factory()->count(3)->create($attributes);
+    groupTypeEntryFor($ungrouped[0], 'points');
+    groupTypeEntryFor($ungrouped[1], 'grades');
+    groupTypeEntryFor($ungrouped[2], 'signs');
+
+    $groupedA = TeachingEntryGradingPart::factory()->create($attributes);
+    $groupedB = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($groupedA, 'points');
+    groupTypeEntryFor($groupedB, 'points');
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000251';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+            'name' => $area->name,
+            'grading_part_groups' => [['id' => $gId, 'name' => 'Punktegruppe', 'part_ids' => [$groupedA->id, $groupedB->id]]],
+        ])->assertOk()->assertJsonPath('data.grading_part_groups.0.part_ids', [$groupedA->id, $groupedB->id]);
+
+    expect($ungrouped->every(fn ($part): bool => $part->fresh()->grading_group_id === null))->toBeTrue()
+        ->and($groupedA->fresh()->grading_group_id)->toBe($gId);
+});
+
+test('keeps legacy mixed groups or cleans them and only allows explicit exchange to a homogeneous result', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Altbestand');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000301';
+
+    $p1 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gId]);
+    $p2 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gId]);
+    $p3 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gId]);
+    groupTypeEntryFor($p1, 'points');
+    groupTypeEntryFor($p2, 'points');
+    groupTypeEntryFor($p3, 'grades');
+    $area->update(['grading_part_groups' => [['id' => $gId, 'name' => 'Alt', 'part_ids' => [$p1->id, $p2->id, $p3->id], 'lf_type' => 'grades']]]);
+
+    $p4 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p4, 'points');
+    $p5 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p5, 'grades');
+
+    $entriesBefore = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($entry) => $entry->getRawOriginal())->all();
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Alt umbenannt', 'part_ids' => [$p1->id, $p2->id, $p3->id]],
+    ]])->assertOk()->assertJsonPath('data.grading_part_groups.0.part_ids', [$p1->id, $p2->id, $p3->id]);
+    expect($area->fresh()->grading_part_groups[0])->not->toHaveKey('lf_type');
+    expect(TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($entry) => $entry->getRawOriginal())->all())->toBe($entriesBefore);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Mit neuem Punkt', 'part_ids' => [$p1->id, $p2->id, $p3->id, $p4->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Getauscht aber gemischt', 'part_ids' => [$p2->id, $p3->id, $p5->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect($p4->fresh()->grading_group_id)->toBeNull()
+        ->and($p5->fresh()->grading_group_id)->toBeNull()
+        ->and($p1->fresh()->grading_group_id)->toBe($gId)
+        ->and($p2->fresh()->grading_group_id)->toBe($gId)
+        ->and($p3->fresh()->grading_group_id)->toBe($gId);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Reduziert gemischt', 'part_ids' => [$p1->id, $p3->id]],
+    ]])->assertOk()->assertJsonPath('data.grading_part_groups.0.part_ids', [$p1->id, $p3->id]);
+    expect($p2->fresh()->grading_group_id)->toBeNull();
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Homogen noten', 'part_ids' => [$p3->id, $p5->id]],
+    ]])->assertOk()->assertJsonPath('data.grading_part_groups.0.part_ids', [$p3->id, $p5->id]);
+    expect($p1->fresh()->grading_group_id)->toBeNull()
+        ->and($p3->fresh()->grading_group_id)->toBe($gId)
+        ->and($p5->fresh()->grading_group_id)->toBe($gId);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gId, 'name' => 'Wieder mischen', 'part_ids' => [$p3->id, $p5->id, $p1->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+    expect($p1->fresh()->grading_group_id)->toBeNull();
+});
+
+test('gives free choice after cleaning a legacy group to untyped and checks only aggregating dissolve targets', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Bereinigung');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gGrades = '18b12f8d-a9a2-4c09-bca4-000000000401';
+    $gMixed = '18b12f8d-a9a2-4c09-bca4-000000000402';
+    $gMixedTwo = '18b12f8d-a9a2-4c09-bca4-000000000403';
+
+    $h1 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gGrades]);
+    $h2 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gGrades]);
+    groupTypeEntryFor($h1, 'grades');
+    groupTypeEntryFor($h2, 'grades');
+
+    $m1 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gMixed]);
+    $m2 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gMixed]);
+    groupTypeEntryFor($m1, 'points');
+    groupTypeEntryFor($m2, 'grades');
+
+    $x1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $x2 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($x1, 'points');
+    groupTypeEntryFor($x2, 'grades');
+    $x1->update(['grading_group_id' => $gMixedTwo]);
+    $x2->update(['grading_group_id' => $gMixedTwo]);
+
+    $e1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $e2 = TeachingEntryGradingPart::factory()->create($attributes);
+    $s1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $s2 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($s1, 'signs');
+    groupTypeEntryFor($s2, 'signs');
+
+    $area->update(['grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id]],
+        ['id' => $gMixed, 'name' => 'Gemischt', 'part_ids' => [$m1->id, $m2->id]],
+        ['id' => $gMixedTwo, 'name' => 'Gemischt zwei', 'part_ids' => [$x1->id, $x2->id]],
+    ]]);
+
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id]],
+        ['id' => $gMixed, 'name' => 'Jetzt leer', 'part_ids' => [$e1->id, $e2->id]],
+        ['id' => $gMixedTwo, 'name' => 'Gemischt zwei', 'part_ids' => [$x1->id, $x2->id]],
+    ]])->assertOk();
+    expect($m1->fresh()->grading_group_id)->toBeNull()
+        ->and($m2->fresh()->grading_group_id)->toBeNull()
+        ->and($e1->fresh()->grading_group_id)->toBe($gMixed);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id]],
+        ['id' => $gMixed, 'name' => 'Jetzt Zeichen', 'part_ids' => [$s1->id, $s2->id]],
+        ['id' => $gMixedTwo, 'name' => 'Gemischt zwei', 'part_ids' => [$x1->id, $x2->id]],
+    ]])->assertOk();
+    expect($s1->fresh()->grading_group_id)->toBe($gMixed)
+        ->and($e1->fresh()->grading_group_id)->toBeNull();
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id]],
+        ['id' => $gMixed, 'name' => 'Jetzt Zeichen', 'part_ids' => [$s1->id, $s2->id]],
+    ]])->assertOk();
+    expect($x1->fresh()->grading_group_id)->toBeNull()
+        ->and($x2->fresh()->grading_group_id)->toBeNull();
+
+    $x1->refresh()->update(['grading_group_id' => $gMixedTwo]);
+    $x2->refresh()->update(['grading_group_id' => $gMixedTwo]);
+    $area->update(['grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id]],
+        ['id' => $gMixed, 'name' => 'Jetzt Zeichen', 'part_ids' => [$s1->id, $s2->id]],
+        ['id' => $gMixedTwo, 'name' => 'Gemischt zwei', 'part_ids' => [$x1->id, $x2->id]],
+    ]]);
+    $groupsBefore = $area->fresh()->grading_part_groups;
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [
+        ['id' => $gGrades, 'name' => 'Noten', 'part_ids' => [$h1->id, $h2->id, $x1->id, $x2->id]],
+        ['id' => $gMixed, 'name' => 'Jetzt Zeichen', 'part_ids' => [$s1->id, $s2->id]],
+    ]])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect($area->fresh()->grading_part_groups)->toEqual($groupsBefore)
+        ->and($x1->fresh()->grading_group_id)->toBe($gMixedTwo)
+        ->and($x2->fresh()->grading_group_id)->toBe($gMixedTwo);
+});
+
+test('excludes adjustment parts from group types and keeps adjustment structures supported', function (string $mode, string $baseType, string $otherType) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Anpassung');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $basePart = TeachingEntryGradingPart::factory()->create([
+        ...$attributes,
+        'allowed_entry_types' => 'all',
+        'points_assessment_mode' => $mode === 'sign_points' ? 'sum_percent' : 'individual',
+    ]);
+    $adjustmentPart = TeachingEntryGradingPart::factory()->create([...$attributes, 'points_assessment_mode' => $mode]);
+    groupTypeEntryFor($basePart, $baseType);
+    groupTypeEntryFor($adjustmentPart, 'signs');
+
+    $matchingEntry = groupTypeEntryFor($basePart, $baseType, ['teaching_entry_grading_part_id' => null]);
+    $foreignEntry = groupTypeEntryFor($basePart, $otherType, ['teaching_entry_grading_part_id' => null]);
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000501';
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+        'name' => $area->name,
+        'grading_part_groups' => [['id' => $gId, 'name' => 'Basis mit Anpassung', 'part_ids' => [$basePart->id, $adjustmentPart->id]]],
+    ])->assertOk()->assertJsonPath('data.grading_part_groups.0.part_ids', [$basePart->id, $adjustmentPart->id]);
+
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$basePart->id}/entries", [
+        'teaching_entry_definition_id' => $matchingEntry->id,
+    ])->assertOk()->assertJsonPath('data.teaching_entry_grading_part_id', $basePart->id);
+
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$basePart->id}/entries", [
+        'teaching_entry_definition_id' => $foreignEntry->id,
+    ])->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_definition_id');
+
+    expect($matchingEntry->fresh()->teaching_entry_grading_part_id)->toBe($basePart->id)
+        ->and($foreignEntry->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($adjustmentPart->fresh()->points_assessment_mode)->toBe($mode);
+})->with([
+    'grade adjustment with sign entries in a grade group' => ['sign_adjust', 'grades', 'points'],
+    'points adjustment with sign entries in a points group' => ['sign_points', 'points', 'grades'],
+]);
+
+test('prohibits inline grading_group_lf_type payloads with 422 and keeps stored state unchanged', function (mixed $configuration) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Inline verboten');
+    $groupId = '18b12f8d-a9a2-4c09-bca4-000000000601';
+    $parts = TeachingEntryGradingPart::factory()->count(2)->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id, 'grading_group_id' => $groupId]);
+    $area->update(['grading_part_groups' => [['id' => $groupId, 'name' => 'Basis', 'part_ids' => [$parts[0]->id, $parts[1]->id], 'lf_type' => 'grades', 'weights' => [['teaching_entry_grading_part_id' => $parts[0]->id, 'weight' => 50], ['teaching_entry_grading_part_id' => $parts[1]->id, 'weight' => 50]]]]]);
+    $before = $area->fresh();
+    $partsBefore = $parts->map(fn ($part) => $part->fresh()->getRawOriginal())->all();
+
+    $this->actingAs($this->teacher, 'sanctum')->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+        'name' => 'Soll nicht umbenennen',
+        'grading_group_lf_type' => $configuration,
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_group_lf_type');
+
+    expect($area->fresh()->name)->toBe($before->name)
+        ->and($area->fresh()->grading_part_groups)->toEqual($before->grading_part_groups);
+    expect($parts->map(fn ($part) => $part->fresh()->getRawOriginal())->all())->toBe($partsBefore);
+})->with([
+    'valid looking type' => [['group_id' => '18b12f8d-a9a2-4c09-bca4-000000000601', 'lf_type' => 'points']],
+    'clearing type' => [['group_id' => '18b12f8d-a9a2-4c09-bca4-000000000601', 'lf_type' => null]],
+    'missing type key' => [['group_id' => '18b12f8d-a9a2-4c09-bca4-000000000601']],
+    'null wrapper' => [null],
+    'empty wrapper' => [[]],
+    'scalar wrapper' => ['points'],
+    'extra key' => [['group_id' => '18b12f8d-a9a2-4c09-bca4-000000000601', 'lf_type' => 'grades', 'weight' => 1]],
+]);
+
+test('does not whitelist structural group lf_type and forbids manual overwrites with 422', function (mixed $lfType) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Struktur verboten');
+    $groupId = '18b12f8d-a9a2-4c09-bca4-000000000602';
+    $parts = TeachingEntryGradingPart::factory()->count(2)->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id]);
+    $area->update(['grading_part_groups' => [['id' => $groupId, 'name' => 'Basis', 'lf_type' => 'grades']]]);
+    $parts->each(fn ($part) => $part->update(['grading_group_id' => $groupId]));
+    $before = $area->fresh()->grading_part_groups;
+
+    $payload = [['id' => $groupId, 'name' => 'Geändert', 'part_ids' => [$parts[0]->id, $parts[1]->id], 'lf_type' => $lfType]];
+    $this->actingAs($this->teacher, 'sanctum')->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+        'name' => 'Soll nicht umbenennen',
+        'grading_part_groups' => $payload,
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups.0');
+
+    $this->actingAs($this->otherTeacher, 'sanctum')->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+        'name' => $area->name,
+        'grading_group_lf_type' => ['group_id' => $groupId, 'lf_type' => 'points'],
+    ])->assertForbidden();
+
+    expect($area->fresh()->name)->toBe('Struktur verboten')
+        ->and($area->fresh()->grading_part_groups)->toEqual($before);
+})->with(['grades', 'plus_minus', 'points', 'signs', null]);
+
 test('rejects grouping across owner school year and area boundaries without partial changes', function (string $boundary) {
     $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Gruppen');
     $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
@@ -486,6 +843,32 @@ function teachingEntryAreaFor(User $user, Schoolyear $schoolyear, string $name):
         'schoolyear_id' => $schoolyear->id,
         'user_id' => $user->id,
         'name' => $name,
+    ]);
+}
+
+function groupTypeEntryFor(TeachingEntryGradingPart $part, string $type, array $overrides = []): TeachingEntryDefinition
+{
+    static $sequence = 0;
+    $sequence++;
+    $mode = match ($type) {
+        'points' => 'points',
+        'signs' => 'plus_minus',
+        default => 'fixed',
+    };
+
+    return TeachingEntryDefinition::factory()->create([
+        'school_id' => $part->school_id,
+        'schoolyear_id' => $part->schoolyear_id,
+        'user_id' => $part->user_id,
+        'teaching_entry_area_id' => $part->teaching_entry_area_id,
+        'teaching_entry_grading_part_id' => $part->id,
+        'short_name' => 'T'.$sequence,
+        'category' => 'Benotung',
+        'has_properties' => true,
+        'properties_mode' => $mode,
+        'maximum_points' => $type === 'points' ? 20 : null,
+        'fixed_properties' => $type === 'grades' ? ['1', '2', '3', '4', '5'] : [],
+        ...$overrides,
     ]);
 }
 
@@ -887,3 +1270,563 @@ test('rejects copying entries from a foreign area or into the same area', functi
         'source_area_id' => $targetArea->id,
     ])->assertUnprocessable()->assertJsonValidationErrors('source_area_id');
 });
+
+test('adds selected unassigned points entries as direct parts into an existing group and keeps outer weights', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Direktaufnahme');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000901';
+    $p1 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gId, 'name' => 'Bestand A']);
+    $p2 = TeachingEntryGradingPart::factory()->create([...$attributes, 'grading_group_id' => $gId, 'name' => 'Bestand B']);
+    $rootPart = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p1, 'points');
+    groupTypeEntryFor($p2, 'points');
+    $area->update(['grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]]]);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->putJson($url, ['name' => $area->name, 'grading_group_weights' => ['group_id' => $gId, 'weights' => [['part_id' => $p1->id, 'weight' => 40], ['part_id' => $p2->id, 'weight' => 60]]]])->assertOk();
+    $this->putJson($url, ['name' => $area->name, 'grading_level_weights' => [['group_id' => $gId, 'weight' => 2], ['part_id' => $rootPart->id, 'weight' => 3]]])->assertOk();
+
+    $weightsBefore = $area->fresh()->grading_level_weights;
+    expect($weightsBefore)->toHaveCount(2)->and($area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+
+    $lf1 = groupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null, 'name' => 'Mündlich']);
+    $lf2 = groupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null, 'name' => 'Mündlich']);
+    $unselected = groupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null, 'name' => 'Nicht gewählt']);
+
+    $response = $this->putJson($url, [
+        'name' => $area->name,
+        'grading_part_groups' => [[
+            'id' => $gId,
+            'name' => 'Punkte',
+            'part_ids' => [$p1->id, $p2->id],
+            'direct_entry_definition_ids' => [$lf1->id, $lf2->id],
+        ]],
+    ])->assertOk()
+        ->assertJsonPath('data.exclude_unassigned_from_grade', true)
+        ->assertJsonPath('data.grading_level_weights.0.group_id', $gId)
+        ->assertJsonPath('grading_parts.0.is_direct_grading', true)
+        ->assertJsonPath('grading_parts.0.grading_group_id', $gId)
+        ->assertJsonPath('grading_parts.0.allowed_entry_types', 'points')
+        ->assertJsonPath('grading_parts.0.name', 'Mündlich')
+        ->assertJsonPath('grading_parts.1.name', 'Mündlich (2)')
+        ->assertJsonMissingPath('data.grading_part_groups.0.weights');
+
+    $response->assertJsonMissingPath('data.grading_part_groups.0.direct_entry_definition_ids');
+    expect($response->json('grading_parts'))->toHaveCount(2)
+        ->and($response->json('entry_definitions'))->toHaveCount(2)
+        ->and($response->json('data.grading_part_groups.0.part_ids'))->toEqualCanonicalizing($response->json('data.grading_part_groups.0.part_ids'));
+
+    $newPartIds = collect($response->json('grading_parts'))->pluck('id')->map(fn (mixed $id): int => (int) $id)->all();
+    expect($response->json('data.grading_part_groups.0.part_ids'))->toEqualCanonicalizing([$p1->id, $p2->id, ...$newPartIds])
+        ->and($response->json('entry_definitions.0.id'))->toBe($lf1->id)
+        ->and($response->json('entry_definitions.0.teaching_entry_grading_part_id'))->toBe($newPartIds[0])
+        ->and($response->json('entry_definitions.1.id'))->toBe($lf2->id)
+        ->and($response->json('entry_definitions.1.teaching_entry_grading_part_id'))->toBe($newPartIds[1]);
+
+    $freshArea = $area->fresh();
+    expect($freshArea->grading_level_weights)->toEqual($weightsBefore)
+        ->and($freshArea->exclude_unassigned_from_grade)->toBeTrue()
+        ->and($lf1->fresh()->teaching_entry_grading_part_id)->toBe($newPartIds[0])
+        ->and($lf2->fresh()->teaching_entry_grading_part_id)->toBe($newPartIds[1])
+        ->and($unselected->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($rootPart->fresh()->grading_group_id)->toBeNull()
+        ->and($p1->fresh()->grading_group_id)->toBe($gId)
+        ->and($p2->fresh()->grading_group_id)->toBe($gId);
+});
+
+test('counts selected entries toward minimum direct children when forming groups', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Mindestgröße mit LF');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $existing = TeachingEntryGradingPart::factory()->create($attributes);
+    $existing->update(['name' => 'Bestandsteil']);
+    $lf1 = groupTypeEntryFor($existing, 'points', ['teaching_entry_grading_part_id' => null]);
+    $lf2 = groupTypeEntryFor($existing, 'points', ['teaching_entry_grading_part_id' => null]);
+    $lf3 = groupTypeEntryFor($existing, 'grades', ['teaching_entry_grading_part_id' => null]);
+
+    $gPoints = '18b12f8d-a9a2-4c09-bca4-000000000911';
+    $gMixedParts = '18b12f8d-a9a2-4c09-bca4-000000000912';
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$area->id}", [
+            'name' => $area->name,
+            'grading_part_groups' => [
+                ['id' => $gPoints, 'name' => 'Nur aus LF', 'part_ids' => [], 'direct_entry_definition_ids' => [$lf1->id, $lf2->id]],
+                ['id' => $gMixedParts, 'name' => 'Teil plus LF', 'part_ids' => [$existing->id], 'direct_entry_definition_ids' => [$lf3->id]],
+            ],
+        ])->assertOk()
+        ->assertJsonPath('data.exclude_unassigned_from_grade', true)
+        ->assertJsonCount(2, 'data.grading_part_groups')
+        ->assertJsonCount(3, 'grading_parts')
+        ->assertJsonCount(3, 'entry_definitions');
+
+    expect($lf1->fresh()->teaching_entry_grading_part_id)->not->toBeNull()
+        ->and($lf2->fresh()->teaching_entry_grading_part_id)->not->toBeNull()
+        ->and($lf1->fresh()->teaching_entry_grading_part_id)->not->toBe($lf2->fresh()->teaching_entry_grading_part_id)
+        ->and($lf1->fresh()->teaching_entry_grading_part_id)->not->toBe($lf3->fresh()->teaching_entry_grading_part_id)
+        ->and($existing->fresh()->grading_group_id)->toBe($gMixedParts);
+
+    $lf1PartId = $lf1->fresh()->teaching_entry_grading_part_id;
+    $lf2PartId = $lf2->fresh()->teaching_entry_grading_part_id;
+    $lf3PartId = $lf3->fresh()->teaching_entry_grading_part_id;
+    expect(TeachingEntryGradingPart::query()->whereKey($lf1PartId)->value('grading_group_id'))->toBe($gPoints)
+        ->and(TeachingEntryGradingPart::query()->whereKey($lf2PartId)->value('grading_group_id'))->toBe($gPoints)
+        ->and(TeachingEntryGradingPart::query()->whereKey($lf3PartId)->value('grading_group_id'))->toBe($gMixedParts)
+        ->and(TeachingEntryGradingPart::query()->findOrFail($lf3PartId)->is_direct_grading)->toBeTrue();
+});
+
+test('rejects selected entries of wrong group type with 422 and rolls back parts and links', function (bool $existingGroup) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Typkonflikt LF');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000921';
+    $p1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $p2 = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p1, 'points');
+    groupTypeEntryFor($p2, 'points');
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    if ($existingGroup) {
+        $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]]])->assertOk();
+    }
+    $pointsLf = groupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null]);
+    $gradesLf = groupTypeEntryFor($p1, 'grades', ['teaching_entry_grading_part_id' => null]);
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($part) => $part->getRawOriginal())->all();
+    $groupsBefore = $area->fresh()->grading_part_groups;
+
+    $this->putJson($url, [
+        'name' => 'Soll zurückgerollt werden',
+        'grading_part_groups' => [[
+            'id' => $gId,
+            'name' => 'Gruppe',
+            'part_ids' => $existingGroup ? [$p1->id, $p2->id] : [],
+            'direct_entry_definition_ids' => $existingGroup ? [$gradesLf->id] : [$pointsLf->id, $gradesLf->id],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()->map(fn ($part) => $part->getRawOriginal())->all())->toEqual($partsBefore)
+        ->and($area->fresh()->grading_part_groups)->toEqual($groupsBefore)
+        ->and($area->fresh()->name)->toBe('Typkonflikt LF')
+        ->and($area->fresh()->exclude_unassigned_from_grade)->toBeFalse()
+        ->and($pointsLf->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($gradesLf->fresh()->teaching_entry_grading_part_id)->toBeNull();
+})->with(['existing points group with grades lf' => true, 'new group with two mixed lfs' => false]);
+
+test('rejects already assigned or out-of-scope selected entries with 422 and without creating parts', function (string $case) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Scope LF');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000931';
+    $p1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $p2 = TeachingEntryGradingPart::factory()->create($attributes);
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [['id' => $gId, 'name' => 'Basis', 'part_ids' => [$p1->id, $p2->id]]]])->assertOk();
+
+    $template = TeachingEntryGradingPart::factory()->create($attributes);
+    $entryId = match ($case) {
+        'already assigned' => groupTypeEntryFor($p1, 'points')->id,
+        'non grading' => groupTypeEntryFor($template, 'grades', ['category' => 'Verhalten'])->id,
+        'other area' => groupTypeEntryFor(TeachingEntryGradingPart::factory()->create([
+            ...$attributes, 'teaching_entry_area_id' => teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Anderer')->id,
+        ]), 'points')->id,
+        'other owner' => groupTypeEntryFor(TeachingEntryGradingPart::factory()->create([
+            ...$attributes, 'user_id' => $this->otherTeacher->id, 'teaching_entry_area_id' => teachingEntryAreaFor($this->otherTeacher, $this->schoolyear, 'Fremd')->id,
+        ]), 'points')->id,
+        default => 99999999,
+    };
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count();
+    $groupsBefore = $area->fresh()->grading_part_groups;
+
+    $this->putJson($url, [
+        'name' => $area->name,
+        'grading_part_groups' => [[
+            'id' => $gId,
+            'name' => 'Basis',
+            'part_ids' => [$p1->id, $p2->id],
+            'direct_entry_definition_ids' => [$entryId],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups.0.direct_entry_definition_ids.0');
+
+    expect(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count())->toBe($partsBefore)
+        ->and($area->fresh()->grading_part_groups)->toEqual($groupsBefore);
+})->with(['already assigned', 'non grading', 'other area', 'other owner', 'unknown id']);
+
+test('rejects duplicate selected entry ids with 422 and no partial state', function (bool $withinGroup) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Doppelte LF');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $lf = groupTypeEntryFor(TeachingEntryGradingPart::factory()->create($attributes), 'points', ['teaching_entry_grading_part_id' => null]);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000941';
+    $g2 = '18b12f8d-a9a2-4c09-bca4-000000000942';
+    $groups = $withinGroup
+        ? [['id' => $g1, 'name' => 'Eins', 'part_ids' => [], 'direct_entry_definition_ids' => [$lf->id, $lf->id]]]
+        : [
+            ['id' => $g1, 'name' => 'Eins', 'part_ids' => [], 'direct_entry_definition_ids' => [$lf->id]],
+            ['id' => $g2, 'name' => 'Zwei', 'part_ids' => [], 'direct_entry_definition_ids' => [$lf->id]],
+        ];
+
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count();
+    $response = $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$area->id}", ['name' => $area->name, 'grading_part_groups' => $groups])
+        ->assertUnprocessable();
+
+    expect($response->json('errors'))->not->toBeEmpty()
+        ->and(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count())->toBe($partsBefore)
+        ->and($area->fresh()->grading_part_groups)->toBeNull()
+        ->and($lf->fresh()->teaching_entry_grading_part_id)->toBeNull();
+})->with(['within group' => true, 'across groups' => false]);
+
+test('rechecks entry availability under the area lock and rolls back on concurrent assignment race', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Race LF');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000951';
+    $p1 = TeachingEntryGradingPart::factory()->create($attributes);
+    $p2 = TeachingEntryGradingPart::factory()->create($attributes);
+    $otherPart = TeachingEntryGradingPart::factory()->create($attributes);
+    groupTypeEntryFor($p1, 'points');
+    groupTypeEntryFor($p2, 'points');
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [['id' => $gId, 'name' => 'Punkte', 'part_ids' => [$p1->id, $p2->id]]]])->assertOk();
+
+    $lf = groupTypeEntryFor($p1, 'points', ['teaching_entry_grading_part_id' => null]);
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count();
+    $groupsBefore = $area->fresh()->grading_part_groups;
+    $raced = false;
+
+    DB::listen(function ($query) use (&$raced, $lf, $otherPart): void {
+        if ($raced || ! str_contains($query->sql, 'teaching_entry_areas') || ! str_contains(strtolower($query->sql), 'for update')) {
+            return;
+        }
+        $raced = true;
+        $lf->update(['teaching_entry_grading_part_id' => $otherPart->id]);
+    });
+
+    $this->putJson($url, [
+        'name' => $area->name,
+        'grading_part_groups' => [[
+            'id' => $gId,
+            'name' => 'Punkte',
+            'part_ids' => [$p1->id, $p2->id],
+            'direct_entry_definition_ids' => [$lf->id],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect($raced)->toBeTrue()
+        ->and(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count())->toBe($partsBefore)
+        ->and($area->fresh()->grading_part_groups)->toEqual($groupsBefore)
+        ->and($lf->fresh()->teaching_entry_grading_part_id)->toBeNull();
+});
+
+test('rejects direct entry addition as third sibling in a valid adjustment group with 422 and rolls back parts and links', function (string $mode, string $baseType) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Anpassung unverändert');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $basePart = TeachingEntryGradingPart::factory()->create([
+        ...$attributes,
+        'allowed_entry_types' => 'all',
+        'points_assessment_mode' => $mode === 'sign_points' ? 'sum_percent' : 'individual',
+    ]);
+    $adjustmentPart = TeachingEntryGradingPart::factory()->create([...$attributes, 'points_assessment_mode' => $mode]);
+    groupTypeEntryFor($basePart, $baseType);
+    groupTypeEntryFor($adjustmentPart, 'signs');
+
+    $gId = '18b12f8d-a9a2-4c09-bca4-000000000961';
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->putJson($url, [
+        'name' => $area->name,
+        'grading_part_groups' => [['id' => $gId, 'name' => 'Basis mit Anpassung', 'part_ids' => [$basePart->id, $adjustmentPart->id]]],
+    ])->assertOk();
+
+    $lf = groupTypeEntryFor($basePart, $baseType, ['teaching_entry_grading_part_id' => null]);
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count();
+    $groupsBefore = $area->fresh()->grading_part_groups;
+
+    $this->putJson($url, [
+        'name' => $area->name,
+        'grading_part_groups' => [[
+            'id' => $gId,
+            'name' => 'Basis mit Anpassung',
+            'part_ids' => [$basePart->id, $adjustmentPart->id],
+            'direct_entry_definition_ids' => [$lf->id],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('grading_part_groups');
+
+    expect(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->count())->toBe($partsBefore)
+        ->and($lf->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($area->fresh()->grading_part_groups)->toEqual($groupsBefore)
+        ->and($area->fresh()->exclude_unassigned_from_grade)->toBeFalse()
+        ->and($basePart->fresh()->grading_group_id)->toBe($gId)
+        ->and($adjustmentPart->fresh()->grading_group_id)->toBe($gId)
+        ->and($adjustmentPart->fresh()->points_assessment_mode)->toBe($mode)
+        ->and($basePart->fresh()->entryDefinitions()->count())->toBe(1)
+        ->and($adjustmentPart->fresh()->entryDefinitions()->count())->toBe(1);
+})->with([
+    'points adjustment with matching points lf' => ['sign_points', 'points'],
+    'grade adjustment with matching grades lf' => ['sign_adjust', 'grades'],
+]);
+
+test('stores optional group calculation_type metadata, preserves it when omitted and rejects invalid values', function (mixed $invalidValue) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Berechnungsart');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $parts = TeachingEntryGradingPart::factory()->count(4)->create($attributes);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000a01';
+    $g2 = '18b12f8d-a9a2-4c09-bca4-000000000a02';
+    $groups = fn (): array => [
+        ['id' => $g1, 'name' => 'Erste', 'part_ids' => [$parts[0]->id, $parts[1]->id]],
+        ['id' => $g2, 'name' => 'Zweite', 'part_ids' => [$parts[2]->id, $parts[3]->id]],
+    ];
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $groups()])
+        ->assertOk()
+        ->assertJsonMissingPath('data.grading_part_groups.0.calculation_type')
+        ->assertJsonMissingPath('data.grading_part_groups.1.calculation_type');
+    expect($area->fresh()->grading_part_groups[0])->not->toHaveKey('calculation_type');
+
+    $custom = $groups();
+    $custom[0]['calculation_type'] = 'custom';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $custom])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'custom')
+        ->assertJsonMissingPath('data.grading_part_groups.1.calculation_type');
+    expect($area->fresh()->grading_part_groups[0]['calculation_type'])->toBe('custom');
+
+    $renamedOther = $groups();
+    $renamedOther[1]['name'] = 'Zweite umbenannt';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $renamedOther])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'custom')
+        ->assertJsonPath('data.grading_part_groups.1.name', 'Zweite umbenannt')
+        ->assertJsonMissingPath('data.grading_part_groups.1.calculation_type');
+    expect($area->fresh()->grading_part_groups[0]['calculation_type'])->toBe('custom');
+
+    $preset = $groups();
+    $preset[0]['calculation_type'] = 'preset';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $preset])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'preset');
+    expect($area->fresh()->grading_part_groups[0]['calculation_type'])->toBe('preset');
+
+    $invalid = $groups();
+    $invalid[0]['calculation_type'] = $invalidValue;
+    $before = $area->fresh();
+    $this->putJson($url, ['name' => 'Darf nicht gespeichert werden', 'grading_part_groups' => $invalid])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('grading_part_groups.0.calculation_type');
+
+    expect($area->fresh()->name)->toBe($before->name)
+        ->and($area->fresh()->grading_part_groups)->toEqual($before->grading_part_groups)
+        ->and($parts[0]->fresh()->grading_group_id)->toBe($g1);
+})->with([
+    'unknown value' => ['other'],
+    'null' => [null],
+]);
+
+test('stores optional preset_pass_threshold and preserves it across omitted updates and mode changes', function (string $threshold) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Positivgrenze');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $parts = TeachingEntryGradingPart::factory()->count(4)->create($attributes);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000b01';
+    $g2 = '18b12f8d-a9a2-4c09-bca4-000000000b02';
+    $groups = fn (): array => [
+        ['id' => $g1, 'name' => 'Erste', 'part_ids' => [$parts[0]->id, $parts[1]->id]],
+        ['id' => $g2, 'name' => 'Zweite', 'part_ids' => [$parts[2]->id, $parts[3]->id]],
+    ];
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $groups()])
+        ->assertOk()
+        ->assertJsonMissingPath('data.grading_part_groups.0.preset_pass_threshold')
+        ->assertJsonMissingPath('data.grading_part_groups.1.preset_pass_threshold');
+    expect($area->fresh()->grading_part_groups[0])->not->toHaveKey('preset_pass_threshold');
+
+    $selected = $groups();
+    $selected[0]['calculation_type'] = 'preset';
+    $selected[0]['preset_pass_threshold'] = $threshold;
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $selected])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', $threshold)
+        ->assertJsonMissingPath('data.grading_part_groups.1.preset_pass_threshold');
+    expect($area->fresh()->grading_part_groups[0]['preset_pass_threshold'])->toBe($threshold);
+    $this->getJson('/api/admin/teaching/entry_areas')
+        ->assertOk()
+        ->assertJsonPath('data.0.grading_part_groups.0.preset_pass_threshold', $threshold);
+
+    $custom = $groups();
+    $custom[0]['calculation_type'] = 'custom';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $custom])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'custom')
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', $threshold)
+        ->assertJsonMissingPath('data.grading_part_groups.1.preset_pass_threshold');
+    expect($area->fresh()->grading_part_groups[0]['preset_pass_threshold'])->toBe($threshold);
+
+    $backToPreset = $groups();
+    $backToPreset[0]['calculation_type'] = 'preset';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $backToPreset])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'preset')
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', $threshold);
+    expect($area->fresh()->grading_part_groups[0]['preset_pass_threshold'])->toBe($threshold);
+
+    $changed = $backToPreset;
+    $changed[0]['preset_pass_threshold'] = $threshold === 'at_50' ? 'over_50' : 'at_50';
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => $changed])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', $changed[0]['preset_pass_threshold']);
+    expect($area->fresh()->grading_part_groups[0]['preset_pass_threshold'])->toBe($changed[0]['preset_pass_threshold']);
+})->with([
+    'at 50' => ['at_50'],
+    'over 50' => ['over_50'],
+]);
+
+test('rejects invalid preset_pass_threshold values with 422 and leaves stored groups unchanged', function (mixed $invalidValue) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Ungültige Positivgrenze');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $parts = TeachingEntryGradingPart::factory()->count(2)->create($attributes);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000b11';
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+    $validGroup = [
+        'id' => $g1,
+        'name' => 'Basis',
+        'part_ids' => [$parts[0]->id, $parts[1]->id],
+        'calculation_type' => 'preset',
+        'preset_pass_threshold' => 'over_50',
+    ];
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [$validGroup]])->assertOk();
+    $before = $area->fresh();
+
+    $invalidGroup = [...$validGroup, 'name' => 'Verändert', 'preset_pass_threshold' => $invalidValue];
+    $this->putJson($url, ['name' => 'Darf nicht gespeichert werden', 'grading_part_groups' => [$invalidGroup]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('grading_part_groups.0.preset_pass_threshold');
+
+    expect($area->fresh()->name)->toBe($before->name)
+        ->and($area->fresh()->grading_part_groups)->toEqual($before->grading_part_groups)
+        ->and($area->fresh()->grading_part_groups[0]['preset_pass_threshold'])->toBe('over_50')
+        ->and($parts[0]->fresh()->grading_group_id)->toBe($g1);
+})->with([
+    'null' => [null],
+    'unknown value' => ['at_60'],
+    'numeric value' => [50],
+    'array value' => [['at_50']],
+]);
+
+test('stores valid custom_grade_thresholds as JSON numbers and preserves them when omitted or modes change', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $emptyIndex = $this->getJson('/api/admin/teaching/entry_areas')->assertOk()->assertJsonPath('data', []);
+    expect(is_array($emptyIndex->json('meta')))->toBeTrue();
+
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Notenschwellen');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $parts = TeachingEntryGradingPart::factory()->count(2)->create($attributes);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000b21';
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $baseGroup = ['id' => $g1, 'name' => 'Eigen', 'part_ids' => [$parts[0]->id, $parts[1]->id]];
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [[...$baseGroup, 'calculation_type' => 'custom']]])
+        ->assertOk()
+        ->assertJsonMissingPath('data.grading_part_groups.0.custom_grade_thresholds')
+        ->assertJsonMissingPath('data.grading_part_groups.0.preset_pass_threshold');
+    expect($area->fresh()->grading_part_groups[0])->not->toHaveKey('custom_grade_thresholds');
+    $this->getJson('/api/admin/teaching/entry_areas')
+        ->assertOk()
+        ->assertJsonPath('data.0.grading_part_groups.0.calculation_type', 'custom')
+        ->assertJsonMissingPath('data.0.grading_part_groups.0.custom_grade_thresholds')
+        ->assertJsonMissingPath('data.0.grading_part_groups.0.preset_pass_threshold');
+
+    $thresholds = ['1' => 92.5, '2' => 81.25, '3' => 64, '4' => 50.5];
+    $validGroup = [...$baseGroup, 'calculation_type' => 'custom', 'preset_pass_threshold' => 'over_50', 'custom_grade_thresholds' => $thresholds];
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [$validGroup]])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds.1', 92.5)
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds.2', 81.25)
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds.3', 64)
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds.4', 50.5);
+
+    $savedThresholds = $area->fresh()->grading_part_groups[0]['custom_grade_thresholds'];
+    expect($savedThresholds)->toEqual($thresholds)->toHaveCount(4)
+        ->and(array_is_list($savedThresholds))->toBeFalse()
+        ->and(array_map('strval', array_keys($savedThresholds)))->toBe(['1', '2', '3', '4']);
+    foreach ($savedThresholds as $value) {
+        expect(is_int($value) || is_float($value))->toBeTrue();
+    }
+    $this->getJson('/api/admin/teaching/entry_areas')
+        ->assertOk()
+        ->assertJsonPath('data.0.grading_part_groups.0.custom_grade_thresholds', $thresholds)
+        ->assertJsonPath('data.0.grading_part_groups.0.part_ids', [$parts[0]->id, $parts[1]->id]);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [[...$baseGroup, 'calculation_type' => 'preset']]])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'preset')
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', 'over_50')
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds', $thresholds);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [[...$baseGroup, 'name' => 'Eigen umbenannt']]])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.name', 'Eigen umbenannt')
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'preset')
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', 'over_50')
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds', $thresholds);
+
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [[...$baseGroup, 'calculation_type' => 'custom']]])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.calculation_type', 'custom')
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds', $thresholds)
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', 'over_50');
+    expect($area->fresh()->grading_part_groups[0]['custom_grade_thresholds'])->toEqual($thresholds);
+
+    $boundaryThresholds = ['1' => 100, '2' => 80, '3' => 60, '4' => 0.5];
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [[...$baseGroup, 'custom_grade_thresholds' => $boundaryThresholds]]])
+        ->assertOk()
+        ->assertJsonPath('data.grading_part_groups.0.custom_grade_thresholds', $boundaryThresholds)
+        ->assertJsonPath('data.grading_part_groups.0.preset_pass_threshold', 'over_50');
+    expect($area->fresh()->grading_part_groups[0]['custom_grade_thresholds'])->toEqual($boundaryThresholds);
+});
+
+test('rejects invalid custom_grade_thresholds with 422 and leaves stored groups unchanged', function (mixed $invalidThresholds) {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Ungültige Notenschwellen');
+    $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $area->id];
+    $parts = TeachingEntryGradingPart::factory()->count(2)->create($attributes);
+    $g1 = '18b12f8d-a9a2-4c09-bca4-000000000b31';
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+    $validGroup = [
+        'id' => $g1,
+        'name' => 'Eigen',
+        'part_ids' => [$parts[0]->id, $parts[1]->id],
+        'calculation_type' => 'custom',
+        'preset_pass_threshold' => 'over_50',
+        'custom_grade_thresholds' => ['1' => 90, '2' => 80, '3' => 70, '4' => 60],
+    ];
+    $this->putJson($url, ['name' => $area->name, 'grading_part_groups' => [$validGroup]])->assertOk();
+    $before = $area->fresh();
+
+    $invalidGroup = [...$validGroup, 'name' => 'Verändert', 'custom_grade_thresholds' => $invalidThresholds];
+    $this->putJson($url, ['name' => 'Darf nicht gespeichert werden', 'grading_part_groups' => [$invalidGroup]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('grading_part_groups.0.custom_grade_thresholds');
+
+    expect($area->fresh()->name)->toBe($before->name)
+        ->and($area->fresh()->grading_part_groups)->toEqual($before->grading_part_groups)
+        ->and($area->fresh()->grading_part_groups[0]['custom_grade_thresholds'])->toEqual($validGroup['custom_grade_thresholds'])
+        ->and($parts[0]->fresh()->grading_group_id)->toBe($g1);
+})->with([
+    'null' => [null],
+    'missing grade 4' => [['1' => 90, '2' => 80, '3' => 70]],
+    'extra key for grade 5' => [['1' => 90, '2' => 80, '3' => 70, '4' => 60, '5' => 50]],
+    'wrong key set' => [['1' => 90, '2' => 80, '3' => 70, '5' => 60]],
+    'plain list without exact keys' => [[90, 80, 70, 60]],
+    'empty array' => [[]],
+    'scalar string' => ['90'],
+    'equal thresholds for grades 1 and 2' => [['1' => 80, '2' => 80, '3' => 70, '4' => 60]],
+    'equal thresholds for grades 3 and 4' => [['1' => 90, '2' => 80, '3' => 70, '4' => 70]],
+    'overlapping or inverted span' => [['1' => 90, '2' => 70, '3' => 80, '4' => 60]],
+    'note 1 above 100' => [['1' => 100.1, '2' => 80, '3' => 70, '4' => 60]],
+    'note 4 at zero' => [['1' => 90, '2' => 80, '3' => 70, '4' => 0]],
+    'note 4 negative' => [['1' => 90, '2' => 80, '3' => 70, '4' => -5]],
+    'non numeric value' => [['1' => 90, '2' => 'hoch', '3' => 70, '4' => 60]],
+    'boolean value' => [['1' => 90, '2' => true, '3' => 70, '4' => 60]],
+    'infinite numeric value' => [['1' => '1e999', '2' => 80, '3' => 70, '4' => 60]],
+]);

@@ -69,16 +69,17 @@ describe('admin routes', () => {
         expect(resolvedRoute.matched[0].props.default).toEqual(props)
     })
 
-    it('opens Multiple Choice under teaching tools with teaching access', () => {
-        const resolvedRoute = router.resolve('/admin/teaching-tools/multiple-choice')
+    it.each([
+        '/admin/teaching-tools',
+        '/admin/teaching-tools/multiple-choice',
+    ])('protects %s with teaching access', (path) => {
+        const resolvedRoute = router.resolve(path)
 
         expect(resolvedRoute.matched).toHaveLength(1)
         expect(resolveAdminRouteAccess(resolvedRoute.path)).toEqual({ public: false, capability: 'teaching' })
-        expect(routes.find((route) => route.path === '/admin/teaching-tools')?.redirect)
-            .toBe('/admin/teaching-tools/multiple-choice')
     })
 
-    it('redirects the former simulator address to the teaching tools entry', () => {
+    it('redirects the former simulator address to Multiple Choice', () => {
         const path = '/admin/teaching-tools/simulator'
 
         expect(router.resolve(path).matched[0].redirect).toBe('/admin/teaching-tools/multiple-choice')

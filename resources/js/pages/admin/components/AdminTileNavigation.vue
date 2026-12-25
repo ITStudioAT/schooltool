@@ -106,7 +106,7 @@ const layout = [
     {
         title: 'Unterricht und Lernen',
         color: 'admin-tile-panel--blue',
-        destinations: ['/admin/teaching', '/admin/teaching-tools/multiple-choice', '/admin/nachhilfe', '/admin/aba', '/admin/spiele', teachingPreviewTarget],
+        destinations: ['/admin/teaching', '/admin/teaching-tools', '/admin/nachhilfe', '/admin/aba', '/admin/spiele', teachingPreviewTarget],
     },
     {
         title: 'Schulbetrieb',

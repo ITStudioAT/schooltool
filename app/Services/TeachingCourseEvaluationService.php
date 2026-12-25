@@ -13,6 +13,7 @@ use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Support\TeachingSignAdjustment;
 use Brick\Math\BigRational;
+use Brick\Math\Exception\NumberFormatException;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
 
@@ -219,6 +220,16 @@ class TeachingCourseEvaluationService
                 $children['part:'.$part->id] = $report['result_exact'] !== null ? BigRational::of($report['result_exact']) : null;
                 if ($this->isEmptyOptionalPart($report)) {
                     $omitted['part:'.$part->id] = true;
+                }
+            }
+            if ($context !== 'root') {
+                $currentGroup = collect($groups)->firstWhere('id', $context);
+                $pointRule = is_array($currentGroup) ? $this->activePointGroupRule($currentGroup) : null;
+                if ($pointRule !== null) {
+                    $subtreeParts = $this->groupSubtreeParts($context, $groups, $parts);
+                    if ($this->isPurePointSubtree($subtreeParts, $reports, $byId)) {
+                        return $this->resolvePointGroup($context, $pointRule, $subtreeParts, $reports, $byId, $groupReports, $emptyOptionalGroups);
+                    }
                 }
             }
             if ($children !== [] && count($omitted) === count($children)) {
@@ -699,6 +710,272 @@ class TeachingCourseEvaluationService
     {
         return ! $part['config']['is_required']
             && collect($part['types'])->every(fn (array $type): bool => $type['entries'] === []);
+    }
+
+    /**
+     * @param  array<string, mixed>  $group
+     * @return array{type: string, thresholds: array<int, int|float|string>, preset_pass_threshold?: string, custom_grade_thresholds?: array<string, float>}|null
+     */
+    private function activePointGroupRule(array $group): ?array
+    {
+        $type = $group['calculation_type'] ?? 'preset';
+        if ($type === 'preset') {
+            $preset = $group['preset_pass_threshold'] ?? null;
+            if (! in_array($preset, ['at_50', 'over_50'], true)) {
+                return null;
+            }
+
+            return [
+                'type' => 'preset',
+                'preset_pass_threshold' => $preset,
+                'thresholds' => [1 => '87.5', 2 => '75', 3 => '62.5', 4 => '50'],
+            ];
+        }
+        if ($type !== 'custom') {
+            return null;
+        }
+        $thresholds = $group['custom_grade_thresholds'] ?? null;
+        if (! is_array($thresholds)) {
+            return null;
+        }
+        $keys = array_map(fn (int|string $key): string => (string) $key, array_keys($thresholds));
+        sort($keys, SORT_STRING);
+        if ($keys !== ['1', '2', '3', '4']) {
+            return null;
+        }
+        $parsed = [];
+        foreach ([1, 2, 3, 4] as $grade) {
+            $parsed[$grade] = $this->groupBigRational($thresholds[$grade] ?? null);
+            if ($parsed[$grade] === null) {
+                return null;
+            }
+        }
+        [$first, $second, $third, $fourth] = [$parsed[1], $parsed[2], $parsed[3], $parsed[4]];
+        if ($first->compareTo(100) > 0 || $first->compareTo($second) <= 0
+            || $second->compareTo($third) <= 0 || $third->compareTo($fourth) <= 0 || $fourth->compareTo(0) <= 0) {
+            return null;
+        }
+
+        return [
+            'type' => 'custom',
+            'custom_grade_thresholds' => [
+                '1' => (float) $thresholds['1'],
+                '2' => (float) $thresholds['2'],
+                '3' => (float) $thresholds['3'],
+                '4' => (float) $thresholds['4'],
+            ],
+            'thresholds' => [1 => $thresholds['1'], 2 => $thresholds['2'], 3 => $thresholds['3'], 4 => $thresholds['4']],
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $groups
+     * @param  Collection<int, TeachingEntryGradingPart>  $parts
+     * @return list<TeachingEntryGradingPart>
+     */
+    private function groupSubtreeParts(string $context, array $groups, Collection $parts): array
+    {
+        $visitedGroups = [];
+        $seenParts = [];
+        $result = [];
+        $stack = [$context];
+        while ($stack !== []) {
+            $current = array_pop($stack);
+            if (isset($visitedGroups[$current])) {
+                continue;
+            }
+            $visitedGroups[$current] = true;
+            foreach ($parts as $part) {
+                if (($part->grading_group_id ?? 'root') === $current && ! isset($seenParts[$part->id])) {
+                    $seenParts[$part->id] = true;
+                    $result[$part->id] = $part;
+                }
+            }
+            foreach ($groups as $group) {
+                $childId = $group['id'] ?? null;
+                if (is_string($childId) && ($group['parent_group_id'] ?? 'root') === $current && ! isset($visitedGroups[$childId])) {
+                    $stack[] = $childId;
+                }
+            }
+        }
+        ksort($result, SORT_NUMERIC);
+
+        return array_values($result);
+    }
+
+    /**
+     * @param  list<TeachingEntryGradingPart>  $subtreeParts
+     * @param  list<array<string, mixed>>  $reports
+     * @param  array<int, int>  $byId
+     */
+    private function isPurePointSubtree(array $subtreeParts, array $reports, array $byId): bool
+    {
+        $hasPointType = false;
+        foreach ($subtreeParts as $part) {
+            if (in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true) || ! isset($byId[$part->id])) {
+                return false;
+            }
+            foreach ($reports[$byId[$part->id]]['types'] as $type) {
+                if (($type['config']['properties_mode'] ?? null) !== 'points') {
+                    return false;
+                }
+                $hasPointType = true;
+            }
+        }
+
+        return $hasPointType;
+    }
+
+    /**
+     * @param  array<string, mixed>  $rule
+     * @param  list<TeachingEntryGradingPart>  $subtreeParts
+     * @param  list<array<string, mixed>>  $reports
+     * @param  array<int, int>  $byId
+     * @param  array<string, array<string, mixed>>  $groupReports
+     * @param  array<string, bool>  $emptyOptionalGroups
+     */
+    private function resolvePointGroup(string $context, array $rule, array $subtreeParts, array $reports, array $byId, array &$groupReports, array &$emptyOptionalGroups): ?BigRational
+    {
+        $sum = $this->number(0);
+        $maximum = $this->number(0);
+        $includedCount = 0;
+        $invalidValue = false;
+        $invalidMaximum = false;
+        $missingRequired = false;
+        foreach ($subtreeParts as $part) {
+            $partReport = $reports[$byId[$part->id]];
+            $partIncluded = 0;
+            foreach ($partReport['types'] as $type) {
+                $maximumPoints = $type['config']['maximum_points'] ?? null;
+                foreach ($type['entries'] as $row) {
+                    $status = $row['status'] ?? null;
+                    $rawValue = $row['raw_value'] ?? null;
+                    if ($status === 'ignored' && ! is_numeric($rawValue)) {
+                        continue;
+                    }
+                    $maximumValue = $this->groupBigRational($maximumPoints);
+                    if ($maximumValue === null || $maximumValue->compareTo(0) <= 0) {
+                        $invalidMaximum = true;
+
+                        continue;
+                    }
+                    $raw = $this->groupBigRational($rawValue);
+                    if ($raw === null || $status !== 'included' || $raw->compareTo(0) < 0 || $raw->compareTo($maximumValue) > 0) {
+                        $invalidValue = true;
+
+                        continue;
+                    }
+                    $partIncluded++;
+                    $includedCount++;
+                    $sum = $sum->plus($raw);
+                    $maximum = $maximum->plus($maximumValue);
+                }
+            }
+            if ($part->is_required && $partIncluded === 0) {
+                $missingRequired = true;
+            }
+        }
+
+        $trace = [
+            'method' => 'group_points_sum',
+            'rule_label' => 'Punktesumme der Gruppe ohne interne Gewichtung: erzielte Rohpunkte geteilt durch die Höchstpunkte der einbezogenen Bewertungen (Maximum je erfasster Wiederholung).',
+            'calculation_type' => $rule['type'],
+            'sum' => $sum->toFloat(),
+            'sum_exact' => (string) $sum,
+            'maximum' => $maximum->toFloat(),
+            'maximum_exact' => (string) $maximum,
+            'count' => $includedCount,
+        ];
+        if ($rule['type'] === 'custom') {
+            $trace['custom_grade_thresholds'] = $rule['custom_grade_thresholds'];
+        } else {
+            $trace['preset_pass_threshold'] = $rule['preset_pass_threshold'];
+        }
+
+        $issues = [];
+        if ($invalidValue) {
+            $issues[] = $this->issue('group_points_invalid_value', 'Mindestens ein Punktwert im Teilbaum der Gruppe ist nicht gültig auswertbar.');
+        }
+        if ($invalidMaximum) {
+            $issues[] = $this->issue('group_points_invalid_maximum', 'Für mindestens eine Bewertung im Teilbaum der Gruppe fehlt eine gültige Höchstpunktzahl.');
+        }
+        if ($missingRequired) {
+            $issues[] = $this->issue('group_points_required_part_missing', 'Ein verpflichtender Benotungsteil im Teilbaum der Gruppe hat keine verwertbare Bewertung.');
+        }
+
+        if ($issues !== []) {
+            $trace['percentage'] = null;
+            $groupReports[$context] = ['id' => $context, 'result' => null, 'result_exact' => null, 'status' => 'incomplete', 'trace' => $trace, 'issues' => $issues];
+
+            return null;
+        }
+        if ($includedCount === 0 || $maximum->compareTo(0) <= 0) {
+            $trace['percentage'] = null;
+            $emptyOptionalGroups[$context] = true;
+            $groupReports[$context] = ['id' => $context, 'result' => null, 'result_exact' => null, 'status' => 'empty', 'trace' => $trace, 'issues' => []];
+
+            return null;
+        }
+
+        $ratio = $sum->dividedBy($maximum);
+        $trace['percentage'] = $ratio->multipliedBy(100)->toFloat();
+        $trace['percentage_exact'] = (string) $ratio->multipliedBy(100);
+        $result = $this->pointGroupGrade($sum, $maximum, $rule);
+        $groupReports[$context] = ['id' => $context, 'result' => $result->toFloat(), 'result_exact' => (string) $result, 'status' => 'complete', 'trace' => $trace, 'issues' => []];
+
+        return $result;
+    }
+
+    /** @param  array<string, mixed>  $rule */
+    private function pointGroupGrade(BigRational $sum, BigRational $maximum, array $rule): BigRational
+    {
+        $percentagePoints = $sum->multipliedBy(100);
+        $strictFourth = ($rule['preset_pass_threshold'] ?? null) === 'over_50';
+        foreach ([1, 2, 3, 4] as $grade) {
+            $threshold = $this->groupBigRational($rule['thresholds'][$grade] ?? null)?->multipliedBy($maximum);
+            if ($threshold === null) {
+                continue;
+            }
+            $comparison = $percentagePoints->compareTo($threshold);
+            $reached = $grade === 4 && $strictFourth ? $comparison > 0 : $comparison >= 0;
+            if ($reached) {
+                return BigRational::of($grade);
+            }
+        }
+
+        return BigRational::of(5);
+    }
+
+    private function groupBigRational(mixed $value): ?BigRational
+    {
+        if (! is_numeric($value)) {
+            return null;
+        }
+        if (is_float($value)) {
+            if (! is_finite($value)) {
+                return null;
+            }
+            $value = json_encode($value, JSON_THROW_ON_ERROR);
+        }
+        if ($value === null) {
+            return null;
+        }
+        $trimmed = trim((string) $value);
+        if (preg_match('/\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?\z/D', $trimmed, $matches) !== 1) {
+            return null;
+        }
+        if (isset($matches[1]) && $matches[1] !== '') {
+            $exponent = (float) $matches[1];
+            if (! is_finite($exponent) || abs($exponent) > 10000) {
+                return null;
+            }
+        }
+
+        try {
+            return BigRational::of($trimmed);
+        } catch (NumberFormatException) {
+            return null;
+        }
     }
 
     private function total(array $parts): array

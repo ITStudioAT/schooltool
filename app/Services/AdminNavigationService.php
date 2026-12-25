@@ -98,7 +98,7 @@ class AdminNavigationService
                 $menu[] = [
                     'title' => 'Unterricht Tools',
                     'icon' => 'mdi-tools',
-                    'to' => '/admin/teaching-tools/multiple-choice',
+                    'to' => '/admin/teaching-tools',
                     'active_paths' => ['/admin/teaching-tools'],
                     'is_active' => ($teachingLicenceStatus === 'active'),
                 ] + $this->dashboardStatusMeta($teachingLicenceStatus, $teachingModuleStatus, 'Unterricht Tools');

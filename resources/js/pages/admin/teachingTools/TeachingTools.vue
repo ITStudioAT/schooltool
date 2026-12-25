@@ -3,14 +3,26 @@
         <AdminPageHeader v-if="!v4Workspace" class="mb-3" location="Unterricht Tools" single-line-account />
 
         <v-sheet tag="nav" class="teaching-nav mb-2" aria-label="Unterricht Tools">
-            <v-btn-toggle :model-value="section" mandatory :divided="!v4Workspace"
+            <v-btn-toggle :model-value="section" :divided="!v4Workspace"
                 :color="v4Workspace ? undefined : 'primary'" class="teaching-nav__buttons">
+                <v-btn
+                    value="explanations"
+                    to="/admin/teaching-tools/explanations"
+                    prepend-icon="mdi-lightbulb-outline"
+                    :aria-pressed="section === 'explanations'"
+                    class="teaching-nav__button"
+                    @click.capture="deselectSection($event, 'explanations')">
+                    <span class="teaching-nav__button-copy">
+                        <span class="teaching-nav__button-title">Erklärungen</span>
+                    </span>
+                </v-btn>
                 <v-btn
                     value="multiple-choice"
                     to="/admin/teaching-tools/multiple-choice"
                     prepend-icon="mdi-format-list-checks"
                     :aria-pressed="section === 'multiple-choice'"
-                    class="teaching-nav__button">
+                    class="teaching-nav__button"
+                    @click.capture="deselectSection($event, 'multiple-choice')">
                     <span class="teaching-nav__button-copy">
                         <span class="teaching-nav__button-title">Multiple Choice</span>
                     </span>
@@ -20,7 +32,8 @@
                     to="/admin/teaching-tools/tests"
                     prepend-icon="mdi-clipboard-text-outline"
                     :aria-pressed="section === 'tests'"
-                    class="teaching-nav__button">
+                    class="teaching-nav__button"
+                    @click.capture="deselectSection($event, 'tests')">
                     <span class="teaching-nav__button-copy">
                         <span class="teaching-nav__button-title">Tests</span>
                     </span>
@@ -30,19 +43,10 @@
                     to="/admin/teaching-tools/games"
                     prepend-icon="mdi-controller-classic-outline"
                     :aria-pressed="section === 'games'"
-                    class="teaching-nav__button">
+                    class="teaching-nav__button"
+                    @click.capture="deselectSection($event, 'games')">
                     <span class="teaching-nav__button-copy">
                         <span class="teaching-nav__button-title">Spiele</span>
-                    </span>
-                </v-btn>
-                <v-btn
-                    value="explanations"
-                    to="/admin/teaching-tools/explanations"
-                    prepend-icon="mdi-lightbulb-outline"
-                    :aria-pressed="section === 'explanations'"
-                    class="teaching-nav__button">
-                    <span class="teaching-nav__button-copy">
-                        <span class="teaching-nav__button-title">Erklärungen</span>
                     </span>
                 </v-btn>
             </v-btn-toggle>
@@ -58,7 +62,8 @@
                 <v-btn size="small" variant="text" @click="loadSchools">Erneut laden</v-btn>
             </v-alert>
         </div>
-        <template v-if="!loadingSchools || (!filterApplies && section !== 'multiple-choice')">
+        <TeachingToolsLanding v-if="!section" />
+        <template v-if="section && (!loadingSchools || (!filterApplies && section !== 'multiple-choice'))">
             <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" :v4="v4Workspace" />
             <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" :v4="v4Workspace" />
             <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey"
@@ -70,7 +75,7 @@
 
 <script setup>
 import { computed, provide, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { index as multipleChoiceIndex } from '@/actions/App/Http/Controllers/Admin/MultipleChoiceController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
@@ -78,19 +83,29 @@ import MultipleChoiceWorkspace from './MultipleChoiceWorkspace.vue'
 import TeachingGames from './TeachingGames.vue'
 import TeachingExplanations from './TeachingExplanations.vue'
 import TeachingTests from './TeachingTests.vue'
+import TeachingToolsLanding from './TeachingToolsLanding.vue'
 import { teachingToolsSchoolsKey } from './teachingToolsSchools'
 
 const admin = useAdminStore()
 const route = useRoute()
+const router = useRouter()
 
 const props = defineProps({
-    section: { type: String, default: 'multiple-choice' },
+    section: { type: String, default: null },
     testPage: { type: String, default: 'overview' },
     roomPlanNumber: { type: Number, default: null },
     game: { type: String, default: null },
     category: { type: String, default: null },
     explanation: { type: String, default: null },
 })
+
+function deselectSection(event, section) {
+    if (props.section !== section || event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
+    event.preventDefault()
+    void router.push('/admin/teaching-tools')
+}
 
 const v4Workspace = computed(() => admin.config?.admin_tile_navigation_enabled === true)
 
@@ -132,7 +147,7 @@ provide(teachingToolsSchoolsKey, {
 })
 
 let schoolRequest = 0
-const schoolOptionsAccount = computed(() => props.section === 'explanations' ? null : accountKey.value)
+const schoolOptionsAccount = computed(() => props.section && props.section !== 'explanations' ? accountKey.value : null)
 watch(schoolOptionsAccount, loadSchools, { immediate: true })
 
 function validSelection(values) {

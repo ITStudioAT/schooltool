@@ -10,6 +10,7 @@ use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
 use App\Support\TeachingGradingAdjustmentStructure;
+use App\Support\TeachingGradingGroupTypes;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +25,13 @@ class TeachingEntryGradingPartEntryController extends Controller
         $this->ensureGradingPartBelongsToUser($entryGradingPart, $user);
 
         return DB::transaction(function () use ($request, $entryGradingPart, $user): TeachingEntryDefinitionResource {
+            $area = TeachingEntryArea::query()
+                ->whereKey($entryGradingPart->teaching_entry_area_id)
+                ->whereBelongsTo($user)
+                ->where('school_id', $user->school_id)
+                ->where('schoolyear_id', $user->schoolyear_id)
+                ->lockForUpdate()
+                ->firstOrFail();
             $part = TeachingEntryGradingPart::query()->whereKey($entryGradingPart->id)->lockForUpdate()->firstOrFail();
             $this->ensureGradingPartBelongsToUser($part, $user);
 
@@ -47,6 +55,12 @@ class TeachingEntryGradingPartEntryController extends Controller
             if (! $part->allowsEntry($entryDefinition)) {
                 throw ValidationException::withMessages(['teaching_entry_definition_id' => 'Dieser Eintragstyp ist für die gewählten Typengruppen nicht zulässig.']);
             }
+
+            TeachingGradingGroupTypes::assertChange($area, 'teaching_entry_definition_id', entryChange: [
+                'id' => (int) $entryDefinition->id,
+                'part_id' => (int) $part->id,
+                'type' => TeachingEntryGradingPart::entryTypeGroup($entryDefinition),
+            ]);
 
             $entryDefinition->update([
                 'teaching_entry_grading_part_id' => $part->id,

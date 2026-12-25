@@ -19,21 +19,25 @@
 
         <ul v-if="page === 'overview'" class="teaching-tool-card-grid">
             <li>
-                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networkTasksPath" />
+                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networkTasksPath"
+                    selection-icon="mdi-lan" selection-hint="Aufgabenbereiche und Tests" />
             </li>
         </ul>
         <NetworkTests v-else-if="page === 'networks'" :key="schoolId" />
         <ul v-else-if="page === 'network-tasks'" class="teaching-tool-card-grid teaching-tests__sections">
             <li>
-                <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
+                <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath"
+                    selection-icon="mdi-floor-plan" selection-hint="Raumpläne auswählen" />
             </li>
             <li>
-                <TeachingToolCard title="Fragen" heading-tag="h2" :to="networkQuestionsPath" />
+                <TeachingToolCard title="Fragen" heading-tag="h2" :to="networkQuestionsPath"
+                    selection-icon="mdi-comment-question-outline" selection-hint="Fragen öffnen" />
             </li>
         </ul>
         <ul v-else-if="page === 'build-network'" class="teaching-tool-card-grid">
             <li v-for="planNumber in networkRoomPlanNumbers" :key="planNumber">
-                <TeachingToolCard :title="`Raumplan ${planNumber}`" heading-tag="h2" :to="networkRoomPlanPath(planNumber)" />
+                <TeachingToolCard :title="`Raumplan ${planNumber}`" heading-tag="h2" :to="networkRoomPlanPath(planNumber)"
+                    selection-icon="mdi-map-marker-path" selection-hint="Aufgabe öffnen" />
             </li>
         </ul>
         <NetworkQuestions v-else-if="page === 'questions'" :key="`questions:${schoolId}`" />

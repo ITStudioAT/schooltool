@@ -1,5 +1,8 @@
 <template>
-    <div class="intro-page" :class="{ 'intro-page--starting': !step }">
+    <div class="intro-page" :class="{
+        'intro-page--starting': !step,
+        'intro-page--school-selection-2027': step === 'selectSchool' && previewUserLayout === '2027',
+    }" :data-user-preview-layout="previewUserLayout">
         <!-- Animated Background -->
         <div v-if="step && step !== 'selectSchool' && (step === 'login' || !homepageDesignEnabled)" class="animated-bg">
             <div class="hero-bg-image st-cloudflare-bg-image"></div>
@@ -10,9 +13,9 @@
             <SchoolEntryHeader show-documentation />
 
             <div class="school-entry-shell school-entry-content">
-                <AdminLoginLayoutPicker v-if="showAdminLoginPreview" class="homepage-login-preview" />
-                <SchoolEntryLichtglas>
+                <SchoolEntryLichtglas :layout="previewUserLayout ?? 'lichtglas'">
                     <router-link
+                        v-if="showUserLayoutPreview"
                         :to="{ name: 'schooltool-introduction' }"
                         class="school-entry-info-link"
                         :class="{ 'school-entry-info-link--local-motion': previewDiscoveryMotion }">
@@ -31,79 +34,18 @@
                         </span>
                         <span class="school-entry-info-link-label">Schooltool entdecken</span>
                     </router-link>
+                    <template #panel>
+                        <HomepageSchoolPicker
+                            :schools="login_schools"
+                            :logo-src="schoolLogoSrc"
+                            :logo-styles="schoolLogos"
+                            :busy="isInitializing || isSelectingSchool"
+                            :failed="schoolListLoadFailed"
+                            @select="selectLoginSchool"
+                            @retry="initializeHomepage"
+                            @logo-load="analyzeSchoolLogo" />
+                    </template>
                 </SchoolEntryLichtglas>
-
-                <section class="school-entry-selection" aria-labelledby="school-entry-selection-title">
-                    <h2 id="school-entry-selection-title">Wählen Sie Ihre Schule</h2>
-
-                    <div v-if="schoolListLoadFailed" class="school-entry-load-error">
-                        <p role="alert">Die Schulauswahl konnte nicht geladen werden.</p>
-                        <button type="button" class="school-entry-back" :disabled="isInitializing" @click="initializeHomepage">
-                            Erneut laden
-                        </button>
-                    </div>
-                    <p v-else-if="login_schools.length === 0" class="school-entry-empty">Derzeit steht keine Schule zur Auswahl.</p>
-                    <ul v-else-if="login_schools.length <= 6" class="school-entry-list">
-                        <li v-for="school in login_schools" :key="school.id">
-                            <button
-                                type="button"
-                                class="school-entry-card homepage-school-card"
-                                :aria-label="`${school.long_name} auswählen`"
-                                :aria-describedby="school.short_name ? `school-entry-short-${school.id}` : undefined"
-                                :disabled="isSelectingSchool"
-                                @click="selectLoginSchool(school)">
-                                <span
-                                    class="school-entry-logo"
-                                    :class="{
-                                        'school-entry-logo--dark': schoolLogos[school.id]?.dark,
-                                        'school-entry-logo--wide': schoolLogos[school.id]?.wide,
-                                    }">
-                                    <img
-                                        v-if="school.logo"
-                                        :src="schoolLogoSrc(school)"
-                                        alt=""
-                                        crossorigin="anonymous"
-                                        @load="analyzeSchoolLogo($event, school.id)" />
-                                    <v-icon v-else icon="mdi-school-outline" size="27" aria-hidden="true" />
-                                </span>
-                                <span class="school-entry-school">
-                                    <strong>{{ school.long_name }}</strong>
-                                    <span v-if="school.short_name" :id="`school-entry-short-${school.id}`">
-                                        {{ school.short_name }}
-                                    </span>
-                                </span>
-                                <span class="school-entry-arrow" aria-hidden="true">
-                                    <v-icon icon="mdi-arrow-right" size="20" />
-                                </span>
-                            </button>
-                        </li>
-                    </ul>
-
-                    <div v-else class="school-entry-search">
-                        <v-autocomplete
-                            v-model="selected_login_school_id"
-                            :items="login_schools"
-                            item-title="long_name"
-                            item-value="id"
-                            label="Schule suchen …"
-                            variant="outlined"
-                            density="comfortable"
-                            prepend-inner-icon="mdi-magnify"
-                            auto-select-first
-                            bg-color="white"
-                            hide-details
-                            :disabled="isSelectingSchool"
-                            class="school-entry-search-field"
-                        />
-                        <v-btn
-                            variant="flat"
-                            size="large"
-                            class="school-entry-continue"
-                            :disabled="!selected_login_school_id || isSelectingSchool"
-                            @click="selectLoginSchoolById(selected_login_school_id)"
-                        >Weiter</v-btn>
-                    </div>
-                </section>
             </div>
         </section>
 
@@ -118,69 +60,19 @@
                     </div>
                 </header>
 
-                <AdminLoginLayoutPicker v-if="showAdminLoginPreview" class="homepage-login-preview" />
-                <SchoolEntryLichtglas />
-
-                <div class="tools-container">
-                    <h2 class="section-title">Wählen Sie Ihre Schule</h2>
-
-                    <div v-if="schoolListLoadFailed" class="school-entry-load-error">
-                        <p role="alert">Die Schulauswahl konnte nicht geladen werden.</p>
-                        <button type="button" class="school-entry-back" :disabled="isInitializing" @click="initializeHomepage">
-                            Erneut laden
-                        </button>
-                    </div>
-                    <p v-else-if="login_schools.length === 0">Derzeit steht keine Schule zur Auswahl.</p>
-                    <div v-else-if="login_schools.length <= 6" class="tools-grid">
-                        <button
-                            v-for="school in login_schools"
-                            :key="school.id"
-                            type="button"
-                            class="tool-card"
-                            :aria-label="`${school.long_name} auswählen`"
-                            :disabled="isSelectingSchool"
-                            @click="selectLoginSchool(school)">
-                            <div class="card-glow"></div>
-                            <div class="card-content">
-                                <div class="card-icon school-select-icon" :class="[school.logo ? 'school-select-icon--has-logo' : 'school-select-icon--no-logo', schoolLogos[school.id]?.dark ? 'school-select-icon--dark-logo' : '']">
-                                    <img v-if="school.logo" :src="schoolLogoSrc(school)" :alt="school.long_name" class="school-select-logo-img" crossorigin="anonymous" @load="analyzeSchoolLogo($event, school.id)" />
-                                    <v-icon v-else size="40">mdi-school</v-icon>
-                                </div>
-                                <h3 class="card-title school-card-title">{{ school.long_name }}</h3>
-                                <p class="card-description school-card-short">{{ school.short_name || '\u00a0' }}</p>
-                                <div class="card-action">
-                                    <span class="action-text">Auswählen</span>
-                                    <v-icon size="20">mdi-arrow-right</v-icon>
-                                </div>
-                            </div>
-                        </button>
-                    </div>
-
-                    <!-- Search mode (more than 6 schools) -->
-                    <div v-else class="school-search-wrap">
-                        <v-autocomplete
-                            v-model="selected_login_school_id"
-                            :items="login_schools"
-                            item-title="long_name"
-                            item-value="id"
-                            label="Schule suchen …"
-                            variant="outlined"
-                            density="comfortable"
-                            prepend-inner-icon="mdi-magnify"
-                            auto-select-first
-                            bg-color="white"
-                            :disabled="isSelectingSchool"
-                            class="school-search-field"
-                        />
-                        <v-btn
-                            color="success"
-                            flat
-                            size="large"
-                            :disabled="!selected_login_school_id || isSelectingSchool"
-                            @click="selectLoginSchoolById(selected_login_school_id)"
-                        >Weiter</v-btn>
-                    </div>
-                </div>
+                <SchoolEntryLichtglas :layout="previewUserLayout ?? 'lichtglas'">
+                    <template #panel>
+                        <HomepageSchoolPicker
+                            :schools="login_schools"
+                            :logo-src="schoolLogoSrc"
+                            :logo-styles="schoolLogos"
+                            :busy="isInitializing || isSelectingSchool"
+                            :failed="schoolListLoadFailed"
+                            @select="selectLoginSchool"
+                            @retry="initializeHomepage"
+                            @logo-load="analyzeSchoolLogo" />
+                    </template>
+                </SchoolEntryLichtglas>
             </div>
         </section>
 
@@ -428,9 +320,10 @@ import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { homepageStartupRequestTimeout, useHomepageStore } from '@/stores/homepage/HomepageStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
-import AdminLoginLayoutPicker, { hasLocalAdminLoginPreview } from '@/pages/admin/auth/AdminLoginLayoutPicker.vue'
+import { hasLocalAdminLoginPreview, resolveAdminLoginLayout } from '@/helpers/loginLayoutPreview'
 import SchoolEntryHeader from './SchoolEntryHeader.vue'
 import SchoolEntryLichtglas from './SchoolEntryLichtglas.vue'
+import HomepageSchoolPicker from './HomepageSchoolPicker.vue'
 
 const schoolLogosForLightBackgrounds = {
     BGZ: {
@@ -530,11 +423,11 @@ export default {
             ...useValidationRulesSetup(),
             discoveryClock,
             previewDiscoveryMotion,
-            showAdminLoginPreview: hasLocalAdminLoginPreview(),
+            showUserLayoutPreview: hasLocalAdminLoginPreview(),
         }
     },
 
-    components: { AdminLoginLayoutPicker, SchoolEntryHeader, SchoolEntryLichtglas },
+    components: { HomepageSchoolPicker, SchoolEntryHeader, SchoolEntryLichtglas },
 
     async beforeMount() {
         this.homepageStore = useHomepageStore()
@@ -555,7 +448,6 @@ export default {
             isSelectingSchool: false,
             login_schools: [],
             selected_login_school: null,
-            selected_login_school_id: null,
             selected_tool: null,
             schoolLogos: {},
             loginStep: 'EMAIL',
@@ -573,6 +465,12 @@ export default {
 
     computed: {
         ...mapWritableState(useHomepageStore, ['config', 'is_loading', 'schools', 'licence', 'selected_school', 'selected_school_id']),
+        previewUserLayout() {
+            return this.showUserLayoutPreview ? resolveAdminLoginLayout(this.$route.query.layout) : null
+        },
+        userPreviewQuery() {
+            return this.previewUserLayout && this.$route.query.layout ? { layout: this.previewUserLayout } : {}
+        },
         toolStatuses() {
             return this.config?.tool_licence_statuses || {}
         },
@@ -759,7 +657,7 @@ export default {
 
                 this.selected_login_school = school
                 if (this.$route.query.school !== school.short_name) {
-                    this.$router.replace({ query: { school: school.short_name } })
+                    this.$router.replace({ query: { school: school.short_name, ...this.userPreviewQuery } })
                 }
                 this.step = 'schoolSelected'
                 return true
@@ -768,15 +666,9 @@ export default {
             }
         },
 
-        selectLoginSchoolById(id) {
-            const school = this.login_schools.find((s) => s.id === id)
-            if (school) this.selectLoginSchool(school)
-        },
-
         backToSchoolSelection() {
             this.selected_login_school = null
-            this.selected_login_school_id = null
-            this.$router.replace({ query: {} })
+            this.$router.replace({ query: this.userPreviewQuery })
             this.step = 'selectSchool'
         },
 
@@ -838,6 +730,7 @@ export default {
                 path,
                 query: {
                     school: school.short_name,
+                    ...(tool === 'Lehrertool' ? this.userPreviewQuery : {}),
                 },
             }
         },
@@ -1095,35 +988,15 @@ export default {
     background: #fafafa;
 }
 
-.homepage-login-preview {
-    align-self: flex-start;
-    width: fit-content;
-    max-width: 100%;
-    margin-bottom: 14px;
-    padding: 6px 10px;
-    border: 1px solid #d5dadf;
-    border-radius: 9px;
-    background: #fff;
-    color: #233645;
+.intro-page[data-user-preview-layout='original'] { --user-preview-page: #edf3f5; }
+.intro-page[data-user-preview-layout='focus'] { --user-preview-page: #edf1f8; }
+.intro-page[data-user-preview-layout='2027'] { --user-preview-page: #f7f1e7; }
+.intro-page[data-user-preview-layout='2028'] { --user-preview-page: #eaf5ee; }
+
+.intro-page[data-user-preview-layout] :is(.school-entry--lichtglas, .legacy-homepage--lichtglas, .school-tools) {
+    background: var(--user-preview-page, #f2f7f0);
 }
 
-.school-entry-load-error {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-    color: var(--entry-ink);
-}
-
-.school-entry-load-error .school-entry-back {
-    border: 1px solid var(--entry-border);
-    background: #fff;
-}
-
-.school-entry-load-error .school-entry-back:disabled {
-    opacity: 0.6;
-    cursor: wait;
-}
 .animated-bg {
     position: fixed;
     top: 0;
@@ -1454,6 +1327,103 @@ export default {
     margin-bottom: clamp(12px, 2vw, 26px);
 }
 
+.intro-page--school-selection-2027 { min-height: 0; }
+
+.intro-page--school-selection-2027 :is(.school-entry--lichtglas, .legacy-homepage--lichtglas) {
+    --user-preview-page: #171613;
+    position: relative;
+    isolation: isolate;
+    min-height: calc(100svh - var(--v-layout-bottom, 0px));
+}
+
+.intro-page--school-selection-2027 .school-entry--lichtglas,
+.intro-page--school-selection-2027 .school-entry-content {
+    display: flex;
+    flex-direction: column;
+}
+
+.intro-page--school-selection-2027 .legacy-homepage--lichtglas { align-items: stretch; }
+
+.intro-page--school-selection-2027 :deep(.lichtglas--2027) {
+    position: static;
+    isolation: auto;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 30rem) minmax(0, 1fr);
+    gap: clamp(16px, 2.4vw, 36px);
+    overflow: visible;
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+}
+
+.intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-panel) {
+    grid-column: 2;
+    justify-self: center;
+    max-width: 30rem;
+}
+
+.intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-copy h1) {
+    font-size: clamp(2.4rem, 4vw, 3.75rem);
+}
+
+.intro-page--school-selection-2027 .school-entry-content {
+    flex: 1;
+    padding-block: clamp(16px, 3svh, 36px);
+}
+
+.intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-variant-art) {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.intro-page--school-selection-2027 :deep(.lichtglas--2027::after) {
+    background: linear-gradient(90deg, rgb(23 22 19 / 78%), rgb(23 22 19 / 38%) 45%, transparent 76%);
+}
+
+.intro-page--school-selection-2027 :deep(.school-entry-header) {
+    --entry-border: #403b33;
+    --entry-ink: #f3eddf;
+    background: #171613;
+}
+
+.intro-page--school-selection-2027 :deep(.school-entry-brand),
+.intro-page--school-selection-2027 .cloud-nav-item {
+    color: #f3eddf;
+}
+
+.intro-page--school-selection-2027 :deep(.school-entry-docs:hover) { background: #302b24; }
+
+.intro-page--school-selection-2027 .st-header-logo {
+    padding: 3px 4px;
+    border-radius: 4px;
+    background: #f3eddf;
+}
+
+@media (max-width: 850px) {
+    .intro-page--school-selection-2027 :deep(.lichtglas--2027) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-panel) { grid-column: 1; }
+    .intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-lead) {
+        justify-items: center;
+        justify-self: center;
+        text-align: center;
+    }
+
+    .intro-page--school-selection-2027 .school-entry-info-link {
+        justify-self: center;
+        margin-inline-start: 0;
+    }
+}
+
+@media (max-width: 750px) {
+    .intro-page--school-selection-2027 :deep(.lichtglas--2027::after) {
+        background: linear-gradient(180deg, #171613 10%, rgb(23 22 19 / 68%) 36%, transparent);
+    }
+}
+
 .school-entry-info-link {
     position: relative;
     isolation: isolate;
@@ -1616,51 +1586,8 @@ export default {
     }
 }
 
-.homepage-school-card {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 88px 1fr;
-    align-items: start;
-    gap: 14px;
-    padding: 16px 18px;
-}
-
-.homepage-school-card .school-entry-logo {
-    grid-column: 1 / -1;
-    justify-self: center;
-    width: min(100%, 200px);
-    height: 100%;
-    padding: 0;
-    background: transparent;
-}
-
-.homepage-school-card .school-entry-logo--dark {
-    width: 76px;
-    height: 76px;
-    align-self: center;
-    padding: 5px 8px;
-    background: #183044;
-}
-
-.homepage-school-card .school-entry-logo--wide.school-entry-logo--dark {
-    width: min(100%, 188px);
-}
-
 .school-entry-logo--wide.school-entry-logo--dark {
     background: #142131;
-}
-
-.homepage-school-card .school-entry-logo img {
-    max-width: 68px;
-    max-height: 68px;
-}
-
-.homepage-school-card .school-entry-logo--wide img {
-    max-width: 200px;
-    max-height: 88px;
-}
-
-.homepage-school-card .school-entry-school strong {
-    font-size: 1.05rem;
 }
 
 .school-tools .school-entry-back {
@@ -1755,9 +1682,6 @@ export default {
 }
 
 @media (max-width: 639px) {
-    .homepage-school-card {
-        padding: 12px 14px;
-    }
 
     .school-tools-list {
         grid-template-columns: minmax(0, 1fr);
@@ -1794,50 +1718,6 @@ export default {
     outline-offset: 3px;
 }
 
-/* School Selection */
-.school-select-icon {
-    color: #f39200 !important;
-}
-
-.school-select-icon--no-logo {
-    background: linear-gradient(135deg, rgba(243, 146, 0, 0.12), rgba(243, 146, 0, 0.04)) !important;
-}
-
-.school-select-icon--has-logo {
-    border-radius: 14px;
-    padding: 8px;
-}
-
-.school-select-icon--dark-logo {
-    background: #2d4a5e !important;
-}
-
-.school-select-logo-img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-}
-
-.school-card-title {
-    min-height: 3.4em;
-    display: flex;
-    align-items: flex-start;
-}
-
-.school-card-short {
-    margin-bottom: 8px !important;
-}
-
-.school-search-wrap {
-    display: flex;
-    gap: 14px;
-    align-items: flex-start;
-    max-width: 560px;
-}
-
-.school-search-field {
-    flex: 1;
-}
 
 /* Tools Section */
 .tools-container {
@@ -2112,9 +1992,6 @@ export default {
         font-size: 0.9rem;
     }
 
-    .legacy-homepage .school-search-wrap {
-        flex-wrap: wrap;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {

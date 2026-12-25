@@ -403,7 +403,7 @@ describe('dashboardMenu', function () {
         $titles = array_column($result, 'title');
 
         expect($toolsItem)->toMatchArray([
-            'to' => '/admin/teaching-tools/multiple-choice',
+            'to' => '/admin/teaching-tools',
             'active_paths' => ['/admin/teaching-tools'],
             'is_active' => true,
         ])

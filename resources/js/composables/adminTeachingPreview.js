@@ -7,6 +7,7 @@ const teachingSectionTitles = {
     'teaching-reports': 'Auswertungen',
     'teaching-settings': 'Einstellungen',
     'teaching-administration': 'Admin',
+    'teaching-tools-home': 'Unterricht Tools',
     'teaching-tools-multiple-choice': 'Multiple Choice',
     'teaching-tools-tests': 'Tests',
     'teaching-tools-games': 'Spiele',
@@ -31,7 +32,7 @@ export function resolveAdminTileSurface(route, showTeachingPreview) {
 
     if (path === '/admin/profile') return 'profile'
     if (path === '/admin/helpers') return 'helpers'
-    if (path === '/admin/teaching-tools') return 'teaching-tools-multiple-choice'
+    if (path === '/admin/teaching-tools') return 'teaching-tools-home'
     if (path.startsWith('/admin/teaching-tools/')) {
         const section = `teaching-tools-${path.split('/')[3]}`
         if (Object.hasOwn(teachingSectionTitles, section)) return section

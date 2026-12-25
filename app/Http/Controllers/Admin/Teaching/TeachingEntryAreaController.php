@@ -6,11 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Teaching\StoreTeachingEntryAreaRequest;
 use App\Http\Requests\Admin\Teaching\UpdateTeachingEntryAreaRequest;
 use App\Http\Resources\Admin\Teaching\TeachingEntryAreaResource;
+use App\Http\Resources\Admin\Teaching\TeachingEntryDefinitionResource;
 use App\Http\Resources\Admin\Teaching\TeachingEntryGradingPartResource;
 use App\Models\Schoolyear;
 use App\Models\TeachingEntryArea;
+use App\Models\TeachingEntryDefinition;
+use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
 use App\Support\TeachingGradingAdjustmentStructure;
+use App\Support\TeachingGradingGroupTypes;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -64,8 +68,11 @@ class TeachingEntryAreaController extends Controller
 
     public function update(UpdateTeachingEntryAreaRequest $request, TeachingEntryArea $entryArea): TeachingEntryAreaResource
     {
-        $this->ensureAreaBelongsToUser($entryArea, $this->authorizedUser());
-        DB::transaction(function () use ($request, $entryArea): void {
+        $user = $this->authorizedUser();
+        $this->ensureAreaBelongsToUser($entryArea, $user);
+        $createdParts = [];
+        $createdEntryIds = [];
+        DB::transaction(function () use ($request, $entryArea, $user, &$createdParts, &$createdEntryIds): void {
             $area = TeachingEntryArea::query()->whereKey($entryArea->id)->lockForUpdate()->firstOrFail();
             $payload = $request->validated();
             $affectedContexts = [];
@@ -77,6 +84,71 @@ class TeachingEntryAreaController extends Controller
                 $parts = $area->gradingParts()->where('user_id', $area->user_id)
                     ->where('school_id', $area->school_id)->where('schoolyear_id', $area->schoolyear_id)
                     ->lockForUpdate()->get();
+                $previousMemberships = $parts->pluck('grading_group_id', 'id')->all();
+                $previousAdjustmentParts = $parts->map(fn (TeachingEntryGradingPart $part): array => [
+                    'id' => (int) $part->id,
+                    'grading_group_id' => $part->grading_group_id,
+                    'points_assessment_mode' => $part->points_assessment_mode,
+                ])->values()->all();
+                $beforeTypes = null;
+                $createdPartIds = [];
+
+                if (collect($payload['grading_part_groups'])->contains(fn (array $group): bool => ($group['direct_entry_definition_ids'] ?? []) !== [])) {
+                    $beforeTypes = TeachingGradingGroupTypes::snapshot($area);
+                    $allDraftIds = [];
+                    foreach ($payload['grading_part_groups'] as $group) {
+                        foreach ($group['direct_entry_definition_ids'] ?? [] as $entryId) {
+                            $allDraftIds[] = (int) $entryId;
+                        }
+                    }
+                    if (count(array_unique($allDraftIds)) !== count($allDraftIds)) {
+                        throw ValidationException::withMessages(['grading_part_groups' => 'Jede ausgewählte Leistungsart darf nur einmal aufgenommen werden.']);
+                    }
+                    $draftEntries = TeachingEntryDefinition::query()
+                        ->whereIn('id', $allDraftIds)
+                        ->where('user_id', $area->user_id)
+                        ->where('school_id', $area->school_id)
+                        ->where('schoolyear_id', $area->schoolyear_id)
+                        ->where('teaching_entry_area_id', $area->id)
+                        ->where('category', 'Benotung')
+                        ->whereNull('teaching_entry_grading_part_id')
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+                    if ($draftEntries->count() !== count($allDraftIds)) {
+                        throw ValidationException::withMessages(['grading_part_groups' => 'Nur aktuell unzugeordnete Leistungsarten aus der Benotung dieses Bereichs können aufgenommen werden.']);
+                    }
+
+                    foreach ($payload['grading_part_groups'] as $index => $group) {
+                        $groupPartIds = array_map(fn (mixed $id): int => (int) $id, $group['part_ids']);
+                        foreach ($group['direct_entry_definition_ids'] ?? [] as $entryId) {
+                            $entryDefinition = $draftEntries->get((int) $entryId);
+                            $gradingPart = TeachingEntryGradingPart::query()->create([
+                                'school_id' => $area->school_id,
+                                'schoolyear_id' => $area->schoolyear_id,
+                                'user_id' => $area->user_id,
+                                'teaching_entry_area_id' => $area->id,
+                                'grading_group_id' => $group['id'],
+                                'name' => TeachingEntryGradingPartController::uniqueDirectPartName($user, $area, $entryDefinition),
+                                'allowed_entry_types' => TeachingEntryGradingPart::entryTypeGroup($entryDefinition),
+                                'is_direct_grading' => true,
+                            ]);
+                            $entryDefinition->update(['teaching_entry_grading_part_id' => $gradingPart->id]);
+                            $groupPartIds[] = (int) $gradingPart->id;
+                            $createdPartIds[(int) $gradingPart->id] = true;
+                            $createdParts[] = $gradingPart;
+                            $createdEntryIds[] = (int) $entryDefinition->id;
+                        }
+                        $payload['grading_part_groups'][$index]['part_ids'] = $groupPartIds;
+                        if (($group['direct_entry_definition_ids'] ?? []) !== []) {
+                            $affectedContexts[] = $group['id'];
+                        }
+                    }
+                    if ($createdParts !== []) {
+                        $payload['exclude_unassigned_from_grade'] = true;
+                    }
+                }
+
                 $assignments = [];
                 foreach ($payload['grading_part_groups'] as $group) {
                     $children = collect($group['part_ids'])->map(fn (mixed $id): string => 'part:'.(int) $id)
@@ -90,14 +162,19 @@ class TeachingEntryAreaController extends Controller
                         }
                     }
                     foreach ($group['part_ids'] as $partId) {
-                        if (! $parts->contains('id', $partId) || array_key_exists($partId, $assignments)) {
+                        if ((! $parts->contains('id', $partId) && ! isset($createdPartIds[(int) $partId])) || array_key_exists($partId, $assignments)) {
                             throw ValidationException::withMessages(['grading_part_groups' => 'Jeder Benotungsteil muss zu diesem Bereich gehören und darf nur einer Gruppe zugeordnet sein.']);
                         }
                         $assignments[$partId] = $group['id'];
                     }
                 }
-                TeachingGradingAdjustmentStructure::assertChange($area, 'grading_part_groups', $payload['grading_part_groups']);
-                $previousMemberships = $parts->pluck('grading_group_id', 'id')->all();
+                TeachingGradingAdjustmentStructure::assertChange(
+                    $area,
+                    'grading_part_groups',
+                    $payload['grading_part_groups'],
+                    previousParts: $createdParts !== [] ? $previousAdjustmentParts : null,
+                );
+                TeachingGradingGroupTypes::assertChange($area, 'grading_part_groups', groups: $payload['grading_part_groups'], before: $beforeTypes);
                 foreach ($previousMemberships as $partId => $previousParent) {
                     if ($previousParent !== ($assignments[$partId] ?? null)) {
                         $affectedContexts[] = $previousParent ?? 'root';
@@ -133,6 +210,27 @@ class TeachingEntryAreaController extends Controller
                     $newChildren = collect($newGroups)->filter(fn (array $item): bool => ($item['parent_group_id'] ?? null) === $group['id'])->pluck('id')->sort()->values()->all();
                     if (isset($saved['weights']) && $oldIds === $newIds && $oldChildren === $newChildren) {
                         $stored['weights'] = $saved['weights'];
+                    }
+                    if (array_key_exists('calculation_type', $group)) {
+                        $stored['calculation_type'] = $group['calculation_type'];
+                    } elseif (isset($saved['calculation_type'])) {
+                        $stored['calculation_type'] = $saved['calculation_type'];
+                    }
+                    if (array_key_exists('preset_pass_threshold', $group)) {
+                        $stored['preset_pass_threshold'] = $group['preset_pass_threshold'];
+                    } elseif (isset($saved['preset_pass_threshold'])) {
+                        $stored['preset_pass_threshold'] = $saved['preset_pass_threshold'];
+                    }
+                    if (array_key_exists('custom_grade_thresholds', $group)) {
+                        $thresholds = $group['custom_grade_thresholds'];
+                        $stored['custom_grade_thresholds'] = [
+                            '1' => (float) $thresholds['1'],
+                            '2' => (float) $thresholds['2'],
+                            '3' => (float) $thresholds['3'],
+                            '4' => (float) $thresholds['4'],
+                        ];
+                    } elseif (isset($saved['custom_grade_thresholds'])) {
+                        $stored['custom_grade_thresholds'] = $saved['custom_grade_thresholds'];
                     }
 
                     return $stored;
@@ -205,7 +303,19 @@ class TeachingEntryAreaController extends Controller
             TeachingGradingAdjustmentStructure::clearContextWeights($area, $affectedContexts);
         });
 
-        return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+        $resource = new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+        if ($createdParts !== []) {
+            $resource->additional([
+                'grading_parts' => TeachingEntryGradingPartResource::collection(
+                    TeachingEntryGradingPart::query()->whereIn('id', collect($createdParts)->pluck('id'))->orderBy('id')->get()
+                )->resolve(),
+                'entry_definitions' => TeachingEntryDefinitionResource::collection(
+                    TeachingEntryDefinition::query()->whereIn('id', $createdEntryIds)->orderBy('id')->get()
+                )->resolve(),
+            ]);
+        }
+
+        return $resource;
     }
 
     public function destroy(TeachingEntryArea $entryArea): JsonResponse|Response

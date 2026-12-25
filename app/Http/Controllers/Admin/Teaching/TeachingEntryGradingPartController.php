@@ -13,6 +13,7 @@ use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
 use App\Support\TeachingGradingAdjustmentStructure;
+use App\Support\TeachingGradingGroupTypes;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -69,7 +70,7 @@ class TeachingEntryGradingPartController extends Controller
         $this->ensureGradingPartBelongsToUser($entryGradingPart, $user);
         $updatedArea = null;
         DB::transaction(function () use ($request, $entryGradingPart, $user, &$updatedArea): void {
-            $this->lockArea($user, $entryGradingPart->teaching_entry_area_id);
+            $area = $this->lockArea($user, $entryGradingPart->teaching_entry_area_id);
             $entryGradingPart->refresh();
             if ($entryGradingPart->entryDefinitions()->get()->contains(fn ($entry): bool => ! $entryGradingPart->allowsEntry($entry, $request->validated('allowed_entry_types', $entryGradingPart->allowed_entry_types)))) {
                 throw ValidationException::withMessages([
@@ -115,8 +116,11 @@ class TeachingEntryGradingPartController extends Controller
             if (isset($payload['overall_points_grade_thresholds'])) {
                 $payload['overall_points_grade_thresholds'] = array_map(fn (mixed $value): float => (float) $value, $payload['overall_points_grade_thresholds']);
             }
+            TeachingGradingGroupTypes::assertChange($area, 'points_assessment_mode', partModeChange: [
+                'id' => (int) $entryGradingPart->id,
+                'points_assessment_mode' => $payload['points_assessment_mode'] ?? $entryGradingPart->points_assessment_mode,
+            ]);
             $entryGradingPart->update($payload);
-            $area = TeachingEntryArea::query()->findOrFail($entryGradingPart->teaching_entry_area_id);
             if (TeachingGradingAdjustmentStructure::clearContextWeights($area, [$entryGradingPart->grading_group_id ?? 'root'])) {
                 $updatedArea = $area;
             }
@@ -229,7 +233,7 @@ class TeachingEntryGradingPartController extends Controller
                 'schoolyear_id' => $user->schoolyear_id,
                 'user_id' => $user->id,
                 'teaching_entry_area_id' => $area->id,
-                'name' => $this->uniqueDirectPartName($user, $area, $entryDefinition),
+                'name' => self::uniqueDirectPartName($user, $area, $entryDefinition),
                 'allowed_entry_types' => TeachingEntryGradingPart::entryTypeGroup($entryDefinition),
                 'is_direct_grading' => true,
             ]);
@@ -290,7 +294,7 @@ class TeachingEntryGradingPartController extends Controller
         return count($actual) === count($weights) && $actual !== [] && $actual === $expected;
     }
 
-    private function uniqueDirectPartName(User $user, TeachingEntryArea $area, TeachingEntryDefinition $entryDefinition): string
+    public static function uniqueDirectPartName(User $user, TeachingEntryArea $area, TeachingEntryDefinition $entryDefinition): string
     {
         $base = trim((string) $entryDefinition->name);
         if ($base === '') {

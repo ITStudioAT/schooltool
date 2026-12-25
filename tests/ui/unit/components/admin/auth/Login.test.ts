@@ -1,7 +1,6 @@
 import { createTestingPinia } from '@pinia/testing'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import AdminLoginLayoutPicker from '@/pages/admin/auth/AdminLoginLayoutPicker.vue'
 import Login from '@/pages/admin/auth/Login.vue'
 
 const VBtnStub = {
@@ -100,38 +99,23 @@ describe('Local admin login layout preview', () => {
         previewMarker = undefined
     })
 
-    it('links from the homepage picker to all preview layouts', () => {
-        const wrapper = mount(AdminLoginLayoutPicker)
-
-        expect(wrapper.findAll('a').map((link) => [link.text(), link.attributes('href')])).toEqual([
-            ['Original', '/admin/login?layout=original'],
-            ['Fokus', '/admin/login?layout=focus'],
-            ['2027', '/admin/login?layout=2027'],
-            ['2028', '/admin/login?layout=2028'],
-        ])
-        wrapper.unmount()
-    })
-
     it.each([
-        ['editorial', 'Original'],
+        [undefined, '2027'],
         ['2027', '2027'],
         ['2028', '2028'],
-        ['unknown', 'Original'],
-    ])('selects the local layout for %s and preserves email input when switching', async (layout, label) => {
+        ['lichtglas', 'lichtglas'],
+        ['focus', 'focus'],
+        ['unknown', '2027'],
+    ])('uses the local layout %s without showing a layout picker', async (layout, expectedLayout) => {
         previewMarker = document.createElement('meta')
         previewMarker.name = 'schooltool-local-admin-login-v4'
         previewMarker.content = 'enabled'
         document.head.append(previewMarker)
         const wrapper = mountLogin(true, false, true, { layout })
         const email = wrapper.get('#admin-login-email')
-        const focusButton = wrapper.findAll('button').find((button) => button.text() === 'Fokus')
-
-        expect(wrapper.get('[aria-pressed="true"]').text()).toBe(label)
+        expect(wrapper.classes()).toContain(`login-page--${expectedLayout}`)
+        expect(wrapper.find('[aria-label="Admin-Login-Layout – lokale Vorschau"]').exists()).toBe(false)
         await email.setValue('preview@example.test')
-        await focusButton!.trigger('click')
-
-        expect(wrapper.get('[aria-pressed="true"]').text()).toBe('Fokus')
-        expect(wrapper.get('#admin-login-email').element).toBe(email.element)
         expect((email.element as HTMLInputElement).value).toBe('preview@example.test')
         wrapper.unmount()
     })

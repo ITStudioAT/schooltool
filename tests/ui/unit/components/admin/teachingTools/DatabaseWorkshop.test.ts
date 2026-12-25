@@ -1163,6 +1163,37 @@ describe('DatabaseWorkshop mit lokalem Konto', () => {
         expect(findExactButton(readOnlyEntry, 'Beispieldaten')).toBeUndefined()
     })
 
+    it('zeigt die Seitennavigation über den Datensätzen und blättert in Gruppen von zehn', async () => {
+        const accountId = 'werkstatt-konto-seitennavigation'
+        const initial = run({ action: 'sql', sql: `
+            CREATE TABLE nummern (id INTEGER PRIMARY KEY);
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 11)
+            INSERT INTO nummern SELECT i FROM n;
+        ` })
+        workshopSnapshots.set(accountId, { revision: 1, bytes: initial.bytes, name: 'Werkstatt', festivalExampleChecked: true })
+        vi.stubGlobal('Worker', WorkshopWorkerDouble)
+        const view = openWorkshop(accountId)
+        await vi.waitFor(() => expect(view.get('#workshop-table-heading').text()).toBe('nummern'))
+
+        const pagination = view.get('[aria-label="Seiten der Tabelle"]')
+        const previous = findExactButton(pagination, 'Zurück')!
+        const next = findExactButton(pagination, 'Weiter')!
+        const rows = () => view.findAll('.records-table tbody tr').map(row => row.get('td').text())
+        expect(pagination.get('[role="status"]').text().replace(/\s+/g, ' ')).toBe('1–10 von 11')
+        expect(previous.element).toBeDisabled()
+        expect(rows()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 1)))
+
+        await next.trigger('click')
+        await vi.waitFor(() => expect(rows()).toEqual(['11']))
+        expect(next.element).toBeDisabled()
+
+        await findExactButton(view, 'Löschen')!.trigger('click')
+        await findExactButton(view, 'Datensatz löschen')!.trigger('click')
+        await vi.waitFor(() => expect(pagination.get('[role="status"]').text().replace(/\s+/g, ' ')).toBe('1–10 von 10'))
+        expect(previous.element).toBeDisabled()
+        expect(next.element).toBeDisabled()
+    })
+
     it('begrenzt die Beispieldaten auf die freien Plätze und deaktiviert das Anlegen an der Grenze', async () => {
         const accountId = 'werkstatt-konto-restplaetze'
         const initial = run({ action: 'sql', sql: `

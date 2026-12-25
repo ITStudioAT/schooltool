@@ -234,6 +234,25 @@
                                 <button class="control" type="button" @click="pendingDelete = null">Abbrechen</button>
                             </div>
                         </div>
+                        <nav class="record-pagination form-actions" aria-label="Seiten der Tabelle">
+                            <span class="hint" role="status">
+                                <template v-if="workspace.table.records.length">
+                                    {{ workspace.table.offset + 1 }}–{{ workspace.table.offset + workspace.table.records.length }}
+                                    <template v-if="workspace.table.recordCount !== null"> von {{ workspace.table.recordCount }}</template>
+                                </template>
+                                <template v-else>Keine Datensätze</template>
+                            </span>
+                            <div class="form-actions">
+                                <button class="control" type="button" :disabled="busy || !workspace.table.offset"
+                                    @click="page(-1)">Zurück</button>
+                                <span class="hint">
+                                    Seite {{ workspace.table.offset / recordPageSize + 1 }}<template v-if="workspace.table.recordCount !== null">
+                                        von {{ Math.max(1, Math.ceil(workspace.table.recordCount / recordPageSize)) }}</template>
+                                </span>
+                                <button class="control" type="button" :disabled="busy || !workspace.table.more"
+                                    @click="page(1)">Weiter</button>
+                            </div>
+                        </nav>
                         <div class="data-scroll" tabindex="0" role="region" :aria-label="`Datensätze in ${workspace.table.name}`">
                             <table class="records-table">
                                 <thead><tr>
@@ -263,11 +282,6 @@
                             </table>
                         </div>
                         <p v-if="workspace.table.fields.length > 10" class="hint">Seitlich scrollen, um alle Spalten und Aktionen zu sehen.</p>
-                        <nav v-if="workspace.table.offset || workspace.table.more" class="form-actions paging" aria-label="Seiten der Tabelle">
-                            <button class="control" type="button" :disabled="busy || !workspace.table.offset" @click="page(-1)">Zurück</button>
-                            <span>Seite {{ workspace.table.offset / recordPageSize + 1 }}</span>
-                            <button class="control" type="button" :disabled="busy || !workspace.table.more" @click="page(1)">Weiter</button>
-                        </nav>
                     </template>
                 </section>
 
@@ -863,6 +877,7 @@ function exportDatabase() {
 .database-workshop :deep(code), .database-workshop :deep(pre) { font-family: var(--mono); }
 .database-workshop :deep(pre) { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 9px; background: var(--paper); font-size: .83rem; }
 .data-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.record-pagination { justify-content: space-between; }
 .data-scroll table { width: 100%; border-collapse: collapse; text-align: start; font-size: .86rem; }
 .data-scroll :is(th, td) { border-bottom: 1px solid var(--line); padding: 7px 10px; text-align: start; max-width: 28rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .data-scroll thead { background: #e8f1f3; font-family: var(--mono); }
@@ -885,6 +900,10 @@ function exportDatabase() {
 .delete-structure-summary { overflow-wrap: anywhere; }
 .replacement { display: grid; gap: 8px; border-color: #d7bc81; background: #fff9e9; color: #644607; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (pointer: fine) {
+    .records-table tbody td { padding-block: 3px; }
+    .records-table .row-actions .control { min-height: 32px; padding-block: 3px; }
+}
 @media (max-width: 720px) {
     .workbench { grid-template-columns: minmax(0, 1fr); }
     .table-list { border-inline-end: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }

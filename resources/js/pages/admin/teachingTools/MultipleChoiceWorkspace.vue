@@ -43,7 +43,7 @@
                 <template v-if="!catalogEditing">
                     <div class="mc-toolbar mc-catalog-heading">
                         <div>
-                            <h2>Meine Fragenkataloge</h2>
+                            <h2>Multiple Choice Tests</h2>
                             <p class="text-body-2 text-medium-emphasis mt-1">{{ catalogs.length }} {{ catalogs.length === 1 ? 'Katalog' : 'Kataloge' }}</p>
                         </div>
                         <v-spacer v-if="!v4" />

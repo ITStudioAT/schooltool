@@ -5,7 +5,8 @@
                 <header :class="depth === 0 ? 'grading-overview-group-header' : 'grading-overview-group-header grading-overview-group-header--nested'">
                     <div class="grading-overview-group-heading">
                         <h4 class="grading-overview-group-title">{{ item.name }}</h4>
-                        <p class="grading-overview-kind">Gruppennote</p>
+                        <p class="grading-overview-kind">Gruppennote<slot name="group-lf-type" :group="item.group" /></p>
+                        <slot name="group-calculation" :group="item.group" />
                     </div>
                     <div class="grading-overview-actions">
                         <slot name="group-actions" :group="item.group" />
@@ -17,6 +18,12 @@
                         :parts="item.directParts"
                         :adjustment-states="adjustmentStates"
                         :depth="depth + 1">
+                        <template #group-lf-type="slotProps">
+                            <slot name="group-lf-type" v-bind="slotProps" />
+                        </template>
+                        <template #group-calculation="slotProps">
+                            <slot name="group-calculation" v-bind="slotProps" />
+                        </template>
                         <template #group-actions="slotProps">
                             <slot name="group-actions" v-bind="slotProps" />
                         </template>
@@ -43,7 +50,7 @@
                         <p v-else class="grading-overview-note">Keine Leistungsarten zugeordnet.</p>
                     </template>
                 </div>
-                <div class="grading-overview-actions">
+                <div v-if="depth === 0 || !isDirectPart(item.part)" class="grading-overview-actions">
                     <slot name="part-actions" :part="item.part" />
                 </div>
             </div>
@@ -129,7 +136,7 @@ export default {
 
 .grading-overview-group-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 18px;
@@ -207,6 +214,7 @@ export default {
 }
 
 .grading-overview-group-heading {
+    flex: 1 1 240px;
     min-width: 0;
 }
 

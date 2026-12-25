@@ -52,6 +52,9 @@ class TeachingEntryAreaResource extends JsonResource
                 if (isset($group['weights']) && collect($group['weights'])->map(fn (array $item): string => isset($item['group_id']) ? 'group:'.$item['group_id'] : 'part:'.$item['part_id'])->sort()->values()->all() !== $expectedChildren) {
                     unset($group['weights']);
                 }
+                if (isset($group['custom_grade_thresholds'])) {
+                    $group['custom_grade_thresholds'] = (object) $group['custom_grade_thresholds'];
+                }
 
                 return $group;
             })->all(),
