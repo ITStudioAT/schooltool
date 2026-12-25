@@ -3,13 +3,14 @@
         <header class="shared-explanation__toolbar"><a :href="returnUrl" class="shared-explanation__close" aria-label="Erklärung schließen" title="Erklärung schließen"><span aria-hidden="true">×</span> Schließen</a></header>
         <p v-if="loading" role="status">Erklärung wird geladen …</p>
         <section v-else-if="error" role="alert"><h1>Erklärung nicht verfügbar</h1><p>{{ error }}</p><button type="button" @click="load">Erneut prüfen</button></section>
-        <component :is="explanationComponent" v-else-if="explanationComponent" v-bind="explanationProps" />
+        <component :is="explanationComponent" v-else-if="explanationComponent"
+            v-bind="componentProps" @navigate="navigateRaspberryPi" />
     </main>
 </template>
 
 <script setup>
-import { ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { explanation as curriculumExplanation } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumUnitFileController'
 import { explanation as teachingExplanation } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { explanation as courseExplanation } from '@/actions/App/Http/Controllers/Student/CourseController'
@@ -17,13 +18,27 @@ import { teachingExplanationComponent } from '@/helpers/teachingExplanations'
 
 const props = defineProps({ materialContext: { type: String, required: true } })
 const route = useRoute()
+const router = useRouter()
 const loading = ref(false)
 const explanationComponent = shallowRef(null)
 const explanationProps = shallowRef({})
+const raspberryPiLab = teachingExplanationComponent('raspberry-pi')
+const componentProps = computed(() => {
+    if (explanationComponent.value !== raspberryPiLab) return explanationProps.value
+
+    const { chapter, step, page } = route.query
+    return { locationQuery: { chapter, step, page } }
+})
 const error = ref('')
 const returnUrl = ref('/')
 let loadVersion = 0
 const materialActions = { curriculum: curriculumExplanation, teaching: teachingExplanation, course: courseExplanation }
+
+function navigateRaspberryPi({ chapter, step, page }) {
+    if (explanationComponent.value !== raspberryPiLab) return
+
+    void router.push({ query: { ...route.query, chapter, step, page }, hash: route.hash })
+}
 
 async function load() {
     const currentVersion = ++loadVersion

@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.35
+
+- Das Raspberry-Pi-Labor ergänzt die Projekte „Blink“ und „Button & LED“. Interaktive Schaltbilder zeigen die GPIO-Pins, den Anschluss einer externen LED und die Kontakte des Drucktasters.
+- „Erste Schritte“ und „Projekt Blink“ stehen als PDF zur Verfügung. Die neuen Erklärungen lassen sich einzeln als Unterrichtsmaterial teilen und über Gastlinks öffnen.
+
 ## 3.58.34
 
 - Die Erklärungen enthalten einen Einstieg in den Raspberry Pi Pico 2: Thonny und MicroPython einrichten, erste Befehle ausprobieren und die eingebaute LED steuern. Die Erklärung lässt sich als Unterrichtsmaterial teilen.

@@ -9,6 +9,8 @@ import { formatPoints } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { teachingExplanationCategories, teachingExplanations } from '@/helpers/teachingExplanations'
 import DatabaseWorkshop from '@/pages/admin/teachingTools/DatabaseWorkshop.vue'
 import DatabaseLearningLab from '@/pages/admin/teachingTools/DatabaseLearningLab.vue'
+import RaspberryPiLearningLab from '@/pages/admin/teachingTools/RaspberryPiLearningLab.vue'
+import raspberryPiStartPdfUrl from '@/pages/admin/teachingTools/erste-schritte-raspberry-pi-pico-2.pdf?inline'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
 vi.mock('@/pages/admin/teachingTools/MultipleChoiceWorkspace.vue', () => ({
@@ -2003,13 +2005,16 @@ describe('Teaching tools navigation', () => {
         await steps[1].trigger('click')
         const teacherLesson = lab().get('h2').text()
         expect(teacherLesson).toBe('Thonny installieren')
+        await vi.waitFor(() => expect(router.currentRoute.value.query).toMatchObject({
+            chapter: 'start', step: 'thonny-installieren', page: 'herunterladen',
+        }))
 
         await button('Vorschau').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] article h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
         expect(wrapper.get('[role="dialog"]').text()).not.toContain('Freigaben')
         await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
-        await vi.waitFor(() => expect(lab().get('h2').text()).toBe(teacherLesson))
-        expect(router.currentRoute.value.query.preview).toBeUndefined()
+        await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
+        expect(lab().get('h2').text()).toBe(teacherLesson)
 
         await focusModeEntry(wrapper)!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('dialog[open] h2').text()).toBe(teacherLesson))
@@ -2022,6 +2027,242 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('.explanations__back').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(raspberryOverviewPath)
+    })
+
+    it('opens Projekt Blink and persists all ten lesson pages without opening the preview', async () => {
+        const overview = '/admin/teaching-tools/explanations/raspberry-pi/overview'
+        const { wrapper, router } = await renderTools(overview, 'mailpit', 42, ['teacher'], true)
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        expect(cards.findAll('a').map(link => link.attributes('aria-label'))).toEqual([
+            'Erste Schritte öffnen', 'Projekt Blink öffnen', 'Button & LED öffnen',
+        ])
+
+        await cards.get('[aria-label="Projekt Blink öffnen"]').trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('.explanation-detail article h2').text()).toBe('Ziel'))
+        const detail = wrapper.get('.explanation-detail')
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/projekt-blink')
+        expect(detail.findAll('h1').map(heading => heading.text())).toEqual(['Projekt Blink'])
+        expect(detail.get('.explanations__back').attributes('href')).toBe(overview)
+        const lesson = () => detail.get('article')
+        expect(lesson().text()).toContain('Wir lassen eine externe LED blinken.')
+        const pdf = lesson().get('a[download="projekt-blink.pdf"]')
+        expect(pdf.text()).toBe('Projekt Blink als PDF')
+        expect(pdf.attributes('href')).toMatch(/\/projekt-blink\.pdf(?:\?.*)?$/)
+        const pageNav = () => lesson().get('[aria-label="Projekt-Blink-Seiten"]')
+        const pageLabels = [
+            'Ziel', 'Material', 'Widerstände', 'Farbcode', 'LED und Widerstand', 'Physik & Berechnung',
+            'Breadboard', 'LED anschließen', 'Programmieren', 'Code optimieren',
+        ]
+        const pageSlugs = [
+            'ziel', 'material', 'widerstaende', 'farbcode', 'led-und-widerstand', 'physik',
+            'breadboard', 'led-anschliessen', 'programmieren', 'code-optimieren',
+        ]
+        expect(pageNav().findAll('button').map(button => button.text().replace(/^\d+\s*/, ''))).toEqual(pageLabels)
+        const action = (label: string) => lesson().findAll('button').find(button => button.text() === label)!
+        const pageHeadings = [
+            'Ziel',
+            'Das brauchst du',
+            'Widerstände',
+            'Farbcode',
+            'LED und Widerstand kurz verstehen',
+            'Physik & Berechnung',
+            'Das Breadboard (Steckbrett) verstehen',
+            'LED anschließen',
+            'Blinken programmieren',
+            'Code optimieren',
+        ]
+        expect(action('Zurück').attributes()).toHaveProperty('disabled')
+        expect(lesson().find('pre').exists()).toBe(false)
+        await pageNav().findAll('button')[0].trigger('click')
+        await flushPromises()
+
+        for (const [index, title] of pageHeadings.entries()) {
+            expect(lesson().findAll('h2').map(heading => heading.text())).toEqual([title])
+            expect(router.currentRoute.value.query.seite).toBe(pageSlugs[index])
+            expect(pageNav().get('[aria-current="step"]').attributes('aria-label'))
+                .toBe(`Seite ${index + 1}: ${pageLabels[index]}`)
+            if (title === 'Das brauchst du') {
+                expect(lesson().findAll('li')[0].text()).toContain('Raspberry Pi Pico 2 mit angelöteten Stiftleisten')
+                expect(lesson().text()).toMatch(/220\s*Ω/)
+                expect(lesson().text()).not.toContain('Farbringe:')
+                expect(detail.text()).not.toContain('Wir lassen eine externe LED blinken.')
+            }
+            if (title === 'Widerstände') {
+                expect(lesson().find('table').exists()).toBe(false)
+                expect(lesson().text()).not.toContain('Ring 1:')
+                expect(lesson().text()).toMatch(/1\s*kΩ/)
+                expect(lesson().text()).toMatch(/10\s*kΩ/)
+            }
+            if (title === 'Farbcode') {
+                expect(lesson().text()).toContain('4-Band-Code')
+                expect(lesson().get('[aria-label="Widerstände mit ihren vier Farbringen"]').findAll('svg')).toHaveLength(3)
+                expect(lesson().text()).toMatch(/22\s*×\s*10\s*=\s*220\s*Ω/)
+                expect(lesson().text()).toMatch(/209\s*(?:[–-]|bis)\s*231\s*Ω/)
+                const colorReference = lesson().get('details')
+                expect(colorReference.get('summary').text()).toBe('Farbtabelle zum Nachschlagen')
+                expect(colorReference.attributes()).not.toHaveProperty('open')
+                expect(colorReference.get('table').text()).toContain('Silber')
+            }
+            if (title === 'LED und Widerstand kurz verstehen') {
+                expect(lesson().text()).not.toContain('Spannung und Strom einer LED')
+            }
+            if (title === 'Physik & Berechnung') {
+                expect(lesson().text()).toContain('Spannung und Strom einer LED')
+                expect(lesson().text()).toContain('Datenblatt')
+                expect(lesson().text()).toContain('5,9 mA')
+            }
+            if (title === 'Blinken programmieren') {
+                expect(lesson().get('pre').text()).not.toContain('except')
+            }
+            if (index < pageHeadings.length - 1) {
+                await action('Weiter').trigger('click')
+                await flushPromises()
+            }
+        }
+        expect(action('Weiter').attributes()).toHaveProperty('disabled')
+        const optimizedCode = lesson().get('pre').text()
+        expect(optimizedCode).toContain('led = Pin(15, Pin.OUT)')
+        expect(optimizedCode).toContain('except KeyboardInterrupt:')
+        expect(optimizedCode).toContain('finally:')
+        expect(optimizedCode).toContain('# GP15')
+        expect(lesson().text()).toContain('Python ignoriert ihn bis zum Zeilenende.')
+        expect(document.activeElement).toBe(lesson().get('h2').element)
+
+        await action('Zurück').trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Blinken programmieren')
+        await action('Zurück').trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('LED anschließen')
+        expect(lesson().text()).toContain('Bauen nur bei ausgestecktem USB')
+        const activeWiringStep = () => lesson().get('[aria-label="Aufbauschritte"] [aria-current="step"]').text()
+        const nextWiringStep = () => lesson().findAll('button').find(button => button.text() === 'Nächster Aufbauschritt')!.trigger('click')
+        expect(activeWiringStep()).toContain('Pico bereitlegen')
+        await nextWiringStep()
+        await flushPromises()
+        expect(activeWiringStep()).toContain('Pico einsetzen')
+        await nextWiringStep()
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('LED anschließen')
+        expect(activeWiringStep()).toContain('Widerstand')
+        expect(router.currentRoute.value.query).toMatchObject({ seite: 'led-anschliessen', aufbau: '2' })
+        await pageNav().findAll('button')[0].trigger('click')
+        await flushPromises()
+        expect(lesson().get('h2').text()).toBe('Ziel')
+        expect(router.currentRoute.value.query).toEqual({ seite: 'ziel' })
+
+        await wrapper.findAll('button').find(button => button.text() === 'Vorschau')!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Projekt Blink'))
+        expect(focusModeEntry(wrapper)).toBeUndefined()
+        const preview = wrapper.get('[role="dialog"] article')
+        expect(preview.get('h2').text()).toBe('Ziel')
+        await preview.get('button[aria-label="Seite 4: Farbcode"]').trigger('click')
+        await flushPromises()
+        expect(preview.get('h2').text()).toBe('Farbcode')
+        await preview.get('button[aria-label="Seite 9: Programmieren"]').trigger('click')
+        await flushPromises()
+        expect(preview.get('h2').text()).toBe('Blinken programmieren')
+        expect(router.currentRoute.value.query).toMatchObject({ seite: 'ziel', preview: '1', previewPage: 'programmieren' })
+    })
+
+    it('restores a Projekt Blink subsection from a direct URL and browser history', async () => {
+        const path = '/admin/teaching-tools/explanations/projekt-blink'
+        const { wrapper, router } = await renderTools(`${path}?seite=led-anschliessen&aufbau=3&ansicht=test#projekt`, 'mailpit', 42, ['teacher'], true)
+        const article = () => wrapper.get('article.blink-explanation')
+        const activeWiringStep = () => article().get('[aria-label="Aufbauschritte"] [aria-current="step"]').text()
+        await vi.waitFor(() => expect(article().get('h2').text()).toBe('LED anschließen'))
+        expect(activeWiringStep()).toMatch(/^3\b/)
+
+        await article().get('[aria-label="Seite 7: Breadboard"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query).toEqual({ ansicht: 'test', seite: 'breadboard' })
+        expect(router.currentRoute.value.hash).toBe('#projekt')
+        router.back()
+        await vi.waitFor(() => expect(activeWiringStep()).toMatch(/^3\b/))
+        router.forward()
+        await vi.waitFor(() => expect(article().get('h2').text()).toBe('Das Breadboard (Steckbrett) verstehen'))
+
+        await router.push(`${path}?seite=led-anschliessen&aufbau=0&aufbau=4`)
+        expect(activeWiringStep()).toMatch(/^0\b/)
+        await router.push(`${path}?seite=unbekannt`)
+        expect(article().get('h2').text()).toBe('Ziel')
+    })
+
+    it('opens Button & LED and restores the illustrated material list from its own URL', async () => {
+        const path = '/admin/teaching-tools/explanations/button-led'
+        const { wrapper, router } = await renderTools(`${path}?seite=material`, 'mailpit', 42, ['teacher'], true)
+        const lesson = () => wrapper.get('.explanation-detail article')
+        await vi.waitFor(() => expect(lesson().get('img').attributes('src')).toContain('button-led-material.png'))
+        expect(lesson().findAll('li').map(item => item.text())).toContain('2 Widerstände mit je 10 kΩ')
+        expect(lesson().text()).toMatch(/220\s*Ω/)
+
+        await lesson().findAll('button').find(button => /^1\s*·?\s*Ziel$/.test(button.text()))!.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query.seite).toBe('ziel')
+        expect(lesson().text()).toContain('gedrückt')
+        expect(lesson().text()).toContain('loslässt')
+        expect(lesson().text()).toContain('Momenttaster')
+        expect(lesson().find('img').exists()).toBe(false)
+
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('img').attributes('src')).toContain('button-led-material.png'))
+        expect(router.currentRoute.value.query.seite).toBe('material')
+    })
+
+    it('shows the same button state in the contacts and the general Pico circuit in Button & LED', async () => {
+        const path = '/admin/teaching-tools/explanations/button-led'
+        const { wrapper, router } = await renderTools(`${path}?seite=taster`, 'mailpit', 42, ['teacher'], true)
+        const contacts = () => wrapper.get('section[aria-labelledby="button-led-contacts-title"]')
+        await vi.waitFor(() => expect(contacts().get('h2').text()).toBe('Taster verstehen'))
+        const state = (label: string) => contacts().findAll('button').find(button => button.text() === label)!
+        const status = () => contacts().get('[aria-live="polite"]').text()
+        const diagramLabels = () => contacts().findAll('svg[role="img"]').map(diagram => diagram.attributes('aria-label'))
+
+        expect(state('Losgelassen').attributes('aria-pressed')).toBe('true')
+        expect(status()).toMatch(/getrennt|offen/)
+        expect(status()).toContain('1 (HIGH)')
+        expect(diagramLabels()).toEqual([expect.stringContaining('losgelassen'), expect.stringContaining('Messpunkt liegen über den Pull-up-Widerstand etwa 3,3 V')])
+
+        await state('Gedrückt').trigger('click')
+        expect(state('Gedrückt').attributes('aria-pressed')).toBe('true')
+        expect(state('Losgelassen').attributes('aria-pressed')).toBe('false')
+        expect(status()).toMatch(/verbunden|geschlossen/)
+        expect(status()).toContain('0 (LOW)')
+        expect(diagramLabels()).toEqual([expect.stringContaining('gedrückt'), expect.stringContaining('Am Messpunkt liegen 0 V an')])
+        expect(contacts().text()).toContain('Oben bleiben 3,3 V')
+        expect(contacts().text()).not.toContain('GP13')
+        expect(router.currentRoute.value.query.seite).toBe('taster')
+
+        await state('Losgelassen').trigger('click')
+        expect(status()).toMatch(/getrennt|offen/)
+    })
+
+    it('keeps the Projekt Blink page when opening and leaving focus mode', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/projekt-blink', 'mailpit', 42, ['teacher'], true)
+        const blink = () => wrapper.get('article.blink-explanation')
+        const pageButton = (label: string) => blink().get(`button[aria-label="${label}"]`)
+        await vi.waitFor(() => expect(blink().get('h2').text()).toBe('Ziel'))
+        await pageButton('Seite 3: Widerstände').trigger('click')
+        await flushPromises()
+
+        const entry = focusModeEntry(wrapper)!
+        await entry.trigger('click')
+        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(true))
+        const dialog = wrapper.get('dialog[open]')
+        expect(router.currentRoute.value.query.focus).toBe('1')
+        expect(dialog.get(`#${dialog.attributes('aria-labelledby')}`).text()).toBe('Projekt Blink')
+        expect(dialog.get('h2').text()).toBe('Widerstände')
+
+        await pageButton('Seite 6: Physik & Berechnung').trigger('click')
+        await flushPromises()
+        expect(dialog.get('h2').text()).toBe('Physik & Berechnung')
+        expect(router.currentRoute.value.query).toMatchObject({ seite: 'physik', focus: '1' })
+        const exit = dialog.findAll('button').find(button => button.text().trim() === 'Fokusmodus beenden')!
+        await exit.trigger('click')
+        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(false))
+        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(blink().get('h2').text()).toBe('Physik & Berechnung')
+        expect(document.activeElement).toBe(entry.element)
     })
 
     it('shows one Thonny installation step at a time and returns to the last step from MicroPython', async () => {
@@ -2057,6 +2298,440 @@ describe('Teaching tools navigation', () => {
         await progress().get('[aria-label="Schritt 1: Herunterladen"]').trigger('click')
         expect(lesson().get('h3').text()).toBe('Schritt 1 von 3: Thonny herunterladen')
         expect(progress().get('[aria-current="step"]').attributes('aria-label')).toBe('Schritt 1: Herunterladen')
+    })
+
+    it('offers three Raspberry Pi chapters without Einrichten and keeps the bare lab URL as default', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/raspberry-pi/overview', 'mailpit', 42, ['teacher'], true)
+        const overviewLink = wrapper.get('[aria-label="Erste Schritte öffnen"]')
+        expect(overviewLink.attributes('href')).toBe('/admin/teaching-tools/explanations/raspberry-pi')
+
+        await overviewLink.trigger('click')
+        await flushPromises()
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+
+        const lab = wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        expect(lab.get('[aria-label="Lernteile"]').findAll('button').map(button => button.text())).toEqual([
+            '1Erste Schritte', '2Ausprobieren', '3Grundbegriffe',
+        ])
+        expect(lab.text()).not.toContain('Einrichten')
+        expect(lab.text()).not.toContain('Den Pico 2 mit Thonny verbinden')
+        expect(lab.get('[aria-label="Lernteile"]').get('[aria-current="step"]').text()).toContain('Erste Schritte')
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/raspberry-pi')
+        expect(router.currentRoute.value.query).toEqual({})
+    })
+
+    it('continues from the Raspberry Pi LED program to the programming basics and back', async () => {
+        const path = '/admin/teaching-tools/explanations/raspberry-pi'
+        const { wrapper, router } = await renderTools(`${path}?chapter=ausprobieren&step=eingebaute-led`, 'mailpit', 42, ['teacher'], true)
+        const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        const heading = () => lab().get('h2').text()
+        const action = (label: string) => lab().findAll('button').find(button => button.text() === label)!
+
+        await vi.waitFor(() => expect(heading()).toBe('Die eingebaute LED steuern'))
+        await action('Weiter').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({
+            chapter: 'grundbegriffe', step: 'modul-und-import',
+        }))
+        expect(heading()).toBe('Modul und Import')
+
+        await action('Zurück').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({
+            chapter: 'ausprobieren', step: 'eingebaute-led',
+        }))
+        expect(heading()).toBe('Die eingebaute LED steuern')
+
+        await lab().get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.step).toBe('modul-und-import'))
+        await action('Weiter').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.step).toBe('klasse-objekt-variable'))
+        expect(heading()).toBe('Klasse, Objekt und Variable')
+        await action('Weiter').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.step).toBe('methoden-und-oop'))
+        expect(heading()).toBe('Was ist objektorientierte Programmierung?')
+        expect(action('Weiter').attributes()).toHaveProperty('disabled')
+    })
+
+    it('writes Raspberry chapter, step and Thonny page slugs to the URL from tabs and Weiter/Zurück', async () => {
+        const labPath = '/admin/teaching-tools/explanations/raspberry-pi'
+        const { wrapper, router } = await renderTools(`${labPath}?quelle=kurs#labor`, 'mailpit', 42, ['teacher'], true)
+        const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        const heading = () => lab().get('h2').text()
+        const boardHeading = () => lab().find('.board-toolbar h3')
+        const query = () => router.currentRoute.value.query
+        const button = (label: string) => lab().findAll('button')
+            .find(item => item.text().replace(/^\d+/, '').trim() === label)!
+
+        await vi.waitFor(() => expect(button('Thonny installieren')).toBeDefined())
+
+        await lab().get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(heading()).toBe('Erste Befehle in MicroPython')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'ausprobieren', step: 'erste-micropython-befehle', quelle: 'kurs' }))
+        expect('page' in query()).toBe(false)
+        expect(router.currentRoute.value.hash).toBe('#labor')
+
+        await lab().get('[aria-label="Lernteile"]').findAll('button')[0].trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'start', step: 'was-ist-ein-raspberry-pi-pico-2' }))
+        expect('page' in query()).toBe(false)
+
+        await button('Thonny installieren').trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'start', step: 'thonny-installieren', page: 'herunterladen' }))
+        expect(boardHeading().text()).toBe('Schritt 1 von 3: Thonny herunterladen')
+
+        const thonnySteps = () => lab().get('[aria-label="Thonny-Installationsschritte"]')
+        await thonnySteps().get('[aria-label="Schritt 2: Installieren"]').trigger('click')
+        await vi.waitFor(() => expect(query().page).toBe('installieren'))
+        expect(boardHeading().text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(query().quelle).toBe('kurs')
+        expect(router.currentRoute.value.hash).toBe('#labor')
+
+        await thonnySteps().get('[aria-label="Schritt 3: Standardansicht"]').trigger('click')
+        await vi.waitFor(() => expect(query().page).toBe('standardansicht'))
+        expect(boardHeading().text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+
+        await button('Weiter').trigger('click')
+        await vi.waitFor(() => expect(query().step).toBe('micropython-installieren'))
+        expect(heading()).toBe('MicroPython installieren')
+        expect('page' in query()).toBe(false)
+
+        await button('Weiter').trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'ausprobieren', step: 'erste-micropython-befehle' }))
+        expect(heading()).toBe('Erste Befehle in MicroPython')
+        expect(lab().get('[aria-label="Lernteile"]').get('[aria-current="step"]').text()).toContain('Ausprobieren')
+        expect('page' in query()).toBe(false)
+
+        await button('Zurück').trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'start', step: 'micropython-installieren' }))
+        expect(heading()).toBe('MicroPython installieren')
+        expect('page' in query()).toBe(false)
+
+        await button('Zurück').trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ chapter: 'start', step: 'thonny-installieren', page: 'standardansicht' }))
+        expect(boardHeading().text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(query().quelle).toBe('kurs')
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expect(router.currentRoute.value.path).toBe(labPath)
+    })
+
+    it('restores the Raspberry Pi lesson and Thonny page from the determined URL on fresh mount and browser back/forward', async () => {
+        const labPath = '/admin/teaching-tools/explanations/raspberry-pi'
+        const first = await renderTools(labPath, 'mailpit', 42, ['teacher'], true)
+        const firstLab = () => first.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        await firstLab().get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        await firstLab().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await vi.waitFor(() => expect(first.router.currentRoute.value.query).toMatchObject({
+            chapter: 'ausprobieren', step: 'eingebaute-led',
+        }))
+        const ledUrl = first.router.currentRoute.value.fullPath
+
+        await firstLab().get('[aria-label="Lernteile"]').findAll('button')[0].trigger('click')
+        await firstLab().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await firstLab().get('[aria-label="Thonny-Installationsschritte"]').get('[aria-label="Schritt 2: Installieren"]').trigger('click')
+        await vi.waitFor(() => expect(first.router.currentRoute.value.query).toMatchObject({
+            chapter: 'start', step: 'thonny-installieren', page: 'installieren',
+        }))
+        const installUrl = first.router.currentRoute.value.fullPath
+
+        const freshLed = await renderTools(ledUrl, 'mailpit', 42, ['teacher'], true)
+        const freshLedLab = freshLed.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        expect(freshLedLab.get('h2').text()).toBe('Die eingebaute LED steuern')
+        expect(freshLedLab.get('[aria-label="Lernteile"]').get('[aria-current="step"]').text()).toContain('Ausprobieren')
+        expect(freshLed.router.currentRoute.value.fullPath).toBe(ledUrl)
+
+        const freshInstall = await renderTools(installUrl, 'mailpit', 42, ['teacher'], true)
+        const freshInstallLab = freshInstall.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        expect(freshInstallLab.get('h2').text()).toBe('Thonny installieren')
+        expect(freshInstallLab.get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(freshInstallLab.get('[aria-label="Thonny-Installationsschritte"] [aria-current="step"]').attributes('aria-label'))
+            .toBe('Schritt 2: Installieren')
+
+        const { wrapper, router } = await renderTools(labPath, 'mailpit', 42, ['teacher'], true)
+        const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        const boardHeading = () => lab().get('.board-toolbar h3').text()
+        await vi.waitFor(() => expect(lab().findAll('button').length).toBeGreaterThan(0))
+
+        await lab().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.page).toBe('herunterladen'))
+        const herunterladenUrl = router.currentRoute.value.fullPath
+
+        await lab().get('[aria-label="Thonny-Installationsschritte"]').get('[aria-label="Schritt 2: Installieren"]').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.page).toBe('installieren'))
+        const installierenUrl = router.currentRoute.value.fullPath
+
+        await lab().get('.lesson-actions .primary').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.page).toBe('standardansicht'))
+        const standardansichtUrl = router.currentRoute.value.fullPath
+
+        router.back()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(installierenUrl))
+        await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 2 von 3: Installieren und öffnen'))
+
+        router.back()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(herunterladenUrl))
+        await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 1 von 3: Thonny herunterladen'))
+
+        router.back()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(labPath))
+        await vi.waitFor(() => expect(lab().get('h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+        expect(router.currentRoute.value.query).toEqual({})
+
+        router.forward()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(herunterladenUrl))
+        await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 1 von 3: Thonny herunterladen'))
+
+        router.forward()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(installierenUrl))
+        await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 2 von 3: Installieren und öffnen'))
+
+        router.forward()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(standardansichtUrl))
+        await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 3 von 3: Standardansicht einschalten'))
+    })
+
+    it('keeps Raspberry focus mode, student preview and teacher URL positions separate and restores them', async () => {
+        const labPath = '/admin/teaching-tools/explanations/raspberry-pi'
+        const { wrapper, router } = await renderTools(`${labPath}?quelle=kurs&chapter=ausprobieren&step=eingebaute-led#labor`, 'mailpit', 42, ['teacher'], true)
+        const query = () => router.currentRoute.value.query
+        const button = (label: string) => wrapper.findAll('button').find(item => item.text().trim() === label)!
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text()).toBe('Die eingebaute LED steuern'))
+
+        await focusModeEntry(wrapper)!.trigger('click')
+        await vi.waitFor(() => expect(query().focus).toBe('1'))
+        await vi.waitFor(() => expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
+
+        const focusDialog = () => wrapper.get('dialog[open]')
+        await focusDialog().get('[aria-label="Lernteile"]').findAll('button')[0].trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ focus: '1', chapter: 'start' }))
+
+        await focusDialog().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({
+            focus: '1', quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'herunterladen',
+        }))
+        expect(router.currentRoute.value.hash).toBe('#labor')
+
+        await focusDialog().get('.lesson-actions .primary').trigger('click')
+        await vi.waitFor(() => expect(query().page).toBe('installieren'))
+        expect(query().focus).toBe('1')
+        expect(focusDialog().get('h2').text()).toBe('Thonny installieren')
+        expect(focusDialog().get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(wrapper.findAll('article[aria-labelledby="raspberry-pi-lab-title"]')).toHaveLength(1)
+
+        await button('Fokusmodus beenden').trigger('click')
+        await vi.waitFor(() => expect(query().focus).toBeUndefined())
+        expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        expect(document.activeElement).toBe(focusModeEntry(wrapper)!.element)
+        expect(query()).toEqual({ quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren' })
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] .board-toolbar h3').text())
+            .toBe('Schritt 2 von 3: Installieren und öffnen')
+
+        await button('Vorschau').trigger('click')
+        await vi.waitFor(() => expect(query().preview).toBe('1'))
+        expect(query()).toEqual({
+            quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren', preview: '1',
+        })
+        expect(router.currentRoute.value.hash).toBe('#labor')
+
+        const previewDialog = () => wrapper.get('[role="dialog"]')
+        await vi.waitFor(() => expect(previewDialog().find('article h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+
+        await previewDialog().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await vi.waitFor(() => expect(query().previewPage).toBe('herunterladen'))
+        expect(query().previewChapter).toBe('start')
+        expect(query().previewStep).toBe('thonny-installieren')
+
+        await previewDialog().get('.lesson-actions .primary').trigger('click')
+        await vi.waitFor(() => expect(query().previewPage).toBe('installieren'))
+        await previewDialog().get('.lesson-actions .primary').trigger('click')
+        await vi.waitFor(() => expect(query().previewPage).toBe('standardansicht'))
+        expect(previewDialog().get('.board-toolbar h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(query()).toEqual({
+            quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren',
+            preview: '1', previewChapter: 'start', previewStep: 'thonny-installieren', previewPage: 'standardansicht',
+        })
+        expect(router.currentRoute.value.hash).toBe('#labor')
+
+        await previewDialog().get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        await vi.waitFor(() => expect(query().previewChapter).toBe('ausprobieren'))
+        expect(query().previewStep).toBe('erste-micropython-befehle')
+        expect('previewPage' in query()).toBe(false)
+        expect(previewDialog().get('h2').text()).toBe('Erste Befehle in MicroPython')
+        expect(query().page).toBe('installieren')
+
+        await previewDialog().get('[aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(query().preview).toBeUndefined())
+        expect(query()).toEqual({ quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren' })
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] .board-toolbar h3').text())
+            .toBe('Schritt 2 von 3: Installieren und öffnen'))
+        expect(router.currentRoute.value.path).toBe(labPath)
+    })
+
+    it('restores Raspberry preview from previewChapter, previewStep and previewPage on fresh mount and cleans labDestination and close', async () => {
+        const labPath = '/admin/teaching-tools/explanations/raspberry-pi'
+        const { wrapper, router } = await renderTools(
+            `${labPath}?quelle=kurs&chapter=ausprobieren&step=eingebaute-led&preview=1&previewChapter=start&previewStep=thonny-installieren&previewPage=standardansicht#labor`,
+            'mailpit', 42, ['teacher'], true,
+        )
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] article h2').text()).toBe('Thonny installieren'))
+        expect(wrapper.get('[role="dialog"] .board-toolbar h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(router.currentRoute.value.query.chapter).toBe('ausprobieren')
+        expect(router.currentRoute.value.query.step).toBe('eingebaute-led')
+
+        await wrapper.get('[role="dialog"] [aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
+        expect(router.currentRoute.value.query).toEqual({ quelle: 'kurs', chapter: 'ausprobieren', step: 'eingebaute-led' })
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text()).toBe('Die eingebaute LED steuern'))
+
+        const stale = await renderTools(
+            `${labPath}?chapter=start&step=thonny-installieren&page=installieren&previewChapter=ausprobieren&previewStep=eingebaute-led&previewPage=standardansicht&quelle=kurs#labor`,
+            'mailpit', 42, ['teacher'], true,
+        )
+        await vi.waitFor(() => expect(stale.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] .board-toolbar h3').text())
+            .toBe('Schritt 2 von 3: Installieren und öffnen'))
+        await stale.wrapper.findAll('.explanation-tools button').find(button => button.text().trim() === 'Vorschau')!.trigger('click')
+        await vi.waitFor(() => expect(stale.router.currentRoute.value.query.preview).toBe('1'))
+        expect(stale.router.currentRoute.value.query).toEqual({
+            chapter: 'start', step: 'thonny-installieren', page: 'installieren', quelle: 'kurs', preview: '1',
+        })
+        await vi.waitFor(() => expect(stale.wrapper.get('[role="dialog"] article h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
+
+        const both = await renderTools(
+            `${labPath}?chapter=ausprobieren&step=eingebaute-led&focus=1&preview=1&previewChapter=start&previewStep=thonny-installieren&previewPage=herunterladen&quelle=kurs#labor`,
+            'mailpit', 42, ['teacher'], true,
+        )
+        await vi.waitFor(() => expect(both.wrapper.get('[role="dialog"] article h2').text()).toBe('Thonny installieren'))
+        await both.wrapper.get('[role="dialog"] [aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(both.router.currentRoute.value.query.preview).toBeUndefined())
+        expect(both.router.currentRoute.value.query).toEqual({
+            chapter: 'ausprobieren', step: 'eingebaute-led', focus: '1', quelle: 'kurs',
+        })
+        expect(both.router.currentRoute.value.hash).toBe('#labor')
+        await vi.waitFor(() => expect((both.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
+        expect(both.wrapper.get('dialog[open] h2').text()).toBe('Die eingebaute LED steuern')
+    })
+
+    it.each([
+        {
+            query: 'chapter=gibtsnicht&step=gibtsnicht&page=gibtsnicht',
+            chapter: 'Erste Schritte', heading: 'Was ist ein Raspberry Pi Pico 2?', board: null,
+        },
+        {
+            query: 'chapter=einrichten&step=thonny-verbinden',
+            chapter: 'Erste Schritte', heading: 'Was ist ein Raspberry Pi Pico 2?', board: null,
+        },
+        {
+            query: 'chapter=ausprobieren&step=thonny-installieren&page=installieren',
+            chapter: 'Ausprobieren', heading: 'Erste Befehle in MicroPython', board: null,
+        },
+        {
+            query: 'chapter=start&step=thonny-installieren&page=gibtsnicht',
+            chapter: 'Erste Schritte', heading: 'Thonny installieren', board: 'Schritt 1 von 3: Thonny herunterladen',
+        },
+        {
+            query: 'chapter=start&step=thonny-installieren',
+            chapter: 'Erste Schritte', heading: 'Thonny installieren', board: 'Schritt 1 von 3: Thonny herunterladen',
+        },
+        {
+            query: 'chapter=start&step=thonny-installieren&page=installieren&page=standardansicht',
+            chapter: 'Erste Schritte', heading: 'Thonny installieren', board: 'Schritt 1 von 3: Thonny herunterladen',
+        },
+        {
+            query: 'chapter=ausprobieren&chapter=start&step=eingebaute-led&step=was-ist-ein-raspberry-pi-pico-2',
+            chapter: 'Erste Schritte', heading: 'Was ist ein Raspberry Pi Pico 2?', board: null,
+        },
+        {
+            query: 'chapter=ausprobieren&step=eingebaute-led&step=erste-micropython-befehle',
+            chapter: 'Ausprobieren', heading: 'Erste Befehle in MicroPython', board: null,
+        },
+        {
+            query: 'chapter=ausprobieren&step=eingebaute-led&page=standardansicht',
+            chapter: 'Ausprobieren', heading: 'Die eingebaute LED steuern', board: null,
+        },
+    ])('falls back per level safely for invalid Raspberry query ($query)', async ({ query, chapter, heading, board }) => {
+        const startUrl = `/admin/teaching-tools/explanations/raspberry-pi?${query}`
+        const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
+        const lab = wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+
+        expect(lab.get('h2').text()).toBe(heading)
+        expect(lab.get('[aria-label="Lernteile"]').get('[aria-current="step"]').text()).toContain(chapter)
+        if (board) {
+            expect(lab.get('.board-toolbar h3').text()).toBe(board)
+        } else {
+            expect(lab.find('.board-toolbar h3').exists()).toBe(false)
+        }
+        await flushPromises()
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+
+        const otherChapterHeading = chapter === 'Erste Schritte' ? 'Erste Befehle in MicroPython' : 'Was ist ein Raspberry Pi Pico 2?'
+        await lab.get('[aria-label="Lernteile"] button:not([aria-current])').trigger('click')
+        await vi.waitFor(() => expect(lab.get('h2').text()).toBe(otherChapterHeading))
+    })
+
+    it('implements the Raspberry locationQuery/navigate contract with synchronous init, silent restore and local fallback', async () => {
+        const controlled = mount(RaspberryPiLearningLab, {
+            props: { locationQuery: { chapter: 'start', step: 'thonny-installieren', page: 'standardansicht' } },
+        })
+        wrappers.push(controlled)
+
+        expect(controlled.get('h2').text()).toBe('Thonny installieren')
+        expect(controlled.get('.board-toolbar h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+
+        await controlled.get('.lesson-actions .primary').trigger('click')
+        expect(controlled.emitted('navigate')).toHaveLength(1)
+        expect(controlled.emitted('navigate')![0]).toStrictEqual([{ chapter: 'start', step: 'micropython-installieren', page: undefined }])
+
+        await controlled.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(controlled.emitted('navigate')![1]).toStrictEqual([
+            { chapter: 'ausprobieren', step: 'erste-micropython-befehle', page: undefined },
+        ])
+
+        await controlled.setProps({ locationQuery: { chapter: 'start', step: 'thonny-installieren', page: 'installieren' } })
+        await flushPromises()
+        expect(controlled.get('h2').text()).toBe('Thonny installieren')
+        expect(controlled.get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(controlled.emitted('navigate')).toHaveLength(2)
+
+        await controlled.setProps({ locationQuery: { chapter: ['ausprobieren', 'start'], step: 'eingebaute-led', page: null } })
+        await flushPromises()
+        expect(controlled.get('h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?')
+        expect(controlled.emitted('navigate')).toHaveLength(2)
+
+        const local = mount(RaspberryPiLearningLab, { props: { locationQuery: null } })
+        wrappers.push(local)
+        expect(local.get('h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?')
+
+        await local.get('.lesson-actions .primary').trigger('click')
+        expect(local.get('h2').text()).toBe('Thonny installieren')
+        await local.get('.lesson-actions .primary').trigger('click')
+        expect(local.get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        await local.get('[aria-label="Thonny-Installationsschritte"]').get('[aria-label="Schritt 3: Standardansicht"]').trigger('click')
+        expect(local.get('.board-toolbar h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        await local.get('.lesson-actions button.quiet-action').trigger('click')
+        expect(local.get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(local.emitted('navigate')).toBeUndefined()
+    })
+
+    it('offers the Erste Schritte PDF throughout the start chapter but not in later chapters', async () => {
+        const wrapper = mount(RaspberryPiLearningLab, {
+            props: { locationQuery: { chapter: 'start', step: 'thonny-installieren', page: 'standardansicht' } },
+        })
+        wrappers.push(wrapper)
+        const pdfLink = () => wrapper.find('a[download]')
+        const chapterButtons = wrapper.get('[aria-label="Lernteile"]').findAll('button')
+
+        expect(wrapper.get('.board-toolbar h3').text()).toBe('Schritt 3 von 3: Standardansicht einschalten')
+        expect(pdfLink().text()).toBe('Erste Schritte als PDF')
+        expect(pdfLink().attributes('download')).toBe('erste-schritte-raspberry-pi-pico-2.pdf')
+        expect(pdfLink().attributes('href')).toBe(raspberryPiStartPdfUrl)
+
+        await chapterButtons[1].trigger('click')
+        expect(pdfLink().exists()).toBe(false)
+        await chapterButtons[2].trigger('click')
+        expect(pdfLink().exists()).toBe(false)
+
+        await chapterButtons[0].trigger('click')
+        expect(pdfLink().attributes('href')).toBe(raspberryPiStartPdfUrl)
     })
 
     it('offers the database focus mode only in the V4 lab view, not in classic, overview, workshop, student preview or invalid focus value', async () => {
@@ -3030,7 +3705,7 @@ describe('Teaching tools navigation', () => {
         },
     )
 
-    it.each(teachingExplanations.filter(({ key }) => key !== 'raspberry-pi').map(({ key }) => key))(
+    it.each(teachingExplanations.filter(({ key, inline }) => key !== 'raspberry-pi' && !inline).map(({ key }) => key))(
         'offers the student preview without separate sharing for %s',
         async key => {
             const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${key}`)

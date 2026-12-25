@@ -56,6 +56,23 @@ it('renders the authorized neural network explanation in an isolated interactive
     expect(wrapper.text()).not.toContain('Veröffentlichen')
 })
 
+it('reopens the Raspberry Pi page from the material URL without reloading access between steps', async () => {
+    const get = vi.fn().mockResolvedValue({ data: { explanation: 'raspberry-pi' } })
+    vi.stubGlobal('axios', { get })
+    const { wrapper, router } = await renderShared('?chapter=start&step=thonny-installieren&page=installieren&other=kept#section')
+    await vi.waitFor(() => expect(wrapper.get('h3').text()).toContain('Installieren und öffnen'))
+
+    await wrapper.findAll('button').find(button => button.text() === 'Weiter')!.trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.query.page).toBe('standardansicht'))
+    expect(router.currentRoute.value.query.other).toBe('kept')
+    expect(router.currentRoute.value.hash).toBe('#section')
+    expect(get).toHaveBeenCalledTimes(1)
+
+    const restored = await renderShared(router.currentRoute.value.fullPath.slice('/learning-materials/course/73'.length))
+    await vi.waitFor(() => expect(restored.wrapper.get('h3').text()).toContain('Standardansicht einschalten'))
+})
+
 it('accepts frame size updates only from the explanation itself', async () => {
     vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { explanation: 'neural-network-learning' } }) })
     const { wrapper } = await renderShared()

@@ -14,7 +14,7 @@
             </header>
             <p v-if="unavailable" role="alert">Dieser Gastlink ist ungültig, abgelaufen oder wurde widerrufen.</p>
             <p v-else-if="!component" role="status">Erklärung wird geladen …</p>
-            <component :is="component" v-else :key="selected" v-bind="componentProps" />
+            <component :is="component" v-else :key="selected" v-bind="componentProps" @navigate="navigateRaspberryPi" />
         </main>
     </v-app>
 </template>
@@ -28,16 +28,45 @@ const items = ref([])
 const selected = ref('')
 const unavailable = ref(false)
 const token = window.location.hash.slice(1)
+const guestQuery = ref(new URLSearchParams(window.location.search))
+const raspberryPiKey = 'raspberry-pi'
 const groupedItems = computed(() => Object.groupBy(items.value, item => item.category))
 const component = computed(() => teachingExplanationComponent(selected.value))
 const componentProps = computed(() => {
     if (selected.value === 'database-fundamentals') return { standalone: true }
     if (selected.value === 'book-queries') return { guest: true }
+    if (selected.value === raspberryPiKey) {
+        const query = guestQuery.value
+        return { locationQuery: { chapter: query.get('chapter'), step: query.get('step'), page: query.get('page') } }
+    }
+
     return {}
 })
 let timer
 let request
-let pendingSelection = ''
+
+function explanationFromUrl(allowed) {
+    const key = guestQuery.value.get('explanation')
+    return allowed.find(item => item.key === key)?.key ?? allowed[0]?.key
+}
+
+function pushGuestQuery(values) {
+    const url = new URL(window.location.href)
+    for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) url.searchParams.delete(key)
+        else url.searchParams.set(key, value)
+    }
+    if (url.href === window.location.href) return
+
+    window.history.pushState(null, '', url)
+    guestQuery.value = url.searchParams
+}
+
+function navigateRaspberryPi({ chapter, step, page }) {
+    if (selected.value !== raspberryPiKey) return
+
+    pushGuestQuery({ explanation: raspberryPiKey, chapter, step, page })
+}
 
 function clearAccess() {
     items.value = []
@@ -73,9 +102,7 @@ async function load() {
             return
         }
         items.value = allowed
-        const preferred = pendingSelection || selected.value
-        selected.value = allowed.some(item => item.key === preferred) ? preferred : allowed[0].key
-        pendingSelection = ''
+        selected.value = explanationFromUrl(allowed)
         unavailable.value = false
         timer = setTimeout(remaining <= 30_000 ? clearAccess : load, Math.min(remaining, 30_000))
     } catch (error) {
@@ -84,9 +111,20 @@ async function load() {
 }
 
 function selectExplanation(key) {
-    pendingSelection = key
+    if (!items.value.some(item => item.key === key) || key === selected.value) return
+
+    pushGuestQuery({ explanation: key, chapter: undefined, step: undefined, page: undefined })
     selected.value = ''
     void load()
+}
+
+function restoreGuestLocation() {
+    guestQuery.value = new URLSearchParams(window.location.search)
+    const nextExplanation = explanationFromUrl(items.value)
+    if (nextExplanation && nextExplanation !== selected.value) {
+        selected.value = ''
+        void load()
+    }
 }
 
 function checkWhenVisible() {
@@ -96,11 +134,13 @@ function checkWhenVisible() {
 onMounted(() => {
     void load()
     document.addEventListener('visibilitychange', checkWhenVisible)
+    window.addEventListener('popstate', restoreGuestLocation)
 })
 onUnmounted(() => {
     clearTimeout(timer)
     request?.abort()
     document.removeEventListener('visibilitychange', checkWhenVisible)
+    window.removeEventListener('popstate', restoreGuestLocation)
 })
 </script>
 

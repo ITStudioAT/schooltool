@@ -3,8 +3,10 @@
         <header class="lab-header">
             <div>
                 <h1 id="raspberry-pi-lab-title">Raspberry Pi Pico 2</h1>
-                <p>Unser Kandidat: ein Mikrocontroller, den wir mit MicroPython programmieren.</p>
+                <p>Lernteil {{ chapterIndex + 1 }} von {{ chapters.length }}: <strong>{{ chapters[chapterIndex].title }}</strong></p>
             </div>
+            <a v-if="chapters[chapterIndex].slug === 'start'" class="quiet-action pdf-download" :href="ersteSchrittePdf"
+                download="erste-schritte-raspberry-pi-pico-2.pdf">Erste Schritte als PDF</a>
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
@@ -49,7 +51,7 @@
                                     <li v-for="(page, index) in boardPages" :key="page.title">
                                         <button type="button" :aria-label="`Schritt ${index + 1}: ${page.tab}`"
                                             :aria-current="boardPageIndex === index ? 'step' : undefined"
-                                            @click="boardPageIndex = index">
+                                            @click="goToBoardPage(index)">
                                             <span class="step-nav__number" aria-hidden="true">{{ index + 1 }}</span>
                                             <span class="step-nav__label">{{ page.tab }}</span>
                                         </button>
@@ -74,12 +76,24 @@
                                 </template>
                             </div>
 
-                            <pre v-if="step.board.code" class="code-example" :aria-label="step.board.codeLabel"><code>{{ step.board.code }}</code></pre>
+                            <pre v-if="boardCode" class="code-example" :aria-label="step.board.codeLabel"><code>{{ boardCode }}</code></pre>
+
+                            <section v-if="boardCodeNotes.length" class="code-notes">
+                                <h3>Zeile für Zeile erklärt</h3>
+                                <dl>
+                                    <div v-for="line in boardCodeNotes" :key="line.code">
+                                        <dt><code>{{ line.code }}</code></dt>
+                                        <dd>{{ line.explanation }}</dd>
+                                    </div>
+                                </dl>
+                            </section>
 
                             <div class="type-grid" :class="{ 'type-grid--single': boardCards.length === 1 }">
                                 <section v-for="card in boardCards" :key="card.title" class="type-card">
                                     <h3 v-if="!boardPage">{{ card.title }}</h3>
-                                    <p v-if="card.text">{{ card.text }}</p>
+                                    <p v-if="card.text">
+                                        {{ card.text }} <strong v-if="card.emphasis">{{ card.emphasis }}</strong>
+                                    </p>
                                     <a v-if="card.link" :href="card.link.href" target="_blank" rel="noopener noreferrer">
                                         {{ card.link.label }}
                                     </a>
@@ -106,8 +120,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import picoBoard from '../../../../images/teaching-tools/raspberry-pi-pico-2.png'
+import ersteSchrittePdf from './erste-schritte-raspberry-pi-pico-2.pdf?inline'
+
+const props = defineProps({
+    locationQuery: { type: Object, default: null },
+})
+const emit = defineEmits(['navigate'])
 
 const chapters = [
     {
@@ -147,6 +167,7 @@ const chapters = [
                 board: {
                     pages: [
                         {
+                            slug: 'herunterladen',
                             title: 'Thonny herunterladen',
                             tab: 'Herunterladen',
                             link: { href: 'https://thonny.org/', label: 'thonny.org öffnen (neuer Tab)' },
@@ -156,6 +177,7 @@ const chapters = [
                             ],
                         },
                         {
+                            slug: 'installieren',
                             title: 'Installieren und öffnen',
                             tab: 'Installieren',
                             steps: [
@@ -165,6 +187,7 @@ const chapters = [
                             ],
                         },
                         {
+                            slug: 'standardansicht',
                             title: 'Standardansicht einschalten',
                             tab: 'Standardansicht',
                             text: 'Ist die Menüleiste schon sichtbar? Springe direkt zum letzten Punkt.',
@@ -200,32 +223,6 @@ const chapters = [
         ],
     },
     {
-        slug: 'einrichten',
-        title: 'Einrichten',
-        steps: [
-            {
-                slug: 'thonny-verbinden',
-                tab: 'Pico verbinden',
-                title: 'Den Pico 2 mit Thonny verbinden',
-                summary: 'Thonny ist die Programmierumgebung auf deinem Computer. Dort schreibst du Code und liest die Ausgaben des Pico.',
-                board: {
-                    label: 'Verbinden und prüfen',
-                    flow: ['Pico anstecken', 'Thonny öffnen', 'MicroPython auswählen'],
-                    cards: [
-                        {
-                            title: 'Den Interpreter einstellen',
-                            text: 'Klicke in Thonny unten rechts auf die Python-Version und wähle „MicroPython (Raspberry Pi Pico)“. Falls mehrere Anschlüsse angezeigt werden, wähle den USB-Anschluss des Pico.',
-                        },
-                        {
-                            title: 'Verbindung erkennen',
-                            text: 'Sobald die Verbindung steht, erscheint unten in der Shell die Eingabeaufforderung >>>. Dort kannst du Befehle direkt ausprobieren.',
-                        },
-                    ],
-                },
-            },
-        ],
-    },
-    {
         slug: 'ausprobieren',
         title: 'Ausprobieren',
         steps: [
@@ -248,7 +245,7 @@ const chapters = [
                             text: 'Ohne Anführungszeichen berechnet der Pico zuerst 2 + 3 und zeigt dann das Ergebnis an.',
                         },
                     ],
-                    note: 'Die Zeichen >>> zeigt Thonny an. Tippe nur den Befehl dahinter.',
+                    note: 'Die Zeichen >>> zeigt Thonny an. Tippe nur den Befehl dahinter. Mit Strg+L leerst du die Anzeige der Thonny-Shell.',
                 },
             },
             {
@@ -269,16 +266,119 @@ const chapters = [
                         },
                     ],
                     codeLabel: 'MicroPython-Programm für die eingebaute LED',
-                    code: 'from machine import Pin\nfrom time import sleep\n\nled = Pin("LED", Pin.OUT)\nled.on()\nsleep(1)\nled.off()',
+                    annotatedCode: [
+                        { code: 'from machine import Pin', explanation: 'Importiert Pin. Damit kannst du Anschlüsse des Pico steuern.' },
+                        { code: 'from time import sleep', explanation: 'Importiert sleep. Damit kann das Programm eine Pause machen.' },
+                        { code: '' },
+                        {
+                            code: 'led = Pin("LED", Pin.OUT)',
+                            explanation: 'Richtet den Anschluss der eingebauten LED als Ausgang ein. Die Variable led steht danach für diesen Ausgang.',
+                        },
+                        { code: 'led.on()', explanation: 'Schaltet die LED ein.' },
+                        { code: 'sleep(1)', explanation: 'Wartet eine Sekunde. Die LED bleibt dabei an.' },
+                        { code: 'led.off()', explanation: 'Schaltet die LED wieder aus.' },
+                    ],
+                },
+            },
+        ],
+    },
+    {
+        slug: 'grundbegriffe',
+        title: 'Grundbegriffe',
+        steps: [
+            {
+                slug: 'modul-und-import',
+                tab: 'Modul & Import',
+                title: 'Modul und Import',
+                summary: 'Unser LED-Programm beginnt mit zwei Importen. So können wir die Hardware steuern und Wartezeiten einbauen, ohne den Code dafür selbst zu schreiben.',
+                board: {
+                    label: 'Code · Importe am Programmanfang',
+                    codeLabel: 'Die zwei Importzeilen des LED-Programms',
+                    code: 'from machine import Pin\nfrom time import sleep',
+                    cards: [
+                        {
+                            title: 'Modul',
+                            text: 'Ein Modul bündelt zusammengehörigen Code. Das Modul machine enthält Bausteine für die Hardware des Pico, time enthält Zeitfunktionen.',
+                        },
+                        {
+                            title: 'Import',
+                            text: 'Der Import macht Pin aus machine und sleep aus time direkt verfügbar.',
+                            emphasis: 'Groß- und Kleinschreibung zählen: Pin ist nicht dasselbe wie pin. Schreibe auch from und import klein.',
+                        },
+                    ],
+                },
+            },
+            {
+                slug: 'klasse-objekt-variable',
+                tab: 'Klasse, Objekt, Variable',
+                title: 'Klasse, Objekt und Variable',
+                summary: 'Mit einer einzigen Zeile richten wir den Ausgang der eingebauten LED ein. Dabei treffen die Begriffe Klasse, Objekt und Variable direkt aufeinander.',
+                board: {
+                    label: 'Code · Ausgang einrichten',
+                    codeLabel: 'Eine Zeile zum Erzeugen des Pin-Objekts',
+                    code: 'led = Pin("LED", Pin.OUT)',
+                    cards: [
+                        {
+                            title: 'Klasse',
+                            text: 'Pin ist eine Klasse, also eine Vorlage. Sie legt fest, was Pin-Objekte können und wie sie eingerichtet werden.',
+                        },
+                        {
+                            title: 'Objekt',
+                            text: 'Der Aufruf Pin("LED", Pin.OUT) erzeugt ein konkretes Pin-Objekt. Es ist nicht die LED selbst, sondern steuert ihren Anschluss.',
+                        },
+                        {
+                            title: 'Variable',
+                            text: 'Die Variable led verweist auf das erzeugte Objekt. Das Zeichen = weist der Variablen das Objekt zu.',
+                        },
+                    ],
+                },
+            },
+            {
+                slug: 'methoden-und-oop',
+                tab: 'Methoden & OOP',
+                title: 'Was ist objektorientierte Programmierung?',
+                summary: 'Nun lassen wir das Objekt led etwas tun. Dazu rufen wir Methoden auf und legen mit einer eigenständigen Funktion eine Pause ein.',
+                board: {
+                    label: 'Code · LED ein- und ausschalten',
+                    codeLabel: 'Drei Aufrufe zum Schalten der LED und Warten',
+                    code: 'led.on()\nsleep(1)\nled.off()',
+                    cards: [
+                        {
+                            title: 'Methode',
+                            text: 'on() und off() sind Methoden: Wir rufen sie über den Punkt direkt am Objekt led auf. sleep(1) ist hier dagegen eine eigenständige Funktion, die nicht an einem Objekt hängt.',
+                        },
+                        {
+                            title: 'Objektorientierte Programmierung',
+                            text: 'Programme werden um Objekte herum aufgebaut. Objekte verbinden Zustand und Verhalten: Hier ist der Zustand des Ausgangs an oder aus, und Methoden ändern diesen Zustand. Wir verwenden eine vorhandene Klasse und müssen keine eigene schreiben.',
+                        },
+                    ],
+                    note: 'Denkfrage: Welche Aufrufe ändern den Zustand der LED und welcher wartet nur?',
                 },
             },
         ],
     },
 ]
 
-const chapterIndex = ref(0)
-const stepIndex = ref(0)
-const boardPageIndex = ref(0)
+function findSlugIndex(items, slug) {
+    if (typeof slug !== 'string') return 0
+
+    return Math.max(0, items.findIndex(item => item.slug === slug))
+}
+
+function resolveLocation(query) {
+    const chapter = findSlugIndex(chapters, query?.chapter)
+    const chapterSteps = chapters[chapter].steps
+    const step = findSlugIndex(chapterSteps, query?.step)
+    const pages = chapterSteps[step].board.pages ?? []
+    const boardPage = findSlugIndex(pages, query?.page)
+
+    return { chapter, step, boardPage }
+}
+
+const initialLocation = resolveLocation(props.locationQuery)
+const chapterIndex = ref(initialLocation.chapter)
+const stepIndex = ref(initialLocation.step)
+const boardPageIndex = ref(initialLocation.boardPage)
 const stepHeading = ref(null)
 const boardPageHeading = ref(null)
 
@@ -287,10 +387,44 @@ const step = computed(() => steps.value[stepIndex.value])
 const boardPages = computed(() => step.value.board.pages ?? [])
 const boardPage = computed(() => boardPages.value[boardPageIndex.value])
 const boardCards = computed(() => boardPage.value ? [boardPage.value] : step.value.board.cards)
+const boardCode = computed(() => step.value.board.annotatedCode?.map(({ code }) => code).join('\n') ?? step.value.board.code)
+const boardCodeNotes = computed(() => step.value.board.annotatedCode?.filter(({ explanation }) => explanation) ?? [])
 const isFirstStep = computed(() => chapterIndex.value === 0 && stepIndex.value === 0 && boardPageIndex.value === 0)
 const isLastStep = computed(() => chapterIndex.value === chapters.length - 1
     && stepIndex.value === steps.value.length - 1
     && boardPageIndex.value >= boardPages.value.length - 1)
+
+watch(() => props.locationQuery, (query) => {
+    if (!query) return
+
+    const location = resolveLocation(query)
+    if (location.chapter === chapterIndex.value && location.step === stepIndex.value
+        && location.boardPage === boardPageIndex.value) return
+
+    showLocation(location)
+})
+
+function emitLocation() {
+    if (!props.locationQuery) return
+
+    const currentChapter = chapters[chapterIndex.value]
+    const currentStep = currentChapter.steps[stepIndex.value]
+    const pages = currentStep.board.pages ?? []
+    emit('navigate', {
+        chapter: currentChapter.slug,
+        step: currentStep.slug,
+        page: pages.length ? pages[boardPageIndex.value]?.slug : undefined,
+    })
+}
+
+async function showLocation({ chapter, step, boardPage }) {
+    chapterIndex.value = chapter
+    stepIndex.value = step
+    boardPageIndex.value = boardPage
+    await nextTick()
+    const heading = boardPageHeading.value ?? stepHeading.value
+    heading?.focus()
+}
 
 function goToChapter(index) {
     showStep(index, 0)
@@ -300,6 +434,13 @@ function goToStep(index) {
     showStep(chapterIndex.value, index)
 }
 
+function goToBoardPage(index) {
+    if (index < 0 || index >= boardPages.value.length) return
+
+    boardPageIndex.value = index
+    emitLocation()
+}
+
 async function showStep(chapter, index, fromEnd = false) {
     if (chapter < 0 || chapter >= chapters.length) return
     if (index < 0 || index >= chapters[chapter].steps.length) return
@@ -307,6 +448,7 @@ async function showStep(chapter, index, fromEnd = false) {
     chapterIndex.value = chapter
     stepIndex.value = index
     boardPageIndex.value = fromEnd ? Math.max(0, boardPages.value.length - 1) : 0
+    emitLocation()
     await nextTick()
     const heading = boardPageHeading.value ?? stepHeading.value
     heading?.focus()
@@ -316,6 +458,7 @@ async function move(direction) {
     const nextBoardPage = boardPageIndex.value + direction
     if (nextBoardPage >= 0 && nextBoardPage < boardPages.value.length) {
         boardPageIndex.value = nextBoardPage
+        emitLocation()
         await nextTick()
         boardPageHeading.value?.focus()
         return
@@ -367,6 +510,7 @@ async function move(direction) {
 .lab-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .lab-header h1 { font-size: clamp(1.95rem, 3.9vw, 3.45rem); line-height: 1.07; letter-spacing: -.05em; font-weight: 780; }
 .lab-header p { padding-top: 5px; color: var(--muted); }
+.pdf-download { display: inline-flex; align-items: center; text-decoration: none; }
 .lab-chapters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
 .lab-chapters button, .step-nav button {
     display: flex;
@@ -478,6 +622,19 @@ async function move(direction) {
     font: .9rem/1.6 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+.code-notes h3 { margin-bottom: 4px; font-size: 1rem; font-weight: 730; }
+.code-notes dl, .code-notes dd { margin: 0; }
+.code-notes dl > div {
+    display: grid;
+    gap: 2px 14px;
+    padding-block: 7px;
+    border-bottom: 1px solid var(--line);
+}
+.code-notes dt { color: var(--accent); font-size: .88rem; font-weight: 650; overflow-wrap: anywhere; }
+.code-notes dd { color: var(--ink); font-size: .9rem; }
+@container (min-width: 550px) {
+    .code-notes dl > div { grid-template-columns: minmax(0, 28ch) minmax(0, 1fr); align-items: baseline; }
 }
 .type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .type-grid--single { grid-template-columns: minmax(0, 1fr); }

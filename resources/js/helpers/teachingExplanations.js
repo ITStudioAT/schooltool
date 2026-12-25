@@ -21,6 +21,8 @@ const explanationComponents = {
     'book-queries': defineAsyncComponent(() => import('@/pages/admin/teachingTools/BookQueriesExplanation.vue')),
     'database-workshop': defineAsyncComponent(() => import('@/pages/admin/teachingTools/DatabaseWorkshop.vue')),
     'raspberry-pi': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiLearningLab.vue')),
+    'projekt-blink': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiBlinkExplanation.vue')),
+    'button-led': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiButtonLedExplanation.vue')),
 }
 
 export const teachingExplanationCategories = [
@@ -61,6 +63,18 @@ export const teachingExplanations = [
     {
         key: 'raspberry-pi', category: 'raspberry-pi', title: 'Erste Schritte',
         description: 'Lerne den Raspberry Pi Pico 2 kennen und starte mit MicroPython.',
+    },
+    {
+        key: 'projekt-blink', category: 'raspberry-pi', title: 'Projekt Blink',
+        description: 'Wir lassen eine externe LED blinken.',
+        inline: true,
+        focusTitleId: 'raspberry-pi-blink-title',
+    },
+    {
+        key: 'button-led', category: 'raspberry-pi', title: 'Button & LED',
+        description: 'Mit einem Drucktaster schaltest du eine LED an und aus.',
+        inline: true,
+        focusTitleId: 'raspberry-pi-button-led-title',
     },
 ].map(item => item.category === 'number-systems'
     ? { sourceSystem: 'Dezimal', ...item, ...numberSystemNotation(item.base), sourceNotation: numberSystemNotation(item.sourceBase || 10) }

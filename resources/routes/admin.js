@@ -161,6 +161,8 @@ export const routes = [
         props: { section: 'explanations', category: 'raspberry-pi' },
         meta: { capability: 'teaching', explanationOverview: true },
     },
+    { path: '/admin/teaching-tools/explanations/projekt-blink', component: TeachingTools, props: { section: 'explanations', explanation: 'projekt-blink' }, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/explanations/button-led', component: TeachingTools, props: { section: 'explanations', explanation: 'button-led' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases/workshop', component: TeachingTools, props: { section: 'explanations', category: 'database-workshop' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/database-workshop', redirect: '/admin/teaching-tools/explanations/databases/workshop' },
     { path: '/admin/teaching-tools/explanations/table-design', component: TeachingTools, props: { section: 'explanations', explanation: 'table-design' }, meta: { capability: 'teaching' } },

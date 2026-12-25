@@ -51,6 +51,8 @@ describe('admin routes', () => {
         ['/admin/teaching-tools/explanations', { section: 'explanations' }],
         ['/admin/teaching-tools/explanations/number-systems', { section: 'explanations', category: 'number-systems' }],
         ['/admin/teaching-tools/explanations/databases', { section: 'explanations', category: 'databases' }],
+        ['/admin/teaching-tools/explanations/projekt-blink', { section: 'explanations', explanation: 'projekt-blink' }],
+        ['/admin/teaching-tools/explanations/button-led', { section: 'explanations', explanation: 'button-led' }],
         ['/admin/teaching-tools/explanations/table-design', { section: 'explanations', explanation: 'table-design' }],
         ['/admin/teaching-tools/explanations/book-queries', { section: 'explanations', explanation: 'book-queries' }],
         ['/admin/teaching-tools/explanations/decimal-to-binary', { section: 'explanations', explanation: 'decimal-to-binary' }],

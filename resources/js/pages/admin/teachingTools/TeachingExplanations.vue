@@ -1,7 +1,7 @@
 <template>
     <section class="explanations" :class="{ 'explanations--v4': v4 }">
         <div class="explanation-tools">
-            <button v-if="inLabView" type="button" class="explanation-action" @click="previewOpened = true">
+            <button v-if="inLabView || currentExplanation?.inline" type="button" class="explanation-action" @click="previewOpened = true">
                 <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />Vorschau
             </button>
             <TeachingExplanationAccess v-if="currentExplanation || currentCategory || inDatabaseWorkshop"
@@ -11,14 +11,30 @@
                 <v-icon icon="mdi-fullscreen" size="20" aria-hidden="true" />Fokusmodus
             </button>
         </div>
+        <dialog v-if="inLabView || isInlineProject" ref="focusDialog" class="database-focus-dialog"
+            :aria-labelledby="currentExplanation?.focusTitleId ?? (inRaspberryPiLab ? 'raspberry-pi-lab-title' : 'database-lab-title')"
+            @cancel.prevent="closeFocusMode" @close="handleFocusDialogClose">
+            <header class="database-focus-toolbar">
+                <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
+                    <v-icon icon="mdi-fullscreen-exit" size="20" aria-hidden="true" />Fokusmodus beenden
+                </button>
+            </header>
+        </dialog>
         <template v-if="currentExplanation">
             <div class="explanation-detail">
                 <RouterLink :to="categoryDestination(explanationCategory)" class="explanations__back">← Zur Kategorie {{ explanationCategory.title }}</RouterLink>
                 <header class="explanation-detail__heading">
                     <h1>{{ currentExplanation.title }}</h1>
-                    <p class="explanation-detail__summary">{{ currentExplanation.description }}<template v-if="currentExplanation.category === 'number-systems'"> Mit eigener Zahl, Weiter, Zurück und Neustart.</template></p>
+                    <p v-if="!isInlineProject" class="explanation-detail__summary">{{ currentExplanation.description }}<template v-if="currentExplanation.category === 'number-systems'"> Mit eigener Zahl, Weiter, Zurück und Neustart.</template></p>
                 </header>
-                <section class="explanation-preview" :class="{ 'explanation-preview--book-queries': isBookQueries }"
+                <template v-if="currentExplanation.inline">
+                    <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
+                        <component :is="teachingExplanationComponent(currentExplanation.key)" v-if="!previewOpened"
+                            :embedded="!focusModeOpen || !focusDialog"
+                            :location-query="projectLocationQuery" @navigate="navigateProject" />
+                    </Teleport>
+                </template>
+                <section v-else class="explanation-preview" :class="{ 'explanation-preview--book-queries': isBookQueries }"
                     aria-labelledby="explanation-preview-title">
                     <div v-if="currentExplanation.category === 'number-systems'" class="explanation-preview__example" role="img" :aria-label="`Beispielumrechnung: ${currentExplanation.example} ${currentExplanation.sourceSystem} entspricht ${currentExplanation.result} ${currentExplanation.system}`">
                         <div class="explanation-preview__decimal" :class="{ 'explanation-preview__decimal--long': String(currentExplanation.example).length > 4 }"><span>{{ currentExplanation.sourceSystem }}</span><strong>{{ currentExplanation.sourceNotation.prefix }}{{ currentExplanation.example }}<sub v-if="currentExplanation.sourceNotation.subscript">{{ currentExplanation.sourceNotation.subscript }}</sub></strong></div>
@@ -43,18 +59,10 @@
             <RouterLink v-else :to="categoryDestination(currentCategory)" class="explanations__back">
                 ← Zur Kategorie {{ currentCategory.title }}
             </RouterLink>
-            <dialog ref="focusDialog" class="database-focus-dialog"
-                :aria-labelledby="inRaspberryPiLab ? 'raspberry-pi-lab-title' : 'database-lab-title'"
-                @cancel.prevent="closeFocusMode" @close="handleFocusDialogClose">
-                <header class="database-focus-toolbar">
-                    <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
-                        <v-icon icon="mdi-fullscreen-exit" size="20" aria-hidden="true" />Fokusmodus beenden
-                    </button>
-                </header>
-            </dialog>
             <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
                 <KeepAlive>
-                    <component :is="raspberryPiLab" v-if="inRaspberryPiLab && !previewOpened" />
+                    <component :is="raspberryPiLab" v-if="inRaspberryPiLab && !previewOpened"
+                        :location-query="labLocationQuery" @navigate="navigateLab" />
                     <DatabaseLearningLab v-else-if="inDatabaseLab && !previewOpened"
                         :v4="v4"
                         :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
@@ -145,6 +153,7 @@ const inDatabaseLab = computed(() => props.category === databaseCategory.key && 
 const inDatabaseView = computed(() => inDatabaseLab.value || inDatabaseWorkshop.value)
 const inRaspberryPiLab = computed(() => props.category === raspberryPiLabKey && !route.meta.explanationOverview)
 const inLabView = computed(() => inDatabaseView.value || inRaspberryPiLab.value)
+const isInlineProject = computed(() => currentExplanation.value?.inline === true)
 const isBookQueries = computed(() => props.explanation === 'book-queries')
 const explanationCategory = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category))
 const currentCategory = computed(() => teachingExplanationCategories.find(item => item.key === props.category))
@@ -161,26 +170,53 @@ const labLocationQuery = computed(() => ({
     chapter: route.query.chapter,
     section: route.query.section,
     step: route.query.step,
+    page: route.query.page,
 }))
+const projectLocationQuery = computed(() => ({ page: route.query.seite, step: route.query.aufbau }))
 const previewLocationQuery = computed(() => ({
     chapter: route.query.previewChapter,
     section: route.query.previewSection,
     step: route.query.previewStep,
+    page: route.query.previewPage,
 }))
 const databaseOverviewLocation = computed(() => labDestination(categoryDestination(databaseCategory)))
-const previewProps = computed(() => previewKey.value === 'database-fundamentals'
-    ? { standalone: true, locationQuery: previewLocationQuery.value }
-    : currentExplanation.value?.previewProps ?? {})
+const previewProps = computed(() => {
+    if (previewKey.value === 'database-fundamentals') {
+        return { standalone: true, locationQuery: previewLocationQuery.value }
+    }
+    if (previewKey.value === raspberryPiLabKey) {
+        return { locationQuery: previewLocationQuery.value }
+    }
+    if (isInlineProject.value) {
+        return { locationQuery: { page: route.query.previewPage, step: route.query.previewStep } }
+    }
+
+    return currentExplanation.value?.previewProps ?? {}
+})
 const previewOpened = computed({
     get: () => Boolean(previewKey.value) && route.query.preview === '1',
     set(opened) {
-        const query = inLabView.value ? labDestination({ path: route.path }).query : { ...route.query }
+        if (inLabView.value) {
+            if (opened) {
+                pushQuery({ ...labDestination({ path: route.path }).query, preview: '1' })
+                return
+            }
+
+            const query = { ...route.query, preview: undefined }
+            for (const key of ['previewChapter', 'previewSection', 'previewStep', 'previewPage']) {
+                delete query[key]
+            }
+            pushQuery(query)
+            return
+        }
+
+        const query = { ...route.query }
         query.preview = opened ? '1' : undefined
         pushQuery(query)
     },
 })
-const focusModeAvailable = computed(() => (inRaspberryPiLab.value || (props.v4 && inDatabaseLab.value))
-    && !previewOpened.value && !currentExplanation.value)
+const focusModeAvailable = computed(() => (isInlineProject.value || ((inRaspberryPiLab.value || (props.v4 && inDatabaseLab.value))
+    && !currentExplanation.value)) && !previewOpened.value)
 const focusModeOpen = computed(() => focusModeAvailable.value && route.query.focus === '1')
 const focusDialog = ref(null)
 const focusEntryButton = ref(null)
@@ -203,7 +239,7 @@ function categoryCountLabel(categoryKey) {
 
 function labDestination(destination) {
     const query = { ...route.query }
-    for (const key of ['focus', 'preview', 'previewChapter', 'previewSection', 'previewStep']) {
+    for (const key of ['focus', 'preview', 'previewChapter', 'previewSection', 'previewStep', 'previewPage']) {
         delete query[key]
     }
 
@@ -218,10 +254,22 @@ function navigateLab(location) {
     pushQuery({ ...route.query, ...location })
 }
 
-function navigateLabPreview({ chapter, section, step }) {
-    if (previewKey.value !== 'database-fundamentals') return
+function navigateProject({ page, step }) {
+    pushQuery({ ...route.query, seite: page, aufbau: step })
+}
 
-    pushQuery({ ...route.query, previewChapter: chapter, previewSection: section, previewStep: step })
+function navigateLabPreview({ chapter, section, step, page }) {
+    if (isInlineProject.value) {
+        pushQuery({ ...route.query, previewPage: page, previewStep: step })
+        return
+    }
+    if (previewKey.value === 'database-fundamentals') {
+        pushQuery({ ...route.query, previewChapter: chapter, previewSection: section, previewStep: step })
+        return
+    }
+    if (previewKey.value !== raspberryPiLabKey) return
+
+    pushQuery({ ...route.query, previewChapter: chapter, previewStep: step, previewPage: page })
 }
 
 function openFocusMode() {

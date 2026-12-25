@@ -107,6 +107,16 @@ class TeachingExplanationCatalog
                 'title' => 'Raspberry Pi',
                 'category' => 'Raspberry Pi',
             ],
+            'projekt-blink' => [
+                'key' => 'projekt-blink',
+                'title' => 'Projekt Blink',
+                'category' => 'Raspberry Pi',
+            ],
+            'button-led' => [
+                'key' => 'button-led',
+                'title' => 'Button & LED',
+                'category' => 'Raspberry Pi',
+            ],
         ];
     }
 
