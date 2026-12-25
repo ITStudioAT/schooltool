@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.37
+
+- Aktualisiert die Redis-Bibliothek Predis auf die Sicherheitsversion 3.8.2. Dieser Patch enthält auch die Änderungen aus 3.58.36.
+
 ## 3.58.36
 
 - Unter „Berechnung neu“ lassen sich einzelne Leistungsarten direkt für die Gesamtnote auswählen. Gruppen sind optional. Bewertungskürzel können frei mit Werten von −2 bis +2 kombiniert werden.
