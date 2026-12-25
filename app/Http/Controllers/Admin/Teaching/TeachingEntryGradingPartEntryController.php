@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin\Teaching;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Teaching\StoreTeachingEntryGradingPartEntryRequest;
 use App\Http\Resources\Admin\Teaching\TeachingEntryDefinitionResource;
+use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
+use App\Support\TeachingGradingAdjustmentStructure;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TeachingEntryGradingPartEntryController extends Controller
@@ -20,25 +23,37 @@ class TeachingEntryGradingPartEntryController extends Controller
         $user = $this->authorizedUser();
         $this->ensureGradingPartBelongsToUser($entryGradingPart, $user);
 
-        $entryDefinition = TeachingEntryDefinition::query()
-            ->whereKey($request->integer('teaching_entry_definition_id'))
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
-            ->where('schoolyear_id', $user->schoolyear_id)
-            ->where('teaching_entry_area_id', $entryGradingPart->teaching_entry_area_id)
-            ->where('category', 'Benotung')
-            ->whereNull('teaching_entry_grading_part_id')
-            ->firstOrFail();
+        return DB::transaction(function () use ($request, $entryGradingPart, $user): TeachingEntryDefinitionResource {
+            $part = TeachingEntryGradingPart::query()->whereKey($entryGradingPart->id)->lockForUpdate()->firstOrFail();
+            $this->ensureGradingPartBelongsToUser($part, $user);
 
-        if (! $entryGradingPart->allowsEntry($entryDefinition)) {
-            throw ValidationException::withMessages(['teaching_entry_definition_id' => 'Dieser Eintragstyp ist für die gewählten Typengruppen nicht zulässig.']);
-        }
+            if ($part->is_direct_grading) {
+                throw ValidationException::withMessages([
+                    'teaching_entry_definition_id' => 'Direkte Benotungsteile enthalten genau eine fest zugeordnete Leistungsart.',
+                ]);
+            }
 
-        $entryDefinition->update([
-            'teaching_entry_grading_part_id' => $entryGradingPart->id,
-        ]);
+            $entryDefinition = TeachingEntryDefinition::query()
+                ->whereKey($request->integer('teaching_entry_definition_id'))
+                ->whereBelongsTo($user)
+                ->where('school_id', $user->school_id)
+                ->where('schoolyear_id', $user->schoolyear_id)
+                ->where('teaching_entry_area_id', $part->teaching_entry_area_id)
+                ->where('category', 'Benotung')
+                ->whereNull('teaching_entry_grading_part_id')
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        return new TeachingEntryDefinitionResource($entryDefinition->refresh());
+            if (! $part->allowsEntry($entryDefinition)) {
+                throw ValidationException::withMessages(['teaching_entry_definition_id' => 'Dieser Eintragstyp ist für die gewählten Typengruppen nicht zulässig.']);
+            }
+
+            $entryDefinition->update([
+                'teaching_entry_grading_part_id' => $part->id,
+            ]);
+
+            return new TeachingEntryDefinitionResource($entryDefinition->refresh());
+        });
     }
 
     public function destroy(
@@ -49,13 +64,51 @@ class TeachingEntryGradingPartEntryController extends Controller
         $this->ensureGradingPartBelongsToUser($entryGradingPart, $user);
         $this->ensureEntryBelongsToUser($entryDefinition, $user);
 
-        if ($entryDefinition->teaching_entry_grading_part_id !== $entryGradingPart->id) {
-            abort(404);
-        }
+        return DB::transaction(function () use ($entryGradingPart, $entryDefinition, $user): Response {
+            $area = TeachingEntryArea::query()
+                ->whereKey($entryGradingPart->teaching_entry_area_id)
+                ->whereBelongsTo($user)
+                ->where('school_id', $user->school_id)
+                ->where('schoolyear_id', $user->schoolyear_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $part = TeachingEntryGradingPart::query()->whereKey($entryGradingPart->id)->lockForUpdate()->firstOrFail();
+            $entry = TeachingEntryDefinition::query()->whereKey($entryDefinition->id)->lockForUpdate()->firstOrFail();
 
-        $entryDefinition->update(['teaching_entry_grading_part_id' => null]);
+            $this->ensureGradingPartBelongsToUser($part, $user);
+            $this->ensureEntryBelongsToUser($entry, $user);
 
-        return response()->noContent();
+            if ($entry->teaching_entry_grading_part_id !== $part->id) {
+                abort(404);
+            }
+
+            $entry->update(['teaching_entry_grading_part_id' => null]);
+
+            if ($part->is_direct_grading && ! $part->entryDefinitions()->exists()) {
+                $changes = [];
+                $groups = $area->grading_part_groups ?? [];
+                foreach ($groups as $index => $group) {
+                    if (collect($group['weights'] ?? [])->contains('teaching_entry_grading_part_id', $part->id)) {
+                        unset($groups[$index]['weights']);
+                        $changes['grading_part_groups'] = $groups;
+                    }
+                }
+                if (collect($area->grading_level_weights ?? [])->contains('teaching_entry_grading_part_id', $part->id)) {
+                    $remainingWeights = array_values(array_filter(
+                        $area->grading_level_weights,
+                        fn (array $row): bool => (int) ($row['teaching_entry_grading_part_id'] ?? 0) !== (int) $part->id,
+                    ));
+                    $changes['grading_level_weights'] = $remainingWeights === [] ? null : $remainingWeights;
+                }
+                if ($changes !== []) {
+                    $area->update($changes);
+                }
+                $part->delete();
+                TeachingGradingAdjustmentStructure::clearContextWeights($area, [$part->grading_group_id ?? 'root']);
+            }
+
+            return response()->noContent();
+        });
     }
 
     private function authorizedUser(): User

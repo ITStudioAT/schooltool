@@ -997,3 +997,543 @@ test('fixed percentages reject invalid values on create and update', function (m
         ->assertUnprocessable()->assertJsonValidationErrors('fixed_percentage');
     expect($part->refresh()->fixed_percentage)->toBeNull();
 })->with([0, -1, 100.001, 0.0001, 1.2345, 'invalid', '1e999']);
+
+test('direct activation creates a direct part atomically and opts the area in', function () {
+    $entry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+        'name' => 'Mitarbeit', 'short_name' => 'MA', 'has_properties' => true,
+        'properties_mode' => 'fixed', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ]);
+
+    $response = $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id,
+            'direct_entry_definition_id' => $entry->id,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('data.name', 'Mitarbeit')
+        ->assertJsonPath('data.is_direct_grading', true)
+        ->assertJsonPath('data.teaching_entry_area_id', $this->area->id)
+        ->assertJsonPath('data.grading_group_id', null)
+        ->assertJsonPath('data.allowed_entry_types', 'grades')
+        ->assertJsonPath('data.points_assessment_mode', 'individual')
+        ->assertJsonPath('data.weight', 1)
+        ->assertJsonPath('data.is_required', false)
+        ->assertJsonPath('data.fixed_percentage', null)
+        ->assertJsonPath('entry_area.id', $this->area->id)
+        ->assertJsonPath('entry_area.exclude_unassigned_from_grade', true)
+        ->assertJsonPath('entry_definitions.0.id', $entry->id);
+
+    $partId = $response->json('data.id');
+    $response->assertJsonPath('entry_definitions.0.teaching_entry_grading_part_id', $partId);
+    expect($response->json('entry_definitions'))->toHaveCount(1);
+
+    expect($entry->fresh()->teaching_entry_grading_part_id)->toBe($partId)
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeTrue();
+
+    $part = TeachingEntryGradingPart::query()->findOrFail($partId);
+    expect($part->is_direct_grading)->toBeTrue()
+        ->and($part->points_assessment_mode)->toBe('individual')
+        ->and($part->individual_points_weighting_mode)->toBe('weighted')
+        ->and($part->overall_points_grade_thresholds)->toBeNull()
+        ->and($part->sign_grade_thresholds)->toBeNull()
+        ->and($part->sign_adjustment)->toBeNull();
+
+    $this->getJson('/api/admin/teaching/entry_grading_parts')
+        ->assertOk()->assertJsonPath('data.0.is_direct_grading', true);
+    $this->getJson('/api/admin/teaching/entry_areas')
+        ->assertOk()->assertJsonPath('data.0.exclude_unassigned_from_grade', true);
+});
+
+test('direct activation derives allowed type group and keeps evaluation defaults despite overrides', function (string $mode, ?array $fixed, ?float $maximum, string $expectedGroup) {
+    $entry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+        'name' => 'Leistungsart '.$expectedGroup, 'has_properties' => true,
+        'properties_mode' => $mode, 'fixed_properties' => $fixed ?? [],
+        'maximum_points' => $maximum,
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id,
+            'direct_entry_definition_id' => $entry->id,
+            'name' => 'Manipulierter Name',
+            'weight' => 42,
+            'is_required' => true,
+            'fixed_percentage' => 55,
+            'allowed_entry_types' => 'non_points',
+            'points_assessment_mode' => 'overall',
+            'is_direct_grading' => false,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('data.name', 'Leistungsart '.$expectedGroup)
+        ->assertJsonPath('data.is_direct_grading', true)
+        ->assertJsonPath('data.allowed_entry_types', $expectedGroup)
+        ->assertJsonPath('data.weight', 1)
+        ->assertJsonPath('data.is_required', false)
+        ->assertJsonPath('data.fixed_percentage', null)
+        ->assertJsonPath('data.points_assessment_mode', 'individual')
+        ->assertJsonPath('data.individual_points_weighting_mode', 'weighted');
+})->with([
+    'points' => ['points', null, 20.0, 'points'],
+    'grades' => ['fixed', ['1', '2', '3', '4', '5'], null, 'grades'],
+    'plus minus signs' => ['plus_minus', [], null, 'signs'],
+    'fixed signs classification' => ['free', ['+', '-', '++'], null, 'signs'],
+]);
+
+test('direct activation rejects out-of-scope non-grading and already assigned entries without leftovers', function (string $boundary) {
+    $existingPart = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'name' => 'Bestand',
+    ]);
+    $attributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+        'name' => 'Kandidat', 'short_name' => 'KD',
+    ];
+    if ($boundary === 'category_weitere') {
+        $attributes['category'] = 'Weitere';
+    } else {
+        $attributes[$boundary] = match ($boundary) {
+            'user_id' => $this->otherTeacher->id,
+            'school_id' => School::factory()->create()->id,
+            'schoolyear_id' => Schoolyear::factory()->create(['school_id' => $this->school->id])->id,
+            'teaching_entry_area_id' => TeachingEntryArea::factory()->create([
+                'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+            ])->id,
+            'category' => 'Verhalten',
+            'teaching_entry_grading_part_id' => $existingPart->id,
+        };
+    }
+    $entry = TeachingEntryDefinition::factory()->create($attributes);
+    $originalPartId = $entry->fresh()->teaching_entry_grading_part_id;
+    $partCountBefore = TeachingEntryGradingPart::query()->count();
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id,
+            'direct_entry_definition_id' => $entry->id,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('direct_entry_definition_id');
+
+    expect($entry->fresh()->teaching_entry_grading_part_id)->toBe($originalPartId)
+        ->and(TeachingEntryGradingPart::query()->count())->toBe($partCountBefore)
+        ->and(TeachingEntryGradingPart::query()->where('is_direct_grading', true)->exists())->toBeFalse()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+})->with([
+    'other user' => 'user_id',
+    'other school' => 'school_id',
+    'other schoolyear' => 'schoolyear_id',
+    'other area' => 'teaching_entry_area_id',
+    'non grading category' => 'category',
+    'weitere category' => 'category_weitere',
+    'already assigned' => 'teaching_entry_grading_part_id',
+]);
+
+test('direct activation rejects foreign areas and invalid definition ids without opting in', function () {
+    $foreignArea = TeachingEntryArea::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->otherTeacher->id,
+    ]);
+    $entry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $foreignArea->id,
+            'direct_entry_definition_id' => $entry->id,
+        ])
+        ->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_area_id');
+
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id,
+        'direct_entry_definition_id' => 'keine-zahl',
+    ])->assertUnprocessable()->assertJsonValidationErrors('direct_entry_definition_id');
+
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id,
+        'direct_entry_definition_id' => 999999999,
+    ])->assertUnprocessable()->assertJsonValidationErrors('direct_entry_definition_id');
+
+    expect(TeachingEntryGradingPart::query()->where('is_direct_grading', true)->exists())->toBeFalse()
+        ->and($entry->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+});
+
+test('direct activation leaves no partial state when structure guard rejects the root change', function () {
+    $attributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ];
+    TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => 'Anpassung', 'points_assessment_mode' => 'sign_adjust']);
+    foreach (['Eins', 'Zwei', 'Drei'] as $name) {
+        TeachingEntryGradingPart::factory()->create([...$attributes, 'name' => $name, 'points_assessment_mode' => 'individual']);
+    }
+    $entry = TeachingEntryDefinition::factory()->create([
+        ...$attributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung', 'short_name' => 'SG',
+    ]);
+    $partCountBefore = TeachingEntryGradingPart::query()->count();
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id,
+            'direct_entry_definition_id' => $entry->id,
+        ])
+        ->assertUnprocessable()->assertJsonValidationErrors('direct_entry_definition_id');
+
+    expect(TeachingEntryGradingPart::query()->count())->toBe($partCountBefore)
+        ->and(TeachingEntryGradingPart::query()->where('is_direct_grading', true)->exists())->toBeFalse()
+        ->and($entry->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+});
+
+test('direct activation derives bounded unique names without overwriting existing parts or groups', function () {
+    $existing = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'name' => 'Kurztest',
+    ]);
+    $this->area->update([
+        'grading_part_groups' => [
+            ['id' => '00000000-0000-4000-8000-000000000099', 'name' => 'Kurztest (2)'],
+        ],
+    ]);
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $firstEntry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung', 'name' => 'Kurztest', 'short_name' => 'K1',
+    ]);
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $firstEntry->id,
+    ])->assertCreated()->assertJsonPath('data.name', 'Kurztest (3)');
+
+    $secondEntry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung', 'name' => 'Kurztest', 'short_name' => 'K2',
+    ]);
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $secondEntry->id,
+    ])->assertCreated()->assertJsonPath('data.name', 'Kurztest (4)');
+
+    expect($existing->fresh()->name)->toBe('Kurztest')
+        ->and($existing->fresh()->is_direct_grading)->toBeFalse()
+        ->and($this->area->fresh()->grading_part_groups[0]['name'])->toBe('Kurztest (2)');
+
+    $longName = str_repeat('ä', 140);
+    $longBase = mb_substr($longName, 0, 100);
+    $existingLong = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id, 'name' => $longBase,
+    ]);
+    $longEntry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung', 'name' => $longName, 'short_name' => 'LG',
+    ]);
+    $response = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $longEntry->id,
+    ])->assertCreated();
+
+    $derived = $response->json('data.name');
+    expect(mb_strlen($derived))->toBe(100)
+        ->and($derived)->toEndWith(' (2)')
+        ->and($existingLong->fresh()->name)->toBe($longBase);
+
+    $blankEntry = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung', 'name' => '   ', 'short_name' => 'FA',
+    ]);
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $blankEntry->id,
+    ])->assertCreated()->assertJsonPath('data.name', 'FA');
+});
+
+test('direct activation keeps groups unchanged and appends weight 1 to complete root level weights', function () {
+    $groupId = '00000000-0000-4000-8000-000000000001';
+    $baseAttributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ];
+    $p1 = TeachingEntryGradingPart::factory()->create([...$baseAttributes, 'name' => 'Teil A', 'grading_group_id' => $groupId, 'weight' => 3, 'fixed_percentage' => 25]);
+    $p2 = TeachingEntryGradingPart::factory()->create([...$baseAttributes, 'name' => 'Teil B', 'grading_group_id' => $groupId, 'weight' => 2]);
+    $p3 = TeachingEntryGradingPart::factory()->create([...$baseAttributes, 'name' => 'Einzelteil', 'grading_group_id' => null, 'weight' => 4]);
+    $groups = [
+        [
+            'id' => $groupId,
+            'name' => 'Basisgruppe',
+            'weights' => [
+                ['teaching_entry_grading_part_id' => $p1->id, 'weight' => 2.0],
+                ['teaching_entry_grading_part_id' => $p2->id, 'weight' => 3.0],
+            ],
+        ],
+    ];
+    $rootWeights = [
+        ['grading_group_id' => $groupId, 'weight' => 60.0],
+        ['teaching_entry_grading_part_id' => $p3->id, 'weight' => 40.0],
+    ];
+    $this->area->update(['grading_part_groups' => $groups, 'grading_level_weights' => $rootWeights]);
+    $groupsJsonBefore = $this->area->fresh()->getRawOriginal('grading_part_groups');
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $this->getJson('/api/admin/teaching/entry_areas')->assertOk()->assertJsonCount(2, 'data.0.grading_level_weights');
+
+    $entries = TeachingEntryDefinition::factory()->count(2)->create([
+        ...$baseAttributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+
+    $first = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entries[0]->id,
+    ])->assertCreated()->assertJsonPath('data.grading_group_id', null)->assertJsonPath('entry_area.exclude_unassigned_from_grade', true);
+
+    $firstPartId = $first->json('data.id');
+    $apiWeights = $first->json('entry_area.grading_level_weights');
+    expect($apiWeights)->toHaveCount(3)
+        ->and($apiWeights[0]['group_id'])->toBe($groupId)
+        ->and((float) $apiWeights[0]['weight'])->toBe(60.0)
+        ->and($apiWeights[1]['part_id'])->toBe($p3->id)
+        ->and((float) $apiWeights[1]['weight'])->toBe(40.0)
+        ->and($apiWeights[2]['part_id'])->toBe($firstPartId)
+        ->and((float) $apiWeights[2]['weight'])->toBe(1.0)
+        ->and(array_key_exists('teaching_entry_grading_part_id', $apiWeights[2]))->toBeFalse();
+
+    $storedArea = $this->area->fresh();
+    $storedWeights = $storedArea->grading_level_weights;
+    expect($storedWeights)->toHaveCount(3)
+        ->and($storedWeights[0]['grading_group_id'])->toBe($groupId)
+        ->and($storedWeights[2]['teaching_entry_grading_part_id'])->toBe($firstPartId)
+        ->and($storedArea->getRawOriginal('grading_part_groups'))->toBe($groupsJsonBefore);
+
+    $first->assertJsonPath('entry_area.grading_part_groups.0.name', 'Basisgruppe')
+        ->assertJsonPath('entry_area.grading_part_groups.0.part_ids', [$p1->id, $p2->id]);
+
+    $second = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entries[1]->id,
+    ])->assertCreated();
+    $secondPartId = $second->json('data.id');
+    $secondWeights = $second->json('entry_area.grading_level_weights');
+    expect($secondWeights)->toHaveCount(4)
+        ->and($secondWeights[2]['part_id'])->toBe($firstPartId)
+        ->and((float) $secondWeights[2]['weight'])->toBe(1.0)
+        ->and($secondWeights[3]['part_id'])->toBe($secondPartId)
+        ->and((float) $secondWeights[3]['weight'])->toBe(1.0);
+
+    expect($p1->fresh()->grading_group_id)->toBe($groupId)
+        ->and($p1->fresh()->weight)->toBe('3.000')
+        ->and($p1->fresh()->fixed_percentage)->toBe('25.000')
+        ->and($p3->fresh()->weight)->toBe('4.000')
+        ->and($p3->fresh()->fixed_percentage)->toBeNull();
+
+    $incomplete = [['teaching_entry_grading_part_id' => $p3->id, 'weight' => 100]];
+    $storedArea->update(['grading_level_weights' => $incomplete]);
+    $incompleteJson = $storedArea->fresh()->getRawOriginal('grading_level_weights');
+    $thirdEntry = TeachingEntryDefinition::factory()->create([
+        ...$baseAttributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $thirdEntry->id,
+    ])->assertCreated()->assertJsonPath('entry_area.grading_level_weights', null);
+
+    expect($this->area->fresh()->getRawOriginal('grading_level_weights'))->toBe($incompleteJson);
+});
+
+test('destroy on a direct part removes only its root weight row and keeps entries and opt-in', function () {
+    $baseAttributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ];
+    $p0 = TeachingEntryGradingPart::factory()->create([...$baseAttributes, 'name' => 'Stammteil', 'grading_group_id' => null, 'weight' => 5, 'fixed_percentage' => 15]);
+    $this->area->update([
+        'grading_level_weights' => [['teaching_entry_grading_part_id' => $p0->id, 'weight' => 100.0]],
+    ]);
+    $entries = TeachingEntryDefinition::factory()->count(3)->create([
+        ...$baseAttributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $d1 = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entries[0]->id,
+    ])->assertCreated()->json('data.id');
+    $d2 = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entries[1]->id,
+    ])->assertCreated()->json('data.id');
+
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$d1}")->assertNoContent();
+
+    $this->assertDatabaseMissing('teaching_entry_grading_parts', ['id' => $d1]);
+    expect($entries[0]->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeTrue();
+
+    $remaining = $this->area->fresh()->grading_level_weights;
+    expect($remaining)->toHaveCount(2)
+        ->and($remaining[0]['teaching_entry_grading_part_id'])->toBe($p0->id)
+        ->and($remaining[1]['teaching_entry_grading_part_id'])->toBe($d2);
+
+    $this->getJson('/api/admin/teaching/entry_areas')->assertOk()
+        ->assertJsonPath('data.0.grading_level_weights.0.part_id', $p0->id)
+        ->assertJsonPath('data.0.grading_level_weights.1.part_id', $d2)
+        ->assertJsonPath('data.0.exclude_unassigned_from_grade', true);
+
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$d2}")->assertNoContent();
+    $remaining = $this->area->fresh()->grading_level_weights;
+    expect($remaining)->toHaveCount(1)->and($remaining[0]['teaching_entry_grading_part_id'])->toBe($p0->id);
+
+    $d3 = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entries[2]->id,
+    ])->assertCreated()->json('data.id');
+    $this->area->update(['grading_level_weights' => [['teaching_entry_grading_part_id' => $d3, 'weight' => 1]]]);
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$d3}")->assertNoContent();
+    expect($this->area->fresh()->grading_level_weights)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeTrue()
+        ->and($p0->fresh()->weight)->toBe('5.000')
+        ->and($p0->fresh()->fixed_percentage)->toBe('15.000');
+});
+
+test('legacy destroy still clears grading level weights for non direct parts', function () {
+    $part = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'is_direct_grading' => false,
+    ]);
+    $this->area->update(['grading_level_weights' => [['teaching_entry_grading_part_id' => $part->id, 'weight' => 1]]]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->deleteJson("/api/admin/teaching/entry_grading_parts/{$part->id}")
+        ->assertNoContent();
+
+    expect($this->area->fresh()->grading_level_weights)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+});
+
+test('old assignment api cannot add a second entry type to a direct part', function () {
+    $attributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+        'has_properties' => true, 'properties_mode' => 'fixed', 'fixed_properties' => ['1', '2', '3', '4', '5'],
+    ];
+    $first = TeachingEntryDefinition::factory()->create([...$attributes, 'short_name' => 'E1']);
+    $second = TeachingEntryDefinition::factory()->create([...$attributes, 'short_name' => 'E2']);
+
+    $partId = $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $first->id,
+        ])->assertCreated()->json('data.id');
+
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$partId}/entries", [
+        'teaching_entry_definition_id' => $second->id,
+    ])->assertUnprocessable()->assertJsonValidationErrors('teaching_entry_definition_id');
+
+    expect($first->fresh()->teaching_entry_grading_part_id)->toBe($partId)
+        ->and($second->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and(TeachingEntryGradingPart::query()->findOrFail($partId)->entryDefinitions()->count())->toBe(1);
+});
+
+test('old detach path cleans an empty direct part wrapper without deleting entry or resetting area', function () {
+    $baseAttributes = [
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ];
+    $p0 = TeachingEntryGradingPart::factory()->create([...$baseAttributes, 'name' => 'Normalteil']);
+    $this->area->update(['grading_level_weights' => [['teaching_entry_grading_part_id' => $p0->id, 'weight' => 50]]]);
+    $entry = TeachingEntryDefinition::factory()->create([
+        ...$baseAttributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $directPartId = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'direct_entry_definition_id' => $entry->id,
+    ])->assertCreated()->json('data.id');
+
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$directPartId}/entries/{$entry->id}")
+        ->assertNoContent();
+
+    $this->assertModelExists($entry);
+    $this->assertDatabaseMissing('teaching_entry_grading_parts', ['id' => $directPartId]);
+    $area = $this->area->fresh();
+    expect($entry->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($area->exclude_unassigned_from_grade)->toBeTrue()
+        ->and($area->grading_level_weights)->toHaveCount(1)
+        ->and($area->grading_level_weights[0]['teaching_entry_grading_part_id'])->toBe($p0->id);
+
+    $normalEntry = TeachingEntryDefinition::factory()->create([
+        ...$baseAttributes, 'teaching_entry_grading_part_id' => null, 'category' => 'Benotung',
+    ]);
+    $this->postJson("/api/admin/teaching/entry_grading_parts/{$p0->id}/entries", [
+        'teaching_entry_definition_id' => $normalEntry->id,
+    ])->assertOk();
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$p0->id}/entries/{$normalEntry->id}")
+        ->assertNoContent();
+    $this->assertModelExists($p0);
+    expect($normalEntry->fresh()->teaching_entry_grading_part_id)->toBeNull();
+});
+
+test('legacy post without direct id remains unchanged and does not opt in the area', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'name' => '  Klassisch  ', 'weight' => 2,
+    ])->assertCreated()
+        ->assertJsonPath('data.name', 'Klassisch')
+        ->assertJsonPath('data.weight', 2)
+        ->assertJsonPath('data.is_direct_grading', false)
+        ->assertJsonMissingPath('entry_area')
+        ->assertJsonMissingPath('entry_definitions');
+
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Klassisch',
+    ])->assertUnprocessable()->assertJsonValidationErrors('name');
+
+    $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Null direkt', 'direct_entry_definition_id' => null,
+    ])->assertCreated()->assertJsonPath('data.name', 'Null direkt')->assertJsonPath('data.is_direct_grading', false);
+
+    expect($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse()
+        ->and(TeachingEntryGradingPart::query()->where('is_direct_grading', true)->exists())->toBeFalse();
+});
+
+test('previous year import does not copy area opt-in or direct part flags', function () {
+    $this->schoolyear->update(['concerns' => '2026/27']);
+    $previousSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $this->school->id, 'concerns' => '2025/26',
+    ]);
+    $importTeacher = User::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+    ]);
+    $importTeacher->assignRole('teacher');
+    $sourceArea = TeachingEntryArea::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $previousSchoolyear->id,
+        'user_id' => $importTeacher->id, 'name' => 'Vorjahresbereich', 'exclude_unassigned_from_grade' => true,
+    ]);
+    TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $previousSchoolyear->id,
+        'user_id' => $importTeacher->id, 'teaching_entry_area_id' => $sourceArea->id,
+        'category' => 'Benotung', 'short_name' => 'VA',
+    ]);
+
+    $this->actingAs($importTeacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry-area-imports')
+        ->assertCreated()
+        ->assertJsonPath('data.areas.0.exclude_unassigned_from_grade', false)
+        ->assertJsonPath('data.grading_parts.0.is_direct_grading', false);
+
+    $importedArea = TeachingEntryArea::query()
+        ->where('user_id', $importTeacher->id)
+        ->where('schoolyear_id', $this->schoolyear->id)
+        ->where('name', 'Vorjahresbereich')
+        ->firstOrFail();
+
+    expect($importedArea->exclude_unassigned_from_grade)->toBeFalse()
+        ->and($sourceArea->fresh()->exclude_unassigned_from_grade)->toBeTrue()
+        ->and($importedArea->gradingParts()->where('is_direct_grading', true)->exists())->toBeFalse();
+});

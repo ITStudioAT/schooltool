@@ -28,6 +28,7 @@ class TeachingEntryGradingPartResource extends JsonResource
             'sign_adjustment' => $this->sign_adjustment,
             'weight' => (float) $this->weight,
             'is_required' => (bool) $this->is_required,
+            'is_direct_grading' => (bool) $this->is_direct_grading,
             'fixed_percentage' => $this->fixed_percentage === null ? null : (float) $this->fixed_percentage,
         ];
     }

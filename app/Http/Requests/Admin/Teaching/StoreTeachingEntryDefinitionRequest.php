@@ -16,6 +16,10 @@ class StoreTeachingEntryDefinitionRequest extends FormRequest
             $this->merge(['property_evaluations' => UpdateTeachingEntryCalculationSettingsRequest::normalizeEvaluations($this->input('property_evaluations'))]);
         }
 
+        if ($this->exists('sign_scale') && is_array($this->input('sign_scale'))) {
+            $this->merge(['sign_scale' => UpdateTeachingEntryDefinitionRequest::normalizeSignScaleInput($this->input('sign_scale'))]);
+        }
+
         $fixedProperties = collect($this->input('fixed_properties', []))
             ->map(fn (mixed $property): string => trim((string) $property))
             ->all();
@@ -62,11 +66,22 @@ class StoreTeachingEntryDefinitionRequest extends FormRequest
             && $user->hasAnyRole(['admin', 'teaching_admin', 'teacher']);
     }
 
+    public function messages(): array
+    {
+        return [
+            ...UpdateTeachingEntryDefinitionRequest::signScaleMessages(),
+        ];
+    }
+
     public function rules(): array
     {
         return [
             ...UpdateTeachingEntryDefinitionRequest::standardGradeOccurrenceRules((new TeachingEntryDefinition($this->only(['category', 'has_properties', 'properties_mode', 'fixed_properties'])))->calculation_mode === 'grades'),
-            ...UpdateTeachingEntryCalculationSettingsRequest::definitionEvaluationRules($this->input('category'), $this->input('properties_mode'), $this->input('fixed_properties', []), $this->input('enabled_special_properties', $this->route('entryDefinition')?->enabled_special_properties ?? TeachingEntryDefinition::SpecialProperties)),
+            ...UpdateTeachingEntryDefinitionRequest::signScaleRules(
+                $this->input('category') === 'Benotung' && $this->input('properties_mode') === 'plus_minus',
+                is_array($this->input('sign_scale')) ? $this->input('sign_scale') : [],
+            ),
+            ...UpdateTeachingEntryCalculationSettingsRequest::definitionEvaluationRules($this->input('category'), $this->input('properties_mode'), $this->input('fixed_properties', []), TeachingEntryDefinition::SpecialProperties),
             'teaching_entry_area_id' => [
                 'required',
                 'integer',

@@ -11,7 +11,9 @@ class StoreTeachingEntryGradingPartRequest extends FormRequest
 {
     protected function prepareForValidation(): void
     {
-        $this->merge(['name' => Str::of((string) $this->input('name'))->trim()->toString()]);
+        if ($this->input('direct_entry_definition_id') === null) {
+            $this->merge(['name' => Str::of((string) $this->input('name'))->trim()->toString()]);
+        }
     }
 
     public function authorize(): bool
@@ -28,6 +30,32 @@ class StoreTeachingEntryGradingPartRequest extends FormRequest
         $user = $this->user();
         $areaId = $this->integer('teaching_entry_area_id');
 
+        $areaRules = [
+            'required',
+            'integer',
+            Rule::exists('teaching_entry_areas', 'id')->where(fn ($query) => $query
+                ->where('user_id', $user?->id)
+                ->where('school_id', $user?->school_id)
+                ->where('schoolyear_id', $user?->schoolyear_id)),
+        ];
+
+        if ($this->input('direct_entry_definition_id') !== null) {
+            return [
+                'teaching_entry_area_id' => $areaRules,
+                'direct_entry_definition_id' => [
+                    'required',
+                    'integer',
+                    Rule::exists('teaching_entry_definitions', 'id')->where(fn ($query) => $query
+                        ->where('user_id', $user?->id)
+                        ->where('school_id', $user?->school_id)
+                        ->where('schoolyear_id', $user?->schoolyear_id)
+                        ->where('teaching_entry_area_id', $areaId)
+                        ->where('category', 'Benotung')
+                        ->whereNull('teaching_entry_grading_part_id')),
+                ],
+            ];
+        }
+
         return [
             ...UpdateTeachingEntryGradingPartRequest::overallThresholdRules(0, $this->input('allowed_entry_types', 'all') === 'points', false),
             'allowed_entry_types' => ['sometimes', 'required', Rule::in(TeachingEntryGradingPart::allowedEntryTypeOptions())],
@@ -36,14 +64,7 @@ class StoreTeachingEntryGradingPartRequest extends FormRequest
             'weight' => ['sometimes', 'required', 'numeric', 'decimal:0,3', 'min:0.001', 'max:9999999.999'],
             'is_required' => ['sometimes', 'required', 'boolean'],
             'fixed_percentage' => ['sometimes', 'nullable', 'numeric', 'decimal:0,3', 'min:0.001', 'max:100'],
-            'teaching_entry_area_id' => [
-                'required',
-                'integer',
-                Rule::exists('teaching_entry_areas', 'id')->where(fn ($query) => $query
-                    ->where('user_id', $user?->id)
-                    ->where('school_id', $user?->school_id)
-                    ->where('schoolyear_id', $user?->schoolyear_id)),
-            ],
+            'teaching_entry_area_id' => $areaRules,
             'name' => [
                 'required',
                 'string',

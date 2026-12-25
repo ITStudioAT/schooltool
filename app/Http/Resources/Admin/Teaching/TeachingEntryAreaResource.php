@@ -58,6 +58,7 @@ class TeachingEntryAreaResource extends JsonResource
             'semester_count' => $this->semester_count,
             'semester_1_weight' => $this->semester_1_weight,
             'semester_2_weight' => $this->semester_2_weight,
+            'exclude_unassigned_from_grade' => (bool) $this->exclude_unassigned_from_grade,
             'entry_count' => (int) ($this->entry_definitions_count ?? 0),
         ];
     }

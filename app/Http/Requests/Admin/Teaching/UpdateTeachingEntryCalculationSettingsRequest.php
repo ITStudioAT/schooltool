@@ -82,13 +82,19 @@ class UpdateTeachingEntryCalculationSettingsRequest extends FormRequest
     {
         $entryDefinition = $this->route('entryDefinition');
 
+        $hasConfiguredSignScale = $entryDefinition->signScale() !== null;
+
         return [
             ...$this->gradingPartAssessmentRules(),
-            ...self::evaluationRules($entryDefinition->properties_mode, $entryDefinition->fixed_properties ?? [], $entryDefinition->enabled_special_properties),
+            ...($hasConfiguredSignScale
+                ? []
+                : self::evaluationRules($entryDefinition->properties_mode, $entryDefinition->fixed_properties ?? [], $entryDefinition->enabled_special_properties)),
             'calculation_mode' => ['sometimes', 'required', 'string', Rule::in([$this->route('entryDefinition')->calculation_mode])],
             ...$this->freeGradingRules(),
             ...$this->pointsGradingRules(),
-            'property_evaluations' => [Rule::when(! $this->hasAny(['grading_part_plus_adjustment', 'grading_part_minus_adjustment', 'grading_part_other_assessment_mode', 'grading_part_assessment_mode', 'grading_part_weight', 'sum_plus_evaluations', 'points_grade_thresholds', 'calculation_mode', 'allows_maximum_plus', 'maximum_plus_grading_mode', 'maximum_plus_grade_thresholds', 'free_grading_mode', 'free_deficit_grade_thresholds', 'free_points_grade_thresholds']), ['present']), 'array', 'list', 'max:20'],
+            'property_evaluations' => $hasConfiguredSignScale
+                ? ['missing']
+                : [Rule::when(! $this->hasAny(['grading_part_plus_adjustment', 'grading_part_minus_adjustment', 'grading_part_other_assessment_mode', 'grading_part_assessment_mode', 'grading_part_weight', 'sum_plus_evaluations', 'points_grade_thresholds', 'calculation_mode', 'allows_maximum_plus', 'maximum_plus_grading_mode', 'maximum_plus_grade_thresholds', 'free_grading_mode', 'free_deficit_grade_thresholds', 'free_points_grade_thresholds']), ['present']), 'array', 'list', 'max:20'],
             'sum_plus_evaluations' => ['sometimes', 'required', 'boolean', Rule::when($entryDefinition->properties_mode !== 'plus', ['declined'])],
             'allows_maximum_plus' => ['sometimes', 'required', 'boolean', Rule::when($entryDefinition->properties_mode !== 'plus', ['declined'])],
             'maximum_plus_grading_mode' => [
@@ -152,6 +158,7 @@ class UpdateTeachingEntryCalculationSettingsRequest extends FormRequest
             'grading_part_weight.numeric' => 'Bitte eine positive ganze Zahl eingeben.',
             'grading_part_weight.integer' => 'Bitte eine positive ganze Zahl eingeben.',
             'grading_part_weight.min' => 'Bitte eine positive ganze Zahl eingeben.',
+            'property_evaluations.missing' => 'Die Zwischenstufen einer festen Auswahlliste werden über die Leistungsart selbst bearbeitet.',
         ];
     }
 

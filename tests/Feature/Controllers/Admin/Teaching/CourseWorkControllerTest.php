@@ -4146,3 +4146,213 @@ describe('show update destroy', function () {
         ]);
     });
 });
+describe('configured plus minus grade scale for course works', function () {
+    beforeEach(function () {
+        $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
+        $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+        $this->workArea = TeachingEntryArea::factory()->create($scope);
+        $this->course->update(['teaching_entry_area_id' => $this->workArea->id]);
+        $this->workScaleScope = [...$scope, 'teaching_entry_area_id' => $this->workArea->id,
+            'category' => 'Benotung', 'has_properties' => true, 'properties_mode' => 'plus_minus'];
+        $this->course->teachingCourseStudents()->firstOrCreate(['user_id' => $this->student->id]);
+        $this->peerStudent = User::factory()->create([
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        ]);
+        $this->peerStudent->assignRole('student');
+        $this->course->teachingCourseStudents()->create(['user_id' => $this->peerStudent->id]);
+        $this->actingAs($this->admin, 'sanctum');
+    });
+
+    test('work post restricts group and student grades to configured scale and keeps legacy unchanged', function (array $definitionAttributes, array $validGrades, array $invalidGrades) {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->workScaleScope, 'short_name' => 'MA', ...$definitionAttributes,
+        ]);
+        $url = '/api/admin/teaching/course_works';
+
+        foreach ($validGrades as $grade) {
+            $groups = [['student_ids' => [$this->student->id], 'grade' => $grade,
+                'grades' => [['student_id' => $this->student->id, 'grade' => $grade]]]];
+            $this->postJson($url, ['teaching_course_id' => $this->course->id, 'type' => 'MA', 'groups' => $groups])
+                ->assertCreated();
+        }
+
+        foreach ($invalidGrades as $grade) {
+            $groups = [['student_ids' => [$this->student->id], 'grade' => $grade,
+                'grades' => [['student_id' => $this->student->id, 'grade' => $grade]]]];
+            $this->postJson($url, ['teaching_course_id' => $this->course->id, 'type' => 'MA', 'groups' => $groups])
+                ->assertUnprocessable()->assertJsonValidationErrors(['groups.0.grade', 'groups.0.grades.0.grade']);
+        }
+    })->with([
+        'legacy unchanged' => [
+            ['fixed_properties' => []],
+            ['+', '-', '++', '--', '0', '~', 'NA', 'VL', 'F'],
+            ['+-', '~~'],
+        ],
+        'configured scale with tilde only' => [
+            ['fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]]],
+            ['+', '-', '~', 'NA', 'VL', 'F', null, ''],
+            ['0', '++', '--', '+-'],
+        ],
+        'anchor only scale' => [
+            ['fixed_properties' => ['+', '-'], 'property_evaluations' => []],
+            ['+', '-', 'NA', 'VL', 'F', null],
+            ['0', '~', '++'],
+        ],
+    ]);
+
+    test('work put preserves unchanged historical individual and group grades only for original person and group', function () {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->workScaleScope, 'short_name' => 'MA',
+            'fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]],
+        ]);
+        TeachingEntryDefinition::factory()->create([
+            ...$this->workScaleScope, 'short_name' => 'MB',
+            'fixed_properties' => ['+', '-'], 'property_evaluations' => [],
+        ]);
+
+        $s1 = $this->student->id;
+        $s2 = $this->peerStudent->id;
+        $individualGroups = [[
+            'student_ids' => [$s1, $s2], 'date' => '2026-10-06', 'grade' => null,
+            'grades' => [['student_id' => $s1, 'grade' => '++'], ['student_id' => $s2, 'grade' => '~']],
+            'comments' => [], 'points' => [],
+        ]];
+        $work = TeachingCourseWork::query()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Synthetische Arbeit',
+            'is_group_work' => true, 'date_for_all_groups' => '2026-10-06',
+            'finish_until_date' => '2026-10-13', 'groups' => $individualGroups, 'status' => [],
+        ]);
+        app(TeachingCourseWorkEntrySyncService::class)->syncWork($work);
+        $url = "/api/admin/teaching/course_works/{$work->id}";
+
+        $this->putJson($url, ['groups' => $individualGroups])->assertOk();
+        $this->putJson($url, ['title' => 'Umbenannt ohne Gruppen'])->assertOk()
+            ->assertJsonPath('data.title', 'Umbenannt ohne Gruppen');
+        $this->putJson($url, ['finish_until_time' => '11:45'])->assertOk()
+            ->assertJsonPath('data.finish_until_time', '11:45');
+        expect($work->fresh()->teachingCourseStudentEntries()->where('user_id', $s1)->value('grade'))->toBe('++');
+
+        $transferredToPeer = $individualGroups;
+        $transferredToPeer[0]['grades'][1]['grade'] = '++';
+        $this->putJson($url, ['groups' => $transferredToPeer])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grades.1.grade');
+
+        $changedValue = $individualGroups;
+        $changedValue[0]['grades'][0]['grade'] = '--';
+        $this->putJson($url, ['groups' => $changedValue])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grades.0.grade');
+
+        $this->putJson($url, ['type' => 'MB', 'groups' => $individualGroups])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grades.0.grade');
+        $this->putJson($url, ['type' => 'MB'])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grades.0.grade');
+        $this->putJson($url, ['type' => 'MB', 'expected_type' => 'MA'])
+            ->assertUnprocessable();
+        expect($work->fresh()->type)->toBe('MA');
+
+        $groupGradeGroups = [['student_ids' => [$s1], 'date' => '2026-10-06', 'grade' => '++']];
+        $groupWork = TeachingCourseWork::query()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Gruppennote Alt',
+            'is_group_work' => true, 'date_for_all_groups' => '2026-10-06',
+            'finish_until_date' => '2026-10-13', 'groups' => $groupGradeGroups, 'status' => [],
+        ]);
+        app(TeachingCourseWorkEntrySyncService::class)->syncWork($groupWork);
+        $groupUrl = "/api/admin/teaching/course_works/{$groupWork->id}";
+
+        $this->putJson($groupUrl, ['groups' => $groupGradeGroups])->assertOk();
+        $this->putJson($groupUrl, ['description' => 'Metadaten ohne Gruppen'])->assertOk();
+
+        $this->putJson($groupUrl, ['groups' => [['student_ids' => [$s2], 'grade' => '++']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+        $this->putJson($groupUrl, ['groups' => [['student_ids' => [$s1, $s2], 'grade' => '++']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+        expect($groupWork->fresh()->groups[0]['grade'])->toBe('++');
+    });
+
+    test('work put rejects cleared or removed individual override receiving historical group grade', function () {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->workScaleScope, 'short_name' => 'MA',
+            'fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]],
+        ]);
+        $s1 = $this->student->id;
+        $s2 = $this->peerStudent->id;
+        $groups = [[
+            'student_ids' => [$s1, $s2], 'date' => '2026-10-06', 'grade' => '++',
+            'grades' => [['student_id' => $s2, 'grade' => '~']], 'comment' => 'Gruppe mit Override',
+        ]];
+        $work = TeachingCourseWork::query()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Override Schutz',
+            'is_group_work' => true, 'date_for_all_groups' => '2026-10-06',
+            'finish_until_date' => '2026-10-13', 'groups' => $groups, 'status' => [],
+        ]);
+        app(TeachingCourseWorkEntrySyncService::class)->syncWork($work);
+        $url = "/api/admin/teaching/course_works/{$work->id}";
+
+        $this->putJson($url, ['groups' => $groups])->assertOk();
+
+        $commentAdjusted = $groups;
+        $commentAdjusted[0]['comment'] = 'Kommentar geändert, Override bleibt';
+        $this->putJson($url, ['groups' => $commentAdjusted])->assertOk();
+
+        $persisted = $work->fresh()->groups;
+        expect($persisted[0]['grade'])->toBe('++')
+            ->and($persisted[0]['grades'][0]['grade'])->toBe('~');
+
+        $clearedToNull = $persisted;
+        $clearedToNull[0]['grades'][0]['grade'] = null;
+        $this->putJson($url, ['groups' => $clearedToNull])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+
+        $clearedToEmpty = $persisted;
+        $clearedToEmpty[0]['grades'][0]['grade'] = '';
+        $this->putJson($url, ['groups' => $clearedToEmpty])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+
+        $rowRemoved = $persisted;
+        $rowRemoved[0]['grades'] = [];
+        $this->putJson($url, ['groups' => $rowRemoved])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+
+        expect($work->fresh()->groups)->toEqual($persisted);
+    });
+
+    test('work put keeps identical stored groups without student ids on metadata updates but not new assignments', function () {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->workScaleScope, 'short_name' => 'MA',
+            'fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]],
+        ]);
+        $legacyGroups = [[
+            'grade' => '++', 'name' => 'Altgruppe', 'date' => '2026-10-06', 'comment' => 'Historische Sammelgruppe',
+        ]];
+        $makeLegacyWork = fn (string $title): TeachingCourseWork => TeachingCourseWork::query()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => $title,
+            'is_group_work' => true, 'date_for_all_groups' => '2026-10-06',
+            'finish_until_date' => '2026-10-13', 'groups' => $legacyGroups, 'status' => [],
+        ]);
+
+        $work = $makeLegacyWork('Altbestand ohne Studenten');
+        $url = "/api/admin/teaching/course_works/{$work->id}";
+
+        $this->putJson($url, ['title' => 'Nur Titel geändert'])->assertOk()
+            ->assertJsonPath('data.groups.0.grade', '++');
+        $storedGroups = $work->fresh()->groups;
+        $this->putJson($url, ['title' => 'Titel mit identischer Altgruppe', 'groups' => $storedGroups])
+            ->assertOk();
+
+        $workMissingGroups = $makeLegacyWork('Altbestand fehlende Gruppen im PUT');
+        $this->putJson("/api/admin/teaching/course_works/{$workMissingGroups->id}", ['finish_until_time' => '10:15'])
+            ->assertOk();
+
+        $workStrict = $makeLegacyWork('Altbestand Neuzuweisung verboten');
+        $strictUrl = "/api/admin/teaching/course_works/{$workStrict->id}";
+        $this->putJson($strictUrl, ['groups' => [$legacyGroups[0], ['grade' => '++', 'name' => 'Neugruppe']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.1.grade');
+
+        $assignedToPerson = $legacyGroups;
+        $assignedToPerson[0]['student_ids'] = [$this->student->id];
+        $this->putJson($strictUrl, ['groups' => $assignedToPerson])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups.0.grade');
+
+        expect($workStrict->fresh()->groups)->toEqual($legacyGroups);
+    });
+});

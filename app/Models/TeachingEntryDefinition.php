@@ -3,10 +3,12 @@
 namespace App\Models;
 
 use Database\Factories\TeachingEntryDefinitionFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TeachingEntryDefinition extends Model
 {
@@ -144,6 +146,7 @@ class TeachingEntryDefinition extends Model
         'notification_recipients' => 'array',
         'eduflow_info' => 'boolean',
         'has_table_marking' => 'boolean',
+        'is_in_use' => 'boolean',
     ];
 
     protected static function booted(): void
@@ -246,7 +249,9 @@ class TeachingEntryDefinition extends Model
 
     protected function enabledSpecialProperties(): Attribute
     {
-        return Attribute::make(get: fn (?string $value): array => $value === null ? self::SpecialProperties : json_decode($value, true));
+        return Attribute::make(get: fn (?string $value): array => $this->category === 'Benotung'
+            ? self::SpecialProperties
+            : ($value === null ? self::SpecialProperties : json_decode($value, true)));
     }
 
     protected function calculationMode(): Attribute
@@ -288,6 +293,10 @@ class TeachingEntryDefinition extends Model
         }
 
         if ($this->calculation_mode === 'plus_minus') {
+            if ($this->properties_mode === 'plus_minus' && $this->signScale() !== null) {
+                return $this->signValue($property);
+            }
+
             $signs = str_replace('−', '-', trim($property));
 
             $pattern = $this->properties_mode === 'plus' ? '/\A\++\z/' : '/\A(?:\++|-+)\z/';
@@ -333,6 +342,117 @@ class TeachingEntryDefinition extends Model
             && $this->maximum_points > 0 && (float) $value <= $this->maximum_points;
     }
 
+    /**
+     * Configured intermediate steps for a plus-minus entry with a fixed selection list, or null in the legacy free sign mode.
+     *
+     * @return list<array{property: string, evaluation: int|float}>|null
+     */
+    public function signScale(): ?array
+    {
+        if ($this->category !== 'Benotung' || $this->properties_mode !== 'plus_minus') {
+            return null;
+        }
+
+        $fixedProperties = is_array($this->fixed_properties) ? $this->fixed_properties : [];
+        if (! in_array('+', $fixedProperties, true) || ! in_array('-', $fixedProperties, true)) {
+            return null;
+        }
+
+        $activeLookup = [];
+        foreach ($fixedProperties as $property) {
+            if (! is_string($property) || $property === '+' || $property === '-') {
+                continue;
+            }
+            $activeLookup['property:'.$property] = $property;
+        }
+
+        $scale = [];
+        $seen = [];
+        foreach (is_array($this->property_evaluations) ? $this->property_evaluations : [] as $evaluation) {
+            if (! is_array($evaluation)) {
+                continue;
+            }
+            $property = $evaluation['property'] ?? null;
+            if (! is_string($property) || ! isset($activeLookup['property:'.$property]) || isset($seen['property:'.$property])) {
+                continue;
+            }
+            $value = $this->individualPropertyEvaluation($property);
+            $value = is_int($value) || is_float($value) ? $value : $this->historicalSignValue(trim($property));
+            if ($value === null || ! is_finite((float) $value)) {
+                continue;
+            }
+            $seen['property:'.$property] = true;
+            $scale[] = ['property' => $property, 'evaluation' => $value];
+        }
+
+        foreach ($activeLookup as $key => $property) {
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $value = $this->individualPropertyEvaluation($property);
+            $value = is_int($value) || is_float($value) ? $value : $this->historicalSignValue(trim($property));
+            if ($value === null || ! is_finite((float) $value)) {
+                continue;
+            }
+            $scale[] = ['property' => $property, 'evaluation' => $value];
+        }
+
+        return $scale;
+    }
+
+    public function signValue(?string $property): int|float|null
+    {
+        if ($property === null) {
+            return null;
+        }
+
+        $trimmed = trim($property);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if ($this->signScale() !== null) {
+            $signs = str_replace('−', '-', $trimmed);
+            if ($signs === '+') {
+                return 1;
+            }
+            if ($signs === '-') {
+                return -1;
+            }
+
+            foreach ($this->signScale() as $item) {
+                if ($item['property'] === $trimmed) {
+                    return $item['evaluation'];
+                }
+            }
+        }
+
+        return $this->historicalSignValue($trimmed);
+    }
+
+    public function historicalSignValue(?string $property): int|float|null
+    {
+        if ($property === null || trim($property) === '') {
+            return null;
+        }
+
+        $signs = str_replace('−', '-', trim($property));
+        if ($signs === '0') {
+            return 0;
+        }
+        if ($signs === '~') {
+            return 0.5;
+        }
+        if (preg_match('/\A\++\z/', $signs) === 1) {
+            return strlen($signs);
+        }
+        if (preg_match('/\A-+\z/', $signs) === 1) {
+            return -strlen($signs);
+        }
+
+        return null;
+    }
+
     private function individualPropertyEvaluation(string $property): int|float|string|null
     {
         $evaluation = collect($this->property_evaluations ?? [])
@@ -366,5 +486,40 @@ class TeachingEntryDefinition extends Model
     public function gradingPart(): BelongsTo
     {
         return $this->belongsTo(TeachingEntryGradingPart::class, 'teaching_entry_grading_part_id');
+    }
+
+    /** @return HasMany<TeachingCourse, $this> */
+    public function teachingCourses(): HasMany
+    {
+        return $this->hasMany(TeachingCourse::class, 'teaching_entry_area_id', 'teaching_entry_area_id');
+    }
+
+    public function scopeWithIsInUse(Builder $query): Builder
+    {
+        return $query->withExists([
+            'teachingCourses as is_in_use' => fn (Builder $query): Builder => $query
+                ->whereColumn('teaching_courses.school_id', 'teaching_entry_definitions.school_id')
+                ->whereColumn('teaching_courses.schoolyear_id', 'teaching_entry_definitions.schoolyear_id')
+                ->whereColumn('teaching_courses.user_id', 'teaching_entry_definitions.user_id')
+                ->where('teaching_entry_definitions.category', 'Benotung')
+                ->where(fn (Builder $query): Builder => $query
+                    ->whereHas('teachingCourseStudentEntries', fn (Builder $query): Builder => $query
+                        ->whereColumn('teaching_course_student_entries.type', 'teaching_entry_definitions.short_name'))
+                    ->orWhereHas('teachingCourseWorks', fn (Builder $query): Builder => $query
+                        ->whereColumn('teaching_course_works.type', 'teaching_entry_definitions.short_name'))),
+        ]);
+    }
+
+    public function isInUse(): bool
+    {
+        if (! $this->exists) {
+            return false;
+        }
+
+        return (bool) static::query()
+            ->whereKey($this->getKey())
+            ->withIsInUse()
+            ->firstOrFail()
+            ->getAttribute('is_in_use');
     }
 }

@@ -942,3 +942,202 @@ test('calculates overall exact decimal point sums but blocks repeated type ambig
     $report = evaluationSemester($this);
     expect($report['result'])->toBeNull()->and($report['parts'][0]['issues'][0]['code'])->toBe('repeated_overall_type');
 });
+
+test('sign balance uses sign value for old signs and custom decimal scale levels', function () {
+    $this->part->update(['points_assessment_mode' => 'sign_grade', 'sign_grade_thresholds' => [1 => 2, 2 => 1, 3 => 0, 4 => -4]]);
+    $definition = evaluationDefinition($this, [
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => ['+', '-', 'P'],
+        'property_evaluations' => [['property' => 'P', 'evaluation' => 0.25]],
+    ]);
+    foreach (['++', '~', '−', 'P'] as $value) {
+        evaluationEntry($this, $definition, $value);
+    }
+
+    $report = evaluationSemester($this);
+    $part = $report['parts'][0];
+    $type = $part['types'][0];
+
+    expect($type['status'])->toBe('complete')
+        ->and($type['trace']['values'])->toEqual([2, 0.5, -1, 0.25])
+        ->and($type['trace']['sum_exact'])->toBe('7/4')
+        ->and($type['trace']['rule_label'])->not->toContain('Jedes Plus zählt +1')->not->toContain('~ zählt +0,5')
+        ->and($part['status'])->toBe('complete')
+        ->and($part['trace']['balance_status'])->toBe('complete')
+        ->and($part['trace']['balance'])->toBe(1.75)
+        ->and($part['trace']['balance_exact'])->toBe('7/4')
+        ->and($part['trace']['rule_label'])->not->toContain('Jedes Plus zählt +1')->not->toContain('~ zählt +0,5')
+        ->and($part['result'])->toBe(2.0);
+});
+
+test('plus minus outside sign balance keeps stored special code mappings and configured levels', function () {
+    $this->part->update(['points_assessment_mode' => 'individual']);
+    $definition = evaluationDefinition($this, [
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => ['+', '-', 'P'],
+        'property_evaluations' => [
+            ['property' => 'P', 'evaluation' => 0.25],
+            ['property' => 'NA', 'evaluation' => 'ignored'],
+            ['property' => 'VL', 'evaluation' => -0.5],
+        ],
+        'grading_part_assessment_mode' => 'other',
+        'grading_part_other_assessment_mode' => 'balance_rounding',
+    ]);
+    foreach (['P', 'NA', 'VL'] as $value) {
+        evaluationEntry($this, $definition, $value);
+    }
+
+    $type = evaluationSemester($this)['parts'][0]['types'][0];
+    expect($type['status'])->toBe('complete')
+        ->and($type['issues'])->toBe([])
+        ->and(array_column($type['entries'], 'status'))->toBe(['included', 'ignored', 'included'])
+        ->and($type['entries'][1]['numeric_value'])->toBeNull()
+        ->and($type['trace']['values'])->toEqual([0.25, -0.5])
+        ->and($type['trace']['sum_exact'])->toBe('-1/4');
+});
+
+test('legacy plus minus outside sign balance keeps previous zero and tilde handling', function () {
+    $this->part->update(['points_assessment_mode' => 'individual']);
+    $definition = evaluationDefinition($this, [
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => [],
+        'property_evaluations' => [],
+        'grading_part_assessment_mode' => 'other',
+        'grading_part_other_assessment_mode' => 'balance_rounding',
+    ]);
+    foreach (['0', '~', '++'] as $value) {
+        evaluationEntry($this, $definition, $value);
+    }
+
+    $type = evaluationSemester($this)['parts'][0]['types'][0];
+    expect(array_column($type['entries'], 'status'))->toBe(['incomplete', 'incomplete', 'included'])
+        ->and($type['entries'][0]['issues'][0]['code'])->toBe('unmapped_value')
+        ->and($type['entries'][1]['issues'][0]['code'])->toBe('unmapped_value')
+        ->and($type['trace']['values'])->toEqual([2]);
+});
+
+test('only plus and legacy plus minus keep compatible balance values in sign parts', function () {
+    $this->part->update(['points_assessment_mode' => 'sign_grade', 'sign_grade_thresholds' => [1 => 6, 2 => 5, 3 => 0, 4 => -4]]);
+    $plusOnly = evaluationDefinition($this, [
+        'short_name' => 'PS', 'properties_mode' => 'plus', 'fixed_properties' => ['+'],
+    ]);
+    $legacyPlusMinus = evaluationDefinition($this, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+    evaluationEntry($this, $plusOnly, '+++');
+    evaluationEntry($this, $legacyPlusMinus, '++');
+    evaluationEntry($this, $legacyPlusMinus, '~');
+
+    $part = evaluationSemester($this)['parts'][0];
+    expect($part['trace']['balance'])->toBe(5.5)
+        ->and($part['trace']['balance_exact'])->toBe('11/2')
+        ->and($part['result'])->toBe(2.0);
+});
+
+test('without opt-in unassigned graded types still block the grade and return diagnosis', function () {
+    expect($this->area->fresh()->exclude_unassigned_from_grade)->toBeFalse();
+    $selected = evaluationDefinition($this, ['short_name' => 'SA', 'name' => 'Schularbeit']);
+    evaluationEntry($this, $selected, '2');
+    $unassigned = evaluationDefinition($this, ['short_name' => 'UA', 'name' => 'Nicht zugeordnet', 'teaching_entry_grading_part_id' => null]);
+    evaluationEntry($this, $unassigned, '5', ['date' => '2026-10-05']);
+
+    $report = evaluationSemester($this);
+
+    expect($report['status'])->toBe('incomplete')
+        ->and($report['result'])->toBeNull()
+        ->and(collect($report['issues'])->pluck('code'))->toContain('unassigned_type')
+        ->and($report['unassigned_types'])->toHaveCount(1)
+        ->and($report['unassigned_types'][0]['id'])->toBe($unassigned->id)
+        ->and($report['unassigned_types'][0]['entries'])->toHaveCount(1);
+});
+
+test('directly activated leistungsart yields the school grade despite unselected leistungsart data', function () {
+    $this->area->update(['semester_count' => 1, 'semester_1_weight' => 100, 'semester_2_weight' => 0]);
+    $this->part->delete();
+
+    $selected = evaluationDefinition($this, [
+        'short_name' => 'SA', 'name' => 'Ausgewählte Schularbeit', 'teaching_entry_grading_part_id' => null,
+    ]);
+    $notSelected = evaluationDefinition($this, [
+        'short_name' => 'NS', 'name' => 'Nicht ausgewählte Leistungsart', 'teaching_entry_grading_part_id' => null,
+    ]);
+    evaluationEntry($this, $selected, '2', ['date' => '2026-10-05']);
+    evaluationEntry($this, $selected, '1', ['date' => '2026-10-20']);
+    evaluationEntry($this, $notSelected, '5', ['date' => '2026-10-10']);
+    evaluationEntry($this, $notSelected, '5', ['date' => '2026-10-12']);
+
+    $before = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 1)['students'][0]['semesters'][0];
+    expect($before['status'])->toBe('incomplete')
+        ->and($before['result'])->toBeNull()
+        ->and(collect($before['issues'])->pluck('code'))->toContain('unassigned_type');
+
+    $created = $this->actingAs($this->teacher, 'sanctum')
+        ->postJson('/api/admin/teaching/entry_grading_parts', [
+            'teaching_entry_area_id' => $this->area->id,
+            'direct_entry_definition_id' => $selected->id,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('data.is_direct_grading', true)
+        ->assertJsonPath('data.allowed_entry_types', 'grades')
+        ->assertJsonPath('entry_area.exclude_unassigned_from_grade', true);
+    $partId = $created->json('data.id');
+
+    expect($selected->fresh()->teaching_entry_grading_part_id)->toBe($partId)
+        ->and($notSelected->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($this->area->fresh()->exclude_unassigned_from_grade)->toBeTrue();
+
+    $report = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 1)['students'][0];
+    $semester = $report['semesters'][0];
+
+    expect($semester['status'])->toBe('complete')
+        ->and($semester['result_exact'])->toBe('3/2')
+        ->and($semester['result'])->toBe(1.5)
+        ->and($semester['issues'])->toBe([])
+        ->and($report['year']['result_exact'])->toBe('3/2')
+        ->and(collect($semester['unassigned_types'])->pluck('id')->all())->toBe([$notSelected->id])
+        ->and($semester['unassigned_types'][0]['entries'])->toHaveCount(2)
+        ->and(collect($semester['unassigned_types'][0]['entries'])->pluck('raw_value')->all())->toBe(['5', '5'])
+        ->and(collect($semester['parts'])->flatMap(fn (array $part): array => array_column($part['types'], 'id'))->all())->toBe([$selected->id]);
+
+    $response = $this->getJson("/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1")
+        ->assertOk()
+        ->assertJsonPath('data.students.0.semesters.0.status', 'complete')
+        ->assertJsonPath('data.students.0.semesters.0.result', 1.5);
+    expect(collect($response->json('data.students.0.semesters.0.issues'))->pluck('code'))->not->toContain('unassigned_type');
+});
+
+test('opt-in survives removing the direct part and never blocks unassigned types afterwards', function () {
+    $this->area->update(['semester_count' => 1, 'semester_1_weight' => 100, 'semester_2_weight' => 0]);
+    $this->part->delete();
+
+    $selected = evaluationDefinition($this, [
+        'short_name' => 'SA', 'teaching_entry_grading_part_id' => null,
+    ]);
+    $other = evaluationDefinition($this, [
+        'short_name' => 'OB', 'teaching_entry_grading_part_id' => null,
+    ]);
+    evaluationEntry($this, $selected, '1', ['date' => '2026-10-05']);
+    evaluationEntry($this, $other, '5', ['date' => '2026-10-06']);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $partId = $this->postJson('/api/admin/teaching/entry_grading_parts', [
+        'teaching_entry_area_id' => $this->area->id,
+        'direct_entry_definition_id' => $selected->id,
+    ])->assertCreated()->json('data.id');
+
+    $graded = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 1)['students'][0]['semesters'][0];
+    expect($graded['result'])->toBe(1.0)
+        ->and(collect($graded['issues'])->pluck('code'))->not->toContain('unassigned_type');
+
+    $this->deleteJson("/api/admin/teaching/entry_grading_parts/{$partId}")->assertNoContent();
+
+    expect($this->area->fresh()->exclude_unassigned_from_grade)->toBeTrue()
+        ->and($selected->fresh()->teaching_entry_grading_part_id)->toBeNull()
+        ->and($selected->fresh()->exists)->toBeTrue()
+        ->and($this->roster->fresh()->sem_grade)->toBe('4');
+
+    $after = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 1)['students'][0]['semesters'][0];
+    expect(collect($after['issues'])->pluck('code'))->not->toContain('unassigned_type')
+        ->and($after['status'])->toBe('empty')
+        ->and(collect($after['unassigned_types'])->pluck('id')->sort()->values()->all())->toBe(collect([$selected->id, $other->id])->sort()->values()->all());
+});

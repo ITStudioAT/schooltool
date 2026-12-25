@@ -266,8 +266,13 @@ test('validates repeated sign grades on entry create and update', function (stri
     ['plus_minus', '+++', true], ['plus_minus', '---', true], ['plus_minus', '+-', false],
     ['plus_minus', '0', true], ['plus_minus', '~', true], ['plus_minus', '~~', false],
     ['plus_minus', null, true], ['plus', str_repeat('+', 51), false],
-    ['plus', 'NA', true], ['plus_minus', 'VL', true], ['fixed', 'F', true], ['free', 'F', false, []],
-    ['plus', 'NA', false, []],
+    ['plus', 'NA', true], ['plus_minus', 'VL', true], ['fixed', 'F', true], ['free', 'F', true, []],
+    ['free', 'NA', true, []], ['free', 'VL', true, []],
+    ['plus', 'NA', true, []], ['plus', 'VL', true, ['F']], ['plus', 'F', true, ['NA']],
+    ['plus_minus', 'NA', true, []], ['plus_minus', 'VL', true, []], ['plus_minus', 'F', true, ['VL']],
+    ['points', 'NA', true, []], ['points', 'VL', true, ['F']], ['points', 'F', true, []],
+    ['fixed', 'NA', true, []], ['fixed', 'VL', true, ['NA']],
+    ['plus', 'NA-', false, []], ['plus_minus', 'NAVL', false, []], ['points', 'VL1', false, []],
 ]);
 
 beforeEach(function () {
@@ -1017,5 +1022,114 @@ describe('transfer saved entries', function () {
         $this->course->update(['user_id' => $this->teacher->id]);
         $this->sourceEntry->update(['type' => 'TE']);
         $this->postJson($this->transferUrl, $this->transferPayload)->assertCreated()->assertJsonPath('data.0.type', 'TE');
+    });
+});
+
+describe('configured plus minus grade scale for single entries', function () {
+    beforeEach(function () {
+        $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
+        $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+        $this->entryArea = TeachingEntryArea::factory()->create($scope);
+        $this->course->update(['teaching_entry_area_id' => $this->entryArea->id]);
+        $this->scaleScope = [...$scope, 'teaching_entry_area_id' => $this->entryArea->id,
+            'category' => 'Benotung', 'has_properties' => true, 'properties_mode' => 'plus_minus'];
+        $this->actingAs($this->admin, 'sanctum');
+    });
+
+    test('accepts only plus minus defined scale properties and always NA VL F on post', function (array $definitionAttributes, array $validGrades, array $invalidGrades) {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->scaleScope, 'short_name' => 'MA', ...$definitionAttributes,
+        ]);
+        $url = '/api/admin/teaching/course_student_entries';
+        $payload = ['teaching_course_id' => $this->course->id, 'user_id' => $this->student->id, 'type' => 'MA'];
+
+        foreach ($validGrades as $grade) {
+            $this->postJson($url, [...$payload, 'grade' => $grade])
+                ->assertCreated()->assertJsonPath('data.grade', $grade);
+        }
+        foreach ($invalidGrades as $grade) {
+            $this->postJson($url, [...$payload, 'grade' => $grade])
+                ->assertUnprocessable()->assertJsonValidationErrors('grade');
+        }
+    })->with([
+        'legacy scale unchanged' => [
+            ['fixed_properties' => []],
+            ['+', '-', '++', '--', '0', '~', 'NA', 'VL', 'F'],
+            ['+-', '~~', '1', 'NA-'],
+        ],
+        'anchor only scale' => [
+            ['fixed_properties' => ['+', '-'], 'property_evaluations' => []],
+            ['+', '-', 'NA', 'VL', 'F', null],
+            ['0', '~', '++', '--', '−', 'P'],
+        ],
+        'custom intermediate scale without zero and tilde' => [
+            ['fixed_properties' => ['+', '-', 'P'], 'property_evaluations' => [['property' => 'P', 'evaluation' => 0.25]]],
+            ['+', '-', 'P', 'NA', 'VL', 'F'],
+            ['0', '~', '++', '--', '−', 'Q'],
+        ],
+        'zero and tilde explicitly defined in scale' => [
+            ['fixed_properties' => ['+', '-', '0', '~'], 'property_evaluations' => [['property' => '0', 'evaluation' => 0], ['property' => '~', 'evaluation' => 0.5]]],
+            ['+', '-', '0', '~', 'NA', 'VL', 'F'],
+            ['++', '--', 'P'],
+        ],
+    ]);
+
+    test('put allows stored historical grade only unchanged on the same type and transfer revalidates strictly', function () {
+        TeachingEntryDefinition::factory()->create([
+            ...$this->scaleScope, 'short_name' => 'MA',
+            'fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]],
+        ]);
+        TeachingEntryDefinition::factory()->create([
+            ...$this->scaleScope, 'short_name' => 'SA',
+            'fixed_properties' => ['+', '-', '~'], 'property_evaluations' => [['property' => '~', 'evaluation' => 0.5]],
+        ]);
+
+        $entry = TeachingCourseStudentEntry::query()->create([
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $this->student->id,
+            'type' => 'MA',
+            'grade' => '++',
+            'source' => 'manual',
+            'date' => '2026-10-12',
+        ]);
+        $url = '/api/admin/teaching/course_student_entries';
+        $entryUrl = "$url/{$entry->id}";
+
+        $this->putJson($entryUrl, ['type' => 'MA', 'grade' => '++'])
+            ->assertOk()->assertJsonPath('data.grade', '++');
+        $this->putJson($entryUrl, ['type' => 'MA', 'description' => 'Nur Metadaten'])
+            ->assertOk()->assertJsonPath('data.grade', '++');
+
+        foreach (['--', '0', 'unknown'] as $changedGrade) {
+            $this->putJson($entryUrl, ['type' => 'MA', 'grade' => $changedGrade])
+                ->assertUnprocessable()->assertJsonValidationErrors('grade');
+        }
+
+        $this->putJson($entryUrl, ['type' => 'SA', 'grade' => '++'])
+            ->assertUnprocessable()->assertJsonValidationErrors('grade');
+        $this->putJson($entryUrl, ['type' => 'SA'])
+            ->assertUnprocessable()->assertJsonValidationErrors('grade');
+        $this->putJson($entryUrl, ['type' => 'MA', 'grade' => '~'])
+            ->assertOk()->assertJsonPath('data.grade', '~');
+        expect($entry->fresh()->grade)->toBe('~');
+
+        $entry->fresh()->update(['grade' => '++']);
+        $target = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $target->assignRole('student');
+        $this->course->teachingCourseStudents()->create(['user_id' => $target->id]);
+        $courseDate = $this->course->teachingCourseDates()->create(['date' => '2026-10-12', 'status' => []]);
+
+        $this->postJson("$entryUrl/transfer", [
+            'course_date_id' => $courseDate->id, 'user_ids' => [$target->id],
+        ])->assertUnprocessable()->assertJsonValidationErrors('grade');
+
+        $this->postJson($url, [
+            'teaching_course_id' => $this->course->id, 'user_id' => $target->id, 'type' => 'MA', 'grade' => '++',
+        ])->assertUnprocessable()->assertJsonValidationErrors('grade');
+
+        $this->assertDatabaseMissing('teaching_course_student_entries', [
+            'teaching_course_id' => $this->course->id, 'user_id' => $target->id,
+        ]);
+        expect($entry->fresh()->grade)->toBe('++');
     });
 });

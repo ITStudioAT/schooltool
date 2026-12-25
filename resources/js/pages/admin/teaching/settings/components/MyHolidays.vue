@@ -1,77 +1,143 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" title="Eigene freie Tage" icon="mdi-account-clock" class="w-100" :disabled="isSavingMyHolidays">
-        <v-form ref="form" v-model="is_valid" class="holiday-form" @submit.prevent="createHolidays">
-            <v-date-input v-model="data.date_from" label="Datum von" class="flex-grow-1" />
-            <v-date-input v-model="data.date_until" label="Datum bis (optional)" class="mt-3 flex-grow-1" />
+    <section class="my-holidays" aria-labelledby="my-holidays-heading">
+        <header class="my-holidays__header">
+            <h2 id="my-holidays-heading" class="my-holidays__title">Eigene freie Tage</h2>
+            <p class="my-holidays__subtitle">Persönliche freie Tage eintragen und allgemeine freie Tage der Schule einsehen.</p>
+        </header>
 
-            <v-text-field v-model="data.reason" label="Grund" class="mt-3" :rules="[maxLength(255)]" hide-details="auto" />
+        <div class="my-holidays__stack">
+            <section class="my-holidays__card my-holidays__entry" aria-labelledby="holiday-create-heading">
+                <h3 id="holiday-create-heading" class="my-holidays__card-title">Freie Tage eintragen</h3>
+                <p class="my-holidays__card-subtitle">Für einen einzelnen Tag genügt das Startdatum.</p>
 
-            <div class="d-flex flex-row align-center justify-space-between mt-3">
-                <v-btn color="warning" flat tile :disabled="isSavingMyHolidays" @click="resetForm">Zurücksetzen</v-btn>
-                <v-btn color="success" flat tile type="submit" :loading="my_holidays_save_action === 'create'" :disabled="!data.date_from || isSavingMyHolidays">Freie Tage erstellen</v-btn>
-            </div>
-        </v-form>
-
-        <v-divider class="my-4" />
-
-        <div class="text-subtitle-2 mb-2">Freie Tage (allgemein + eigene)</div>
-        <v-list class="holidays-list pa-0">
-            <v-list-item v-for="holiday in my_holidays" :key="holiday.id" class="holiday-list-item rounded-lg mb-2">
-                <div class="holiday-row">
-                    <div class="holiday-date-block">
-                        <span class="holiday-date-icon">
-                            <v-icon icon="mdi-calendar-blank-outline" color="primary" size="24" aria-hidden="true" />
-                        </span>
-                        <div>
-                            <div class="text-subtitle-1 font-weight-bold text-primary">
-                                {{ getWeekday(holiday.date) }}
-                            </div>
-                            <div class="text-body-2 font-weight-medium text-medium-emphasis">
-                                {{ formatDate(holiday.date) }}
-                            </div>
-                        </div>
+                <v-form ref="form" v-model="is_valid" class="holiday-form" :disabled="isSavingMyHolidays" @submit.prevent="createHolidays">
+                    <div class="holiday-fields">
+                        <v-date-input
+                            v-model="data.date_from"
+                            label="Startdatum"
+                            hide-details="auto"
+                            :disabled="isSavingMyHolidays" />
+                        <v-date-input
+                            v-model="data.date_until"
+                            label="Enddatum (optional)"
+                            hide-details="auto"
+                            :disabled="isSavingMyHolidays" />
+                        <v-text-field
+                            v-model="data.reason"
+                            label="Grund (optional)"
+                            :rules="[maxLength(255)]"
+                            hide-details="auto"
+                            :disabled="isSavingMyHolidays" />
                     </div>
-
-                    <v-chip
-                        class="holiday-type"
-                        size="small"
-                        :prepend-icon="holiday.scope === 'school' ? 'mdi-school-outline' : 'mdi-account-outline'"
-                        :color="holiday.scope === 'school' ? '#1c5a85' : 'primary'"
-                        variant="tonal">
-                        {{ holiday.scope === 'school' ? 'Allgemein' : 'Eigener Tag' }}
-                    </v-chip>
-                    <div class="holiday-reason text-body-2 font-weight-medium">
-                        {{ holiday.reason || 'Kein Grund angegeben' }}
-                    </div>
-
-                    <div v-if="holiday.scope === 'teacher'" class="holiday-actions d-flex ga-2">
+                    <div class="holiday-form-actions">
+                        <v-btn type="button" variant="text" min-height="44" :disabled="isSavingMyHolidays" @click="resetForm">
+                            Zurücksetzen
+                        </v-btn>
                         <v-btn
-                            icon="mdi-pencil-outline"
-                            size="small"
                             color="primary"
-                            variant="tonal"
-                            aria-label="Grund bearbeiten"
-                            title="Grund bearbeiten"
-                            aria-haspopup="dialog"
-                            :disabled="isSavingMyHolidays"
-                            @click="editHoliday(holiday)" />
+                            variant="flat"
+                            min-height="44"
+                            type="submit"
+                            :loading="my_holidays_save_action === 'create'"
+                            :disabled="!data.date_from || isSavingMyHolidays">
+                            Freie Tage eintragen
+                        </v-btn>
+                    </div>
+                </v-form>
+            </section>
+
+            <section class="my-holidays__card my-holidays__overview" aria-labelledby="holiday-overview-heading">
+                <div class="holiday-overview-head">
+                    <div class="holiday-overview-heading">
+                        <h3 id="holiday-overview-heading" class="my-holidays__card-title">Übersicht der freien Tage</h3>
+                        <p v-if="!isLoadingHolidays && !holidaysLoadError" class="holiday-overview-count" aria-live="polite">
+                            {{ overviewCountLabel }}
+                        </p>
+                    </div>
+                    <div class="holiday-filters" role="group" aria-label="Freie Tage filtern">
                         <v-btn
-                            icon="mdi-delete-outline"
+                            v-for="option in scopeFilterOptions"
+                            :key="option.value"
+                            class="holiday-filter"
+                            :class="{ 'holiday-filter--active': scopeFilter === option.value }"
                             size="small"
-                            color="error"
-                            variant="tonal"
-                            aria-label="Eigenen freien Tag löschen"
-                            title="Eigenen freien Tag löschen"
-                            :loading="my_holidays_save_action === `delete:${holiday.id}`"
-                            :disabled="isSavingMyHolidays"
-                            @click="deleteHoliday(holiday)" />
+                            min-height="44"
+                            color="primary"
+                            :variant="scopeFilter === option.value ? 'tonal' : 'text'"
+                            :aria-pressed="scopeFilter === option.value"
+                            @click="scopeFilter = option.value">
+                            {{ option.label }}
+                        </v-btn>
                     </div>
                 </div>
-            </v-list-item>
-            <v-list-item v-if="!my_holidays?.length">
-                <v-list-item-title class="text-caption text-medium-emphasis">Keine eigenen freien Tage erfasst.</v-list-item-title>
-            </v-list-item>
-        </v-list>
+
+                <div class="holiday-overview-body" :aria-busy="isLoadingHolidays ? 'true' : 'false'">
+                    <div v-if="isLoadingHolidays" class="holiday-state" role="status">Freie Tage werden geladen …</div>
+                    <div v-else-if="holidaysLoadError" class="holiday-state holiday-state--error" role="alert">
+                        <p class="holiday-state__text">Die freien Tage konnten nicht geladen werden.</p>
+                        <v-btn color="primary" variant="tonal" min-height="44" :disabled="isLoadingHolidays" @click="loadMyHolidays">
+                            Erneut versuchen
+                        </v-btn>
+                    </div>
+                    <template v-else>
+                        <div v-if="visibleHolidays.length" class="holiday-column-head" aria-hidden="true">
+                            <span>Datum</span>
+                            <span>Art</span>
+                            <span>Grund</span>
+                            <span></span>
+                        </div>
+                        <ul v-if="visibleHolidays.length" class="holiday-rows">
+                            <li
+                                v-for="holiday in visibleHolidays"
+                                :key="holiday.id"
+                                class="holiday-row"
+                                :class="{ 'holiday-row--readonly': holiday.scope !== 'teacher' }">
+                                <div class="holiday-date">
+                                    <span class="holiday-date__value">{{ formatDate(holiday.date) }}</span>
+                                    <span class="holiday-weekday">{{ getWeekday(holiday.date) }}</span>
+                                </div>
+                                <v-chip
+                                    size="small"
+                                    variant="tonal"
+                                    :class="['holiday-type', holiday.scope === 'teacher' ? 'holiday-type--own' : 'holiday-type--school']">
+                                    {{ holiday.scope === 'school' ? 'Allgemein' : 'Eigener Tag' }}
+                                </v-chip>
+                                <p class="holiday-reason" :class="{ 'holiday-reason--empty': !holiday.reason }">
+                                    {{ holiday.reason || 'Kein Grund angegeben' }}
+                                </p>
+                                <div v-if="holiday.scope === 'teacher'" class="holiday-actions">
+                                    <v-btn
+                                        size="small"
+                                        color="primary"
+                                        variant="text"
+                                        min-height="44"
+                                        min-width="44"
+                                        title="Grund bearbeiten"
+                                        aria-haspopup="dialog"
+                                        :disabled="isSavingMyHolidays"
+                                        @click="editHoliday(holiday)">
+                                        Bearbeiten
+                                    </v-btn>
+                                    <v-btn
+                                        size="small"
+                                        color="error"
+                                        variant="text"
+                                        min-height="44"
+                                        min-width="44"
+                                        title="Eigenen freien Tag löschen"
+                                        :loading="my_holidays_save_action === `delete:${holiday.id}`"
+                                        :disabled="isSavingMyHolidays"
+                                        @click="deleteHoliday(holiday)">
+                                        Löschen
+                                    </v-btn>
+                                </div>
+                            </li>
+                        </ul>
+                        <p v-else class="holiday-state holiday-state--empty">{{ emptyOverviewMessage }}</p>
+                    </template>
+                </div>
+            </section>
+        </div>
 
         <v-dialog :model-value="!!holidayEdit" persistent max-width="480" aria-label="Grund bearbeiten">
             <v-card v-if="holidayEdit">
@@ -93,7 +159,7 @@
                 </v-form>
             </v-card>
         </v-dialog>
-    </ItsGridBox>
+    </section>
 </template>
 
 <script>
@@ -102,19 +168,16 @@ import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
-import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 
 export default {
     setup() {
         return useValidationRulesSetup()
     },
 
-    components: { ItsGridBox },
-
     async beforeMount() {
         this.courseStore = useCourseStore()
         this.holidayStore = useHolidayStore()
-        await this.holidayStore.indexMine()
+        await this.loadMyHolidays()
     },
 
     data() {
@@ -129,6 +192,14 @@ export default {
             },
             my_holidays_save_action: null,
             holidayEdit: null,
+            scopeFilter: 'all',
+            scopeFilterOptions: [
+                { value: 'all', label: 'Alle' },
+                { value: 'teacher', label: 'Eigene' },
+                { value: 'school', label: 'Allgemeine' },
+            ],
+            isLoadingHolidays: true,
+            holidaysLoadError: false,
         }
     },
 
@@ -136,6 +207,29 @@ export default {
         ...mapWritableState(useHolidayStore, ['my_holidays']),
         isSavingMyHolidays() {
             return this.my_holidays_save_action !== null
+        },
+        visibleHolidays() {
+            const holidays = this.my_holidays || []
+            if (this.scopeFilter === 'all') {
+                return holidays
+            }
+            return holidays.filter((holiday) => holiday.scope === this.scopeFilter)
+        },
+        overviewCountLabel() {
+            const count = this.visibleHolidays.length
+            return `${count} ${count === 1 ? 'Eintrag' : 'Einträge'}`
+        },
+        emptyOverviewMessage() {
+            if (!this.my_holidays?.length) {
+                return 'Es sind noch keine freien Tage eingetragen.'
+            }
+            if (this.scopeFilter === 'teacher') {
+                return 'Keine eigenen freien Tage vorhanden.'
+            }
+            if (this.scopeFilter === 'school') {
+                return 'Keine allgemeinen freien Tage vorhanden.'
+            }
+            return 'Keine freien Tage in dieser Ansicht.'
         },
     },
 
@@ -153,6 +247,19 @@ export default {
     },
 
     methods: {
+        async loadMyHolidays() {
+            this.isLoadingHolidays = true
+            this.holidaysLoadError = false
+
+            try {
+                const loaded = await this.holidayStore.indexMine()
+                this.holidaysLoadError = !loaded
+            } catch {
+                this.holidaysLoadError = true
+            } finally {
+                this.isLoadingHolidays = false
+            }
+        },
         async runMyHolidayMutation(action, callback) {
             if (this.my_holidays_save_action) {
                 return false
@@ -239,81 +346,291 @@ export default {
 </script>
 
 <style scoped>
-.holiday-form {
-    max-width: 38rem;
+.my-holidays {
+    --holiday-surface: var(--v4-card, #ffffff);
+    --holiday-ink: var(--v4-ink, #162822);
+    --holiday-muted: var(--v4-muted, #4a5b63);
+    --holiday-line: var(--v4-line, #dce3e8);
+    --holiday-row-line: rgba(var(--v-theme-primary), 0.1);
+    --holiday-head-bg: var(--v4-canvas, #f3f6f7);
+    --holiday-accent: var(--v4-teaching-ink, #205576);
+    --holiday-accent-tint: var(--v4-teaching-tint, #eaf3fa);
+
+    min-width: 0;
+    padding: 12px clamp(4px, 1.5vw, 16px) 8px;
+    color: var(--holiday-ink);
 }
 
-.holidays-list {
-    background: transparent;
+.my-holidays button:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.my-holidays__header {
+    margin-bottom: 20px;
+}
+
+.my-holidays__title,
+.my-holidays__card-title {
+    margin: 0;
+    color: var(--holiday-ink);
+    line-height: 1.25;
+}
+
+.my-holidays__title {
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+.my-holidays__subtitle {
+    margin: 6px 0 0;
+    color: var(--holiday-muted);
+    font-size: 0.95rem;
+    line-height: 1.45;
+}
+
+.my-holidays__stack {
+    display: grid;
+    gap: 16px;
+}
+
+.my-holidays__card {
+    min-width: 0;
+    border: 1px solid var(--holiday-line);
+    border-radius: 12px;
+    background: var(--holiday-surface);
+}
+
+.my-holidays__entry {
+    padding: 20px;
     container-type: inline-size;
 }
 
-.holiday-list-item {
-    display: block;
-    min-height: 76px;
-    border: 1px solid rgba(var(--v-theme-primary), 0.12);
-    background: rgba(var(--v-theme-primary), 0.035);
+.my-holidays__card-title {
+    font-size: 1.1rem;
+    font-weight: 650;
 }
 
-.holiday-list-item :deep(.v-list-item__content) {
-    overflow: visible;
+.my-holidays__card-subtitle {
+    margin: 5px 0 0;
+    color: var(--holiday-muted);
+    font-size: 0.875rem;
+    line-height: 1.4;
 }
 
-.holiday-row {
+.holiday-form {
+    margin-top: 16px;
+}
+
+.holiday-fields {
     display: grid;
-    grid-template-columns: 10.5rem max-content minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 16px;
-    width: 100%;
-    padding: 8px 4px;
-}
-
-.holiday-date-block {
-    display: flex;
-    align-items: center;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.6fr);
     gap: 12px;
 }
 
-.holiday-date-icon {
+.holiday-fields > * {
+    min-width: 0;
+}
+
+.holiday-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.my-holidays__overview {
+    container-type: inline-size;
+    overflow: hidden;
+}
+
+.holiday-overview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+}
+
+.holiday-overview-heading {
+    min-width: 0;
+}
+
+.holiday-overview-count {
+    margin: 5px 0 0;
+    color: var(--holiday-muted);
+    font-size: 0.875rem;
+}
+
+.holiday-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.holiday-filter {
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+.holiday-filter--active {
+    border-color: rgba(var(--v-theme-primary), 0.3);
+}
+
+.holiday-column-head,
+.holiday-row {
     display: grid;
-    place-items: center;
-    height: 44px;
-    flex: 0 0 44px;
-    border-radius: 12px;
-    background: rgba(var(--v-theme-primary), 0.1);
+    grid-template-columns: 8.5rem 7.5rem minmax(0, 1fr) 11rem;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px;
+}
+
+.holiday-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.holiday-column-head {
+    background: var(--holiday-head-bg);
+    color: var(--holiday-ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.holiday-row {
+    grid-template-areas: 'date type reason actions';
+    min-height: 62px;
+    border-top: 1px solid var(--holiday-row-line);
+}
+
+.holiday-date {
+    grid-area: date;
+    min-width: 0;
+    color: var(--holiday-ink);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.holiday-date__value {
+    display: block;
+}
+
+.holiday-weekday {
+    display: block;
+    color: var(--holiday-muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
 }
 
 .holiday-type {
+    grid-area: type;
     justify-self: start;
+    max-width: 100%;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.holiday-type--own {
+    background-color: var(--holiday-accent-tint);
+    color: var(--holiday-accent);
+}
+
+.holiday-type--school {
+    background-color: var(--v4-disabled, #eef2f4);
+    color: var(--holiday-ink);
 }
 
 .holiday-reason {
+    grid-area: reason;
     min-width: 0;
-    line-height: 1.35;
+    margin: 0;
+    color: var(--holiday-ink);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    white-space: normal;
     overflow-wrap: anywhere;
 }
 
-@container (max-width: 37rem) {
-    .holiday-row {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: 'date date' 'type actions' 'reason reason';
-        gap: 8px 12px;
+.holiday-reason--empty {
+    color: var(--holiday-muted);
+    font-weight: 400;
+}
+
+.holiday-actions {
+    grid-area: actions;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.holiday-state {
+    margin: 0;
+    padding: 20px;
+    border-top: 1px solid var(--holiday-row-line);
+    color: var(--holiday-muted);
+    font-size: 0.875rem;
+}
+
+.holiday-state--error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    color: var(--holiday-ink);
+}
+
+.holiday-state__text {
+    margin: 0;
+}
+
+@media (max-width: 41.25rem) {
+    .my-holidays__entry {
+        padding: 16px;
+    }
+}
+
+@container (max-width: 41.25rem) {
+    .holiday-fields {
+        grid-template-columns: 1fr;
     }
 
-    .holiday-date-block {
-        grid-area: date;
+    .holiday-overview-head {
+        padding: 16px;
+    }
+
+    .holiday-column-head {
+        display: none;
+    }
+
+    .holiday-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            'date type'
+            'reason reason'
+            'actions actions';
+        gap: 6px 10px;
+        padding: 12px 16px;
+    }
+
+    .holiday-row--readonly {
+        grid-template-areas:
+            'date type'
+            'reason reason';
     }
 
     .holiday-type {
-        grid-area: type;
+        align-self: start;
     }
 
-    .holiday-reason {
-        grid-area: reason;
-    }
-
-    .holiday-actions {
-        grid-area: actions;
+    .holiday-state {
+        padding: 16px;
     }
 }
 </style>

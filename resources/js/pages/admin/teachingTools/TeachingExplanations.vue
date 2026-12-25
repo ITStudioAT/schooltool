@@ -7,19 +7,7 @@
             <TeachingExplanationAccess v-if="currentExplanation || currentCategory || inDatabaseWorkshop"
                 :key="currentExplanation?.key ?? category" :explanation="inDatabaseWorkshop ? 'database-workshop' : currentExplanation?.key"
                 :category="currentCategory?.title" />
-            <button v-if="focusModeAvailable" ref="focusEntryButton" type="button" class="explanation-action" aria-haspopup="dialog" @click="openFocusMode">
-                <v-icon icon="mdi-fullscreen" size="20" aria-hidden="true" />Fokusmodus
-            </button>
         </div>
-        <dialog v-if="inLabView || isInlineProject" ref="focusDialog" class="database-focus-dialog"
-            :aria-labelledby="currentExplanation?.focusTitleId ?? (inRaspberryPiLab ? 'raspberry-pi-lab-title' : 'database-lab-title')"
-            @cancel.prevent="closeFocusMode" @close="handleFocusDialogClose">
-            <header class="database-focus-toolbar">
-                <button ref="focusExitButton" type="button" class="explanation-action" @click="closeFocusMode">
-                    <v-icon icon="mdi-fullscreen-exit" size="20" aria-hidden="true" />Fokusmodus beenden
-                </button>
-            </header>
-        </dialog>
         <template v-if="currentExplanation">
             <div class="explanation-detail">
                 <RouterLink :to="categoryDestination(explanationCategory)" class="explanations__back">← Zur Kategorie {{ explanationCategory.title }}</RouterLink>
@@ -28,11 +16,8 @@
                     <p v-if="!isInlineProject" class="explanation-detail__summary">{{ currentExplanation.description }}<template v-if="currentExplanation.category === 'number-systems'"> Mit eigener Zahl, Weiter, Zurück und Neustart.</template></p>
                 </header>
                 <template v-if="currentExplanation.inline">
-                    <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
-                        <component :is="teachingExplanationComponent(currentExplanation.key)" v-if="!previewOpened"
-                            :embedded="!focusModeOpen || !focusDialog"
-                            :location-query="projectLocationQuery" @navigate="navigateProject" />
-                    </Teleport>
+                    <component :is="teachingExplanationComponent(currentExplanation.key)" v-if="!previewOpened"
+                        embedded :location-query="projectLocationQuery" @navigate="navigateProject" />
                 </template>
                 <section v-else class="explanation-preview" :class="{ 'explanation-preview--book-queries': isBookQueries }"
                     aria-labelledby="explanation-preview-title">
@@ -59,21 +44,19 @@
             <RouterLink v-else :to="categoryDestination(currentCategory)" class="explanations__back">
                 ← Zur Kategorie {{ currentCategory.title }}
             </RouterLink>
-            <Teleport :to="focusDialog" :disabled="!focusModeOpen || !focusDialog">
-                <KeepAlive>
-                    <component :is="raspberryPiLab" v-if="inRaspberryPiLab && !previewOpened"
-                        :location-query="labLocationQuery" @navigate="navigateLab" />
-                    <DatabaseLearningLab v-else-if="inDatabaseLab && !previewOpened"
-                        :v4="v4"
-                        :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
-                        :pilot-available="admin.config?.database_lab_pilot_available === true"
-                        :location-query="labLocationQuery" @navigate="navigateLab" />
-                </KeepAlive>
-            </Teleport>
+            <KeepAlive>
+                <component :is="raspberryPiLab" v-if="inRaspberryPiLab && !previewOpened"
+                    :location-query="labLocationQuery" @navigate="navigateLab" />
+                <DatabaseLearningLab v-else-if="inDatabaseLab && !previewOpened"
+                    :v4="v4"
+                    :animate-page-changes="v4 && admin.config?.user?.admin_tile_animations_enabled !== false"
+                    :pilot-available="admin.config?.database_lab_pilot_available === true"
+                    :location-query="labLocationQuery" @navigate="navigateLab" />
+            </KeepAlive>
             <template v-if="inDatabaseWorkshop">
                 <KeepAlive :max="1">
                     <component :is="teachingExplanationComponent('database-workshop')" v-if="!previewOpened && admin.config?.user?.id"
-                        :key="admin.config.user.id" :account-id="admin.config.user.id" />
+                        :key="admin.config.user.id" :account-id="admin.config.user.id" faker-enabled />
                 </KeepAlive>
                 <p v-if="!previewOpened && !admin.config?.user?.id" role="status">Die SQL-Werkstatt wird geöffnet …</p>
             </template>
@@ -122,7 +105,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -215,12 +198,6 @@ const previewOpened = computed({
         pushQuery(query)
     },
 })
-const focusModeAvailable = computed(() => (isInlineProject.value || ((inRaspberryPiLab.value || (props.v4 && inDatabaseLab.value))
-    && !currentExplanation.value)) && !previewOpened.value)
-const focusModeOpen = computed(() => focusModeAvailable.value && route.query.focus === '1')
-const focusDialog = ref(null)
-const focusEntryButton = ref(null)
-const focusExitButton = ref(null)
 
 function categoryDestination(category) {
     return category.overviewRoute ? { name: category.overviewRoute } : { path: `/admin/teaching-tools/explanations/${category.key}` }
@@ -239,7 +216,7 @@ function categoryCountLabel(categoryKey) {
 
 function labDestination(destination) {
     const query = { ...route.query }
-    for (const key of ['focus', 'preview', 'previewChapter', 'previewSection', 'previewStep', 'previewPage']) {
+    for (const key of ['preview', 'previewChapter', 'previewSection', 'previewStep', 'previewPage']) {
         delete query[key]
     }
 
@@ -271,35 +248,6 @@ function navigateLabPreview({ chapter, section, step, page }) {
 
     pushQuery({ ...route.query, previewChapter: chapter, previewStep: step, previewPage: page })
 }
-
-function openFocusMode() {
-    if (!focusModeAvailable.value || focusModeOpen.value) return
-    pushQuery({ ...route.query, focus: '1' })
-}
-
-function closeFocusMode() {
-    if (!focusModeOpen.value) return
-    pushQuery({ ...route.query, focus: undefined })
-}
-
-function handleFocusDialogClose() {
-    if (focusDialog.value && !focusDialog.value.open) closeFocusMode()
-}
-
-watch([focusModeOpen, focusDialog], ([open, dialog], [wasOpen, previousDialog]) => {
-    if (open && dialog && !dialog.open) {
-        dialog.showModal()
-        focusExitButton.value?.focus()
-    } else if (!open) {
-        const closingDialog = dialog ?? previousDialog
-        if (closingDialog?.open) closingDialog.close()
-        if (wasOpen) focusEntryButton.value?.focus()
-    }
-}, { flush: 'post' })
-
-onBeforeUnmount(() => {
-    if (focusDialog.value?.open) focusDialog.value.close()
-})
 </script>
 
 <style scoped>
@@ -363,10 +311,6 @@ onBeforeUnmount(() => {
 .explanation-preview-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
 .explanation-preview-toolbar { position: sticky; top: 0; z-index: 5; padding: 16px 24px; background: #fff; border-bottom: 1px solid #c8d5e5; }
 .explanation-preview-content { padding: clamp(16px, 3vw, 32px); }
-.database-focus-dialog { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #f5f8fa; color: #173458; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-.database-focus-dialog::backdrop { background: #f5f8fa; }
-.database-focus-toolbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: flex-end; align-items: center; padding: 6px 16px; background: #fff; border-bottom: 1px solid #c8d5e5; }
-.database-focus-dialog :deep(:is(.database-lab, .raspberry-pi-lab)) { width: 100%; max-width: none; margin: 0; border-inline: 0; border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .explanation-tile { transition: none; } }
 @media (max-width: 560px) {
     .explanations { padding: 12px 4px 28px; }

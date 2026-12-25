@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.58.36
+
+- Unter „Berechnung neu“ lassen sich einzelne Leistungsarten direkt für die Gesamtnote auswählen. Gruppen sind optional. Bewertungskürzel können frei mit Werten von −2 bis +2 kombiniert werden.
+- Die Einstellungen für eigene freie Tage wurden übersichtlicher gestaltet.
+- Im Datenbank-Labor gibt es eigene Merkblätter für Beziehungen und `JOIN`. Das Merkblatt zu Selektionsabfragen wurde überarbeitet.
+- In der SQL-Werkstätte lassen sich Felder löschen und Beispieldaten mit Vorschau erzeugen. Gespeicherte Abfragen stehen direkt unter den Tabellen und lassen sich in den SQL-Editor laden, ohne sie auszuführen.
+
 ## 3.58.35
 
 - Das Raspberry-Pi-Labor ergänzt die Projekte „Blink“ und „Button & LED“. Interaktive Schaltbilder zeigen die GPIO-Pins, den Anschluss einer externen LED und die Kontakte des Drucktasters.

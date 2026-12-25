@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\AdminPasskeyController;
 use App\Http\Controllers\Admin\AdminShellColorPreferenceController;
 use App\Http\Controllers\Admin\CloudwaysSchoolSynchronizationController;
 use App\Http\Controllers\Admin\ConnectionStatusController;
+use App\Http\Controllers\Admin\DatabaseWorkshopSamplesController;
 use App\Http\Controllers\Admin\GroupController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\ImpersonationController;
@@ -303,6 +304,13 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::delete('/{explanation}/publication', [TeachingExplanationController::class, 'revoke'])->name('revoke');
         Route::post('/{explanation}/email-preview', [TeachingExplanationController::class, 'emailPreview'])->name('emailPreview');
     });
+
+    Route::post('/admin/teaching-tools/database-workshop/samples', DatabaseWorkshopSamplesController::class)
+        ->middleware([
+            'auth:sanctum', 'students-timetables-impersonation', 'api-allowed:scope:teaching_access',
+            'tool-licensed:Lehrertool,auth,scope:teaching_access', 'throttle:15,1',
+        ])
+        ->name('admin.teaching-tools.database-workshop.samples');
 
     Route::prefix('/admin/teaching-tools/tests/networks/exams')->middleware([
         'auth:sanctum', 'api-allowed:scope:teaching_access',

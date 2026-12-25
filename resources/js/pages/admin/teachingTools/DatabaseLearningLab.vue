@@ -63,6 +63,19 @@
                         </ul>
                     </template>
                     <p v-else>{{ step.summary }}</p>
+                    <section v-if="step.searchExamples" class="where-logic" aria-labelledby="where-search-examples">
+                        <h3 id="where-search-examples">Nach Text, Datum oder Muster suchen</h3>
+                        <dl>
+                            <div v-for="item in step.searchExamples" :key="item.title">
+                                <dt>{{ item.title }}</dt>
+                                <dd>
+                                    {{ item.meaning }}
+                                    <code class="where-expression">WHERE {{ item.example }}</code>
+                                    <span>Treffer: {{ item.result }}</span>
+                                </dd>
+                            </div>
+                        </dl>
+                    </section>
                     <section v-if="step.view === 'where'" class="where-logic" aria-label="Bedingungen kombinieren">
                         <h3>AND und OR</h3>
                         <dl>
@@ -194,7 +207,8 @@
                         </div>
                     </div>
 
-                    <div v-else :key="animationRun" class="board-content" :class="{ 'board-content--reveal': boardReveal }">
+                    <div v-else-if="step.view !== 'where-reference'" :key="animationRun" class="board-content"
+                        :class="{ 'board-content--reveal': boardReveal }">
                         <div v-if="step.view === 'database'" class="search-demo">
                             <div class="search-flow">
                                 <span>Daten erfassen</span><span aria-hidden="true">→</span>
@@ -380,6 +394,45 @@
                         </div>
 
                         <div v-else-if="step.view === 'shop-relation'" class="relation-stage">
+                            <figure v-if="step.cardinality" class="cardinality-map" aria-labelledby="cardinality-map-title">
+                                <h3 id="cardinality-map-title" class="cardinality-map__title">Ein Genre, viele Bücher</h3>
+                                <div class="cardinality-map__grid" aria-hidden="true">
+                                    <span class="cardinality-map__side cardinality-map__side--genre">1-Seite · Genre</span>
+                                    <span class="cardinality-map__side cardinality-map__side--books">n-Seite · Bücher</span>
+                                    <div class="cardinality-map__genre"
+                                        :style="{ gridRow: `2 / span ${step.books.length}` }">
+                                        <strong>{{ abenteuerGenre.name }}</strong>
+                                        <span class="cardinality-map__meta"><code>id</code> = {{ abenteuerGenre.id }}</span>
+                                    </div>
+                                    <div class="cardinality-map__links"
+                                        :style="{ gridRow: `2 / span ${step.books.length}` }">
+                                        <svg class="cardinality-map__svg" viewBox="0 0 100 100"
+                                            preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                                            <path v-for="connection in cardinalityConnections" :key="connection.id"
+                                                :d="connection.path" fill="none" vector-effect="non-scaling-stroke" />
+                                        </svg>
+                                    </div>
+                                    <div v-for="(book, index) in step.books" :key="book.id" class="cardinality-map__book"
+                                        :style="{ gridRow: index + 2 }">
+                                        <strong>{{ book.titel }}</strong>
+                                        <span class="cardinality-map__meta"><code>genre_id</code> = {{ book.genre_id }}</span>
+                                    </div>
+                                </div>
+                                <ul class="cardinality-map__list">
+                                    <li>
+                                        1-Seite, Genre {{ abenteuerGenre.name }} (ID {{ abenteuerGenre.id }})
+                                        <ul>
+                                            <li v-for="book in step.books" :key="book.id">
+                                                n-Seite, Buch {{ book.titel }} (genre_id {{ book.genre_id }})
+                                            </li>
+                                        </ul>
+                                    </li>
+                                </ul>
+                                <figcaption class="cardinality-map__caption">
+                                    Die Bücher gehören zu „{{ abenteuerGenre.name }}“, weil ihre <code>genre_id</code>
+                                    mit der <code>id</code> des Genres übereinstimmt.
+                                </figcaption>
+                            </figure>
                             <DatabaseLabTable v-if="step.cardinality" caption="genres · 1-Seite"
                                 :columns="step.genreColumns" :rows="step.genres" :highlight="step.genreHighlight" />
                             <DatabaseLabTable v-else caption="buecher"
@@ -490,7 +543,7 @@
                         </template>
                     </div>
 
-                    <div v-if="step.view === 'where'" class="where-reference">
+                    <div v-if="step.view === 'where-reference'" class="where-reference">
                         <table>
                             <caption>Operatoren und Bedingungen in WHERE</caption>
                             <thead>
@@ -560,6 +613,8 @@ import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import datatypesPdf from './datentypen-datenbanken.pdf?inline'
 import fundamentalsPdf from './grundlagen-datenbanken.pdf?inline'
+import joinPdf from './join-datenbanken.pdf?inline'
+import relationsPdf from './beziehungen-datenbanken.pdf?inline'
 import selectionQueryPdf from './selektionsabfragen-datenbanken.pdf?inline'
 import tableDesignPdf from './tabellenentwurf-datenbanken.pdf?inline'
 import { abenteuerGenre, bookColumns, bookGenres, books, booksWithGenreIds, chapters, datatypeExamples, designIntroduction } from './databaseLearningLabData'
@@ -678,6 +733,8 @@ const chapterPdfs = {
     tabellenentwurf: { href: tableDesignPdf, download: 'tabellenentwurf-datenbanken.pdf', label: 'Tabellenentwurf als PDF' },
     datentypen: { href: datatypesPdf, download: 'datentypen-datenbanken.pdf', label: 'Datentypen als PDF' },
     selektionsabfragen: { href: selectionQueryPdf, download: 'selektionsabfragen-datenbanken.pdf', label: 'Selektionsabfragen als PDF' },
+    beziehungen: { href: relationsPdf, download: 'beziehungen-datenbanken.pdf', label: 'Beziehungen als PDF' },
+    join: { href: joinPdf, download: 'join-datenbanken.pdf', label: 'JOIN als PDF' },
 }
 const chapterPdf = computed(() => chapterPdfs[chapters[chapterIndex.value].slug])
 
@@ -741,6 +798,18 @@ const joinGenre = computed(() => step.value.genres ? joinGenreFilter.value : '')
 const joinResults = computed(() => joinGenre.value
     ? step.value.rows.filter(book => book.genre === joinGenre.value)
     : step.value.rows)
+const cardinalityConnections = computed(() => {
+    const { books: genreBooks = [] } = step.value
+    if (!genreBooks.length) return []
+
+    return genreBooks.map((book, index) => {
+        const targetY = ((index + 0.5) / genreBooks.length * 100).toFixed(2)
+        return {
+            id: book.id,
+            path: `M 0 50 C 40 50, 60 ${targetY}, 100 ${targetY}`,
+        }
+    })
+})
 
 function availabilityLabel(book) {
     return book.verfuegbar ? 'Ja' : 'Nein'
@@ -1074,6 +1143,94 @@ function move(direction) {
 .relation-arrow { display: grid; justify-items: center; font-size: .77rem; font-weight: 700; }
 .relation-arrow strong { font: 700 1.6rem/1 'Segoe UI', sans-serif; }
 .relation-cardinality { display: flex; align-items: center; gap: 5px; color: var(--accent); }
+.cardinality-map {
+    grid-column: 1 / -1;
+    justify-self: center;
+    min-width: 0;
+    width: min(100%, 44rem);
+    padding: clamp(12px, 2vw, 18px);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: white;
+}
+.cardinality-map__title { color: var(--accent); font-size: 1rem; font-weight: 730; line-height: 1.3; }
+.cardinality-map__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(2rem, 12%, 4.5rem) minmax(0, 1.15fr);
+    grid-template-rows: auto;
+    grid-auto-rows: 1fr;
+    margin-top: 10px;
+}
+.cardinality-map__side {
+    padding-bottom: 8px;
+    color: var(--accent);
+    font-size: .8rem;
+    font-weight: 750;
+    line-height: 1.3;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.cardinality-map__side--genre { grid-column: 1; grid-row: 1; }
+.cardinality-map__side--books { grid-column: 3; grid-row: 1; }
+.cardinality-map__genre, .cardinality-map__book {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    align-self: center;
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    padding: 9px 12px;
+    border-radius: 16px;
+    text-align: center;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+.cardinality-map__genre {
+    grid-column: 1;
+    border: 1.5px solid #8dbdb9;
+    background: var(--active);
+    color: #075454;
+}
+.cardinality-map__book {
+    grid-column: 3;
+    margin-block: 5px;
+    border: 1px solid #b7cbd8;
+    background: #f4f8fa;
+    color: var(--ink);
+}
+.cardinality-map__genre strong { font-size: .96rem; font-weight: 750; }
+.cardinality-map__book strong { font-size: .9rem; font-weight: 680; }
+.cardinality-map__meta { font-size: .79rem; font-weight: 650; }
+.cardinality-map__genre .cardinality-map__meta { color: var(--accent); }
+.cardinality-map__book .cardinality-map__meta { color: var(--muted); }
+.cardinality-map__links {
+    position: relative;
+    grid-column: 2;
+    min-width: 0;
+    align-self: stretch;
+}
+.cardinality-map__svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.cardinality-map__svg path { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.cardinality-map__caption { margin-top: 12px; color: var(--muted); font-size: .88rem; line-height: 1.45; }
+.cardinality-map__list {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
 .relation-legend, .relation-stage > p { grid-column: 1 / -1; }
 .relation-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; }
 .relation-legend p { display: grid; font-size: .85rem; padding: 4px 8px; border-inline-start: 2px solid #aa731c; background: #fff3d8; }
@@ -1307,6 +1464,14 @@ function move(direction) {
     .relation-arrow, .mapping-arrow { justify-self: center; }
     .relation-arrow strong, .mapping-arrow { transform: rotate(90deg); }
     .relation-cardinality { flex-direction: column; }
+}
+@container (max-width: 380px) {
+    .cardinality-map__grid { grid-template-columns: minmax(0, 1fr) clamp(1.5rem, 9%, 2.5rem) minmax(0, 1.15fr); }
+    .cardinality-map__genre, .cardinality-map__book { padding: 7px 8px; border-radius: 13px; }
+    .cardinality-map__genre strong { font-size: .88rem; }
+    .cardinality-map__book strong { font-size: .84rem; }
+    .cardinality-map__meta { font-size: .74rem; }
+    .cardinality-map__side { font-size: .73rem; }
 }
 @container (max-width: 420px) {
     .search-demo :deep(table) { table-layout: fixed; }

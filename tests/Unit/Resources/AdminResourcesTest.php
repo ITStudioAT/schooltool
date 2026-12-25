@@ -477,6 +477,18 @@ test('user with role resource formats date flags and role list', function () {
         ->and($data['roles']->values()->all())->toBe(['admin']);
 });
 
+test('user with role resource exposes whether teaching calculations are enabled', function (?array $columns, bool $enabled) {
+    $user = User::factory()->make(['teaching_grade_columns_by_schoolyear' => $columns]);
+    $user->setRelation('roles', collect());
+
+    $data = (new UserWithRoleResource($user))->toArray(request());
+
+    expect($data['teaching_calculations_enabled'])->toBe($enabled);
+})->with([
+    'default' => [null, true],
+    'disabled' => [['calculations_enabled' => false], false],
+]);
+
 test('admin user resource exposes the personal admin shell color preference', function () {
     $user = User::factory()->create(['use_school_color_for_admin_ui' => false]);
     $user->load('roles');

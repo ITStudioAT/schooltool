@@ -4,7 +4,8 @@
         <div class="column-inputs">
             <label class="field">Feldname<input v-model="name" required maxlength="80" /></label>
             <label class="field">Datentyp
-                <select v-model="type" :disabled="field.generated" @change="args = typeDetails?.args ?? ''">
+                <select v-model="type" :disabled="field.generated" :aria-describedby="shownType ? typeHintId : undefined"
+                    @change="args = typeDetails?.args ?? ''">
                     <option value="">{{ field.type || 'Ohne Typangabe' }} beibehalten</option>
                     <option v-for="item in columnTypes" :key="item.key">{{ item.key }}</option>
                 </select>
@@ -17,6 +18,10 @@
                 <input v-model="fallback" :disabled="field.generated" placeholder="z. B. 0 oder 'Offen'" />
             </label>
         </div>
+        <p v-if="shownType" :id="typeHintId" class="hint">
+            <template v-if="shownType.range"><strong>Wertebereich:</strong> {{ shownType.range }}. </template>
+            {{ shownType.description }}
+        </p>
         <div class="column-options">
             <label><input v-model="primary" type="checkbox" :disabled="!primaryEditable" /> Primärschlüssel</label>
             <label><input v-model="autoIncrement" type="checkbox" :disabled="!automaticAllowed" /> Auto-Increment</label>
@@ -38,12 +43,13 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { columnTypes } from './databaseWorkshopSchema'
 
 const props = defineProps({ field: { type: Object, required: true }, table: { type: Object, required: true }, busy: Boolean, error: String })
 const emit = defineEmits(['save', 'cancel'])
 const { field } = props
+const typeHintId = useId()
 const parameterLabels = { VARCHAR: 'Max. Zeichen', CHAR: 'Zeichenanzahl', DECIMAL: 'Gesamtstellen, Nachkommastellen', ENUM: 'Erlaubte Werte' }
 const name = ref(field.name)
 const type = ref('')
@@ -54,6 +60,8 @@ const required = ref(field.required)
 const unique = ref(field.unique)
 const fallback = ref(field.fallback ?? '')
 const typeDetails = computed(() => columnTypes.find(item => item.key === type.value))
+const currentType = /^[A-Z]+/.exec(field.type.trim().toUpperCase())?.[0]
+const shownType = computed(() => typeDetails.value ?? columnTypes.find(item => item.key === currentType))
 const otherKeyFields = computed(() => props.table.primaryCount > Number(Boolean(field.primary)))
 const primaryEditable = computed(() => !field.generated && !otherKeyFields.value && !props.table.withoutRowid)
 const automaticAllowed = computed(() => !field.generated && !props.table.withoutRowid && !otherKeyFields.value && primary.value

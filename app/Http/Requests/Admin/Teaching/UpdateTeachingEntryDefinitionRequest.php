@@ -17,6 +17,10 @@ class UpdateTeachingEntryDefinitionRequest extends FormRequest
             $this->merge(['property_evaluations' => UpdateTeachingEntryCalculationSettingsRequest::normalizeEvaluations($this->input('property_evaluations'))]);
         }
 
+        if ($this->exists('sign_scale') && is_array($this->input('sign_scale'))) {
+            $this->merge(['sign_scale' => self::normalizeSignScaleInput($this->input('sign_scale'))]);
+        }
+
         $fixedProperties = collect($this->input('fixed_properties', []))
             ->map(fn (mixed $property): string => trim((string) $property))
             ->all();
@@ -68,6 +72,122 @@ class UpdateTeachingEntryDefinitionRequest extends FormRequest
             && $entryDefinition->schoolyear_id === $user->schoolyear_id;
     }
 
+    /** @return array<string, mixed> */
+    public static function normalizeSignScaleInput(array $signScale): array
+    {
+        foreach ($signScale as &$item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (isset($item['property']) && is_string($item['property'])) {
+                $item['property'] = trim($item['property']);
+            }
+            if (isset($item['evaluation']) && is_string($item['evaluation'])) {
+                $item['evaluation'] = str_replace(',', '.', trim($item['evaluation']));
+            }
+        }
+        unset($item);
+
+        return $signScale;
+    }
+
+    /** @return array<string, array<mixed>> */
+    public static function signScaleRules(bool $supported, array $scaleInput = []): array
+    {
+        if (! $supported) {
+            return ['sign_scale' => ['missing']];
+        }
+
+        return [
+            'sign_scale' => ['sometimes', 'array', 'list', 'max:20'],
+            'sign_scale.*' => ['required', 'array:property,evaluation'],
+            'sign_scale.*.property' => [
+                'required',
+                'string',
+                'max:50',
+                function (string $attribute, mixed $value, Closure $fail) use ($scaleInput): void {
+                    if (! is_string($value) || $value === '') {
+                        return;
+                    }
+
+                    $upper = mb_strtoupper($value);
+                    if (in_array($upper, TeachingEntryDefinition::SpecialProperties, true)) {
+                        $fail('NA, VL und F sind reserviert und immer zusätzlich gültig.');
+
+                        return;
+                    }
+
+                    if ($value === '+' || $value === '-' || $value === '−') {
+                        $fail('Plus (+) und Minus (- oder −) sind feste Anker mit +1 bzw. -1.');
+
+                        return;
+                    }
+
+                    preg_match('/\Asign_scale\.(\d+)\.property\z/', $attribute, $matches);
+                    $index = (int) ($matches[1] ?? 0);
+                    foreach ($scaleInput as $otherIndex => $other) {
+                        if (! is_array($other) || (int) $otherIndex >= $index) {
+                            continue;
+                        }
+                        $otherProperty = $other['property'] ?? null;
+                        if (is_string($otherProperty) && mb_strtoupper(trim($otherProperty)) === $upper) {
+                            $fail('Dieses Kürzel ist in der Auswahlliste doppelt vorhanden.');
+
+                            return;
+                        }
+                    }
+                },
+            ],
+            'sign_scale.*.evaluation' => [
+                'required',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    $numeric = null;
+                    $hasValidPrecision = false;
+
+                    if (is_int($value)) {
+                        $numeric = $value;
+                        $hasValidPrecision = true;
+                    } elseif (is_float($value)) {
+                        if (is_finite($value)) {
+                            $numeric = $value;
+                            $hasValidPrecision = abs($value - round($value, 6)) < 1e-12;
+                        }
+                    } elseif (is_string($value) && preg_match('/\A[+-]?(?:\d+(?:\.\d{1,6})?|\.\d{1,6})\z/', $value) === 1 && is_finite((float) $value)) {
+                        $numeric = $value + 0;
+                        $hasValidPrecision = true;
+                    }
+
+                    if ($numeric === null || ! $hasValidPrecision) {
+                        $fail('Bitte einen endlichen Dezimalwert mit höchstens 6 Nachkommastellen eingeben.');
+
+                        return;
+                    }
+
+                    $number = (float) $numeric;
+                    if ($number < -2 || $number > 2) {
+                        $fail('Der Wert muss zwischen -2 und 2 liegen (einschließlich).');
+                    }
+                },
+            ],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public static function signScaleMessages(): array
+    {
+        return [
+            'sign_scale.missing' => 'Eine feste Auswahlliste ist nur für Benotungsarten mit Plus/Minus verfügbar.',
+            'sign_scale.array' => 'Bitte eine Liste von Zwischenstufen übergeben.',
+            'sign_scale.list' => 'Die Zwischenstufen müssen eine Liste bilden.',
+            'sign_scale.max' => 'Es sind höchstens 20 eigene Kürzel erlaubt.',
+            'sign_scale.*.array' => 'Jede Zwischenstufe benötigt Kürzel und Wert.',
+            'sign_scale.*.property.required' => 'Bitte ein Kürzel eingeben.',
+            'sign_scale.*.property.string' => 'Das Kürzel muss ein Text sein.',
+            'sign_scale.*.property.max' => 'Ein Kürzel darf höchstens 50 Zeichen lang sein.',
+            'sign_scale.*.evaluation.required' => 'Bitte einen Wert für das Kürzel eingeben.',
+        ];
+    }
+
     public static function standardGradeOccurrenceRules(bool $supported, string $field = 'standard_grade_occurrences'): array
     {
         return [
@@ -104,6 +224,7 @@ class UpdateTeachingEntryDefinitionRequest extends FormRequest
             'standard_grade_occurrences.count.integer' => 'Bitte eine ganze Anzahl eingeben.',
             'standard_grade_occurrences.count.min' => 'Die feste Anzahl muss mindestens 2 sein.',
             'standard_grade_occurrences.prohibited' => 'Die Anzahl ist nur für Standardnoten verfügbar.',
+            ...self::signScaleMessages(),
         ];
     }
 
@@ -113,7 +234,11 @@ class UpdateTeachingEntryDefinitionRequest extends FormRequest
 
         return [
             ...self::standardGradeOccurrenceRules((new TeachingEntryDefinition($this->only(['category', 'has_properties', 'properties_mode', 'fixed_properties'])))->calculation_mode === 'grades'),
-            ...UpdateTeachingEntryCalculationSettingsRequest::definitionEvaluationRules($this->input('category'), $this->input('properties_mode'), $this->input('fixed_properties', []), $this->input('enabled_special_properties', $this->route('entryDefinition')?->enabled_special_properties ?? TeachingEntryDefinition::SpecialProperties)),
+            ...self::signScaleRules(
+                $this->input('category') === 'Benotung' && $this->input('properties_mode') === 'plus_minus',
+                is_array($this->input('sign_scale')) ? $this->input('sign_scale') : [],
+            ),
+            ...UpdateTeachingEntryCalculationSettingsRequest::definitionEvaluationRules($this->input('category'), $this->input('properties_mode'), $this->input('fixed_properties', []), TeachingEntryDefinition::SpecialProperties),
             'teaching_entry_area_id' => [
                 'required',
                 'integer',

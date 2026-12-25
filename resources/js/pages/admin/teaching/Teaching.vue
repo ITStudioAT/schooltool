@@ -873,7 +873,8 @@ export default {
                     key: 'reports',
                     label: 'Auswertungen',
                     icon: 'mdi-chart-box-outline',
-                    visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
+                    visible: this.config?.user?.teaching_calculations_enabled !== false
+                        && this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'settings',

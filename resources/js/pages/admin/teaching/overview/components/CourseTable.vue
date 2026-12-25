@@ -1474,6 +1474,7 @@
                                                             v-for="item in availableWorkGradeItems"
                                                             :key="`individual-work-grade-${row.studentId}-${item.value}`"
                                                             size="small"
+                                                            :class="{ 'course-table-sign-scale-option': courseWorkHasFixedSignScale(workDialogForm.type) }"
                                                             :title="item.title"
                                                             :variant="row.grade === item.value ? 'flat' : 'tonal'"
                                                             :color="row.grade === item.value ? 'success' : 'default'"
@@ -1483,6 +1484,16 @@
                                                                 toggledCourseWorkGrade(row.grade, item.value),
                                                             )">
                                                             {{ item.value }}
+                                                        </v-chip>
+                                                        <v-chip
+                                                            v-if="courseWorkHasFixedSignScale(workDialogForm.type) && hasUnlistedGradeValue(row.grade, availableWorkGradeItems, specialGradeItemsForType(workDialogForm.type))"
+                                                            size="small"
+                                                            class="course-table-sign-scale-option"
+                                                            variant="outlined"
+                                                            color="secondary"
+                                                            :title="String(row.grade)"
+                                                            :data-testid="`course-table-individual-work-unlisted-grade-${row.studentId}`">
+                                                            Aktuell: {{ row.grade }}
                                                         </v-chip>
                                                     </div>
                                                 </div>
@@ -1821,6 +1832,7 @@
                                                 v-for="item in availableWorkGradeItems"
                                                 :key="`group-work-grade-${workDialogGroupDetails.groupIndex}-${row.studentId}-${item.value}`"
                                                 size="small"
+                                                :class="{ 'course-table-sign-scale-option': courseWorkHasFixedSignScale(workDialogForm.type) }"
                                                 :title="item.title"
                                                 :variant="row.grade === item.value ? 'flat' : 'tonal'"
                                                 :color="row.grade === item.value ? 'success' : 'default'"
@@ -1831,6 +1843,16 @@
                                                     toggledCourseWorkGrade(row.grade, item.value),
                                                 )">
                                                 {{ item.value }}
+                                            </v-chip>
+                                            <v-chip
+                                                v-if="courseWorkHasFixedSignScale(workDialogForm.type) && hasUnlistedGradeValue(row.grade, availableWorkGradeItems, specialGradeItemsForType(workDialogForm.type))"
+                                                size="small"
+                                                class="course-table-sign-scale-option"
+                                                variant="outlined"
+                                                color="secondary"
+                                                :title="String(row.grade)"
+                                                :data-testid="`course-table-group-work-unlisted-grade-${row.studentId}`">
+                                                Aktuell: {{ row.grade }}
                                             </v-chip>
                                         </div>
                                     </div>
@@ -2260,6 +2282,7 @@
                                                     v-for="item in courseWorkEntryGradeItems(entry)"
                                                     :key="`cell-work-grade-${entry.uid}-${item.value}`"
                                                     size="small"
+                                                    :class="{ 'course-table-sign-scale-option': courseWorkHasFixedSignScale(courseWorkForCellEntry(entry)?.type) }"
                                                     :title="item.title"
                                                     :variant="courseWorkEntryDraft(entry).grade === item.value ? 'flat' : 'tonal'"
                                                     :color="courseWorkEntryDraft(entry).grade === item.value ? 'success' : 'default'"
@@ -2270,6 +2293,16 @@
                                                         toggledCourseWorkGrade(courseWorkEntryDraft(entry).grade, item.value),
                                                     )">
                                                     {{ item.value }}
+                                                </v-chip>
+                                                <v-chip
+                                                    v-if="courseWorkHasFixedSignScale(courseWorkForCellEntry(entry)?.type) && hasUnlistedGradeValue(courseWorkEntryDraft(entry).grade, courseWorkEntryGradeItems(entry), specialGradeItemsForType(courseWorkForCellEntry(entry)?.type))"
+                                                    size="small"
+                                                    class="course-table-sign-scale-option"
+                                                    variant="outlined"
+                                                    color="secondary"
+                                                    :title="String(courseWorkEntryDraft(entry).grade)"
+                                                    :data-testid="`course-table-cell-work-unlisted-grade-${entry.uid}`">
+                                                    Aktuell: {{ courseWorkEntryDraft(entry).grade }}
                                                 </v-chip>
                                             </div>
                                         </div>
@@ -2359,16 +2392,28 @@
 
                                     <template v-if="selectedEntryTypeCategory === 'Benotung'">
                                         <div class="text-caption text-medium-emphasis mb-1">Note</div>
-                                        <div v-if="availableEntryGrades.length" class="d-flex flex-wrap ga-1 mb-3">
+                                        <div v-if="availableEntryGrades.length" class="d-flex flex-wrap ga-1 mb-3" data-testid="course-table-edit-entry-grades">
                                             <v-btn
                                                 v-for="item in availableEntryGrades"
                                                 :key="item.value"
                                                 size="small"
+                                                :class="{ 'course-table-sign-scale-option': entryHasFixedSignScale }"
+                                                :title="entryHasFixedSignScale ? item.title : undefined"
                                                 :variant="entryForm.grade === item.value ? 'flat' : 'tonal'"
                                                 :color="entryForm.grade === item.value ? 'success' : 'default'"
                                                 @click="entryForm.grade = entryForm.grade === item.value ? '' : item.value">
                                                 {{ item.title }}
                                             </v-btn>
+                                            <v-chip
+                                                v-if="entryForm.id && entryHasFixedSignScale && hasUnlistedGradeValue(entryForm.grade, availableEntryGrades, specialGradeItemsForType(entryForm.type))"
+                                                size="small"
+                                                class="course-table-sign-scale-option"
+                                                variant="outlined"
+                                                color="secondary"
+                                                :title="String(entryForm.grade)"
+                                                data-testid="course-table-entry-unlisted-grade">
+                                                Aktuell: {{ entryForm.grade }}
+                                            </v-chip>
                                         </div>
                                         <v-text-field
                                             v-else-if="['free', 'plus', 'plus_minus', 'points'].includes(availableEntryGradeInputMode)"
@@ -2671,11 +2716,13 @@
 
                             <template v-if="selectedEntryTypeCategory === 'Benotung'">
                                 <div class="text-caption text-medium-emphasis mb-1">Note</div>
-                                <div v-if="availableEntryGrades.length" class="d-flex flex-wrap ga-1 mb-3">
+                                <div v-if="availableEntryGrades.length" class="d-flex flex-wrap ga-1 mb-3" data-testid="course-table-new-entry-grades">
                                     <v-btn
                                         v-for="item in availableEntryGrades"
                                         :key="item.value"
                                         size="small"
+                                        :class="{ 'course-table-sign-scale-option': entryHasFixedSignScale }"
+                                        :title="entryHasFixedSignScale ? item.title : undefined"
                                         :variant="entryForm.grade === item.value ? 'flat' : 'tonal'"
                                         :color="entryForm.grade === item.value ? 'success' : 'default'"
                                         @click="entryForm.grade = entryForm.grade === item.value ? '' : item.value">
@@ -2692,6 +2739,18 @@
                                     persistent-hint
                                     :rules="[value => gradeInputValidation(value, availableEntryGradeInputMode, entryForm.type)]" />
                                 <div v-else class="text-caption text-medium-emphasis mb-3">Keine Bewertung vorgesehen.</div>
+                                <div v-if="entryHasFixedSignScale && entrySpecialGradeItems.length" class="d-flex flex-wrap ga-1 mt-2 mb-3" data-testid="course-table-new-entry-special-grades">
+                                    <v-chip
+                                        v-for="item in entrySpecialGradeItems"
+                                        :key="`new-entry-special-${item.value}`"
+                                        class="course-table-special-grade-chip"
+                                        size="small"
+                                        :variant="entryForm.grade === item.value ? 'flat' : 'outlined'"
+                                        :color="entryForm.grade === item.value ? 'primary' : undefined"
+                                        @click="entryForm.grade = toggledCourseWorkGrade(entryForm.grade, item.value)">
+                                        {{ item.title }}
+                                    </v-chip>
+                                </div>
                             </template>
 
                             <v-textarea
@@ -2811,6 +2870,7 @@ import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIco
 import { currentAssessmentRecord } from '@/helpers/workAssessmentTimes'
 import { isInTeachingSemester, teachingCourseMatchesSchoolyear, teachingPerformanceDateScope } from '@/helpers/teachingSemester'
 import { requiresWorkMaximumPlus, workMaximumPlusError } from '@/helpers/teachingWorkMaximum'
+import { hasFixedSignScale, hasUnlistedGradeValue, teachingSignScaleItems } from '@/helpers/teachingSignScale'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
@@ -3732,6 +3792,13 @@ export default {
             if (this.selectedEntryTypeCategory !== 'Benotung') return 'none'
             return this.courseWorkGradeInputModeForType(this.entryForm.type)
         },
+        entryHasFixedSignScale() {
+            if (this.selectedEntryTypeCategory !== 'Benotung') return false
+            return this.courseWorkHasFixedSignScale(this.entryForm.type)
+        },
+        entrySpecialGradeItems() {
+            return this.specialGradeItemsForType(this.entryForm.type)
+        },
         availableWorkTypes() {
             const assignedEntryArea = this.selected_course?.teaching_entry_area || null
             const entryDefinitions = Array.isArray(assignedEntryArea?.entry_definitions)
@@ -4037,6 +4104,16 @@ export default {
     },
 
     methods: {
+        hasUnlistedGradeValue,
+        courseWorkHasFixedSignScale(type) {
+            if (!this.uses_entry_areas_for_grading_schema) return false
+            const definitions = this.selected_course?.teaching_entry_area?.entry_definitions
+            const definition = Array.isArray(definitions)
+                ? definitions.find((item) => item?.category === 'Benotung' && item?.short_name === type)
+                : null
+
+            return hasFixedSignScale(definition)
+        },
         assessmentActivity(work) {
             return workAssessmentActivity(this.config?.user?.id, work)
         },
@@ -6788,6 +6865,10 @@ export default {
             if (usesEntryDefinitions) {
                 if (!workDefinition?.has_properties) {
                     return { items: [], mode: 'none' }
+                }
+
+                if (hasFixedSignScale(workDefinition)) {
+                    return { items: teachingSignScaleItems(workDefinition.sign_scale), mode: 'fixed' }
                 }
 
                 if (workDefinition.properties_mode !== 'fixed') {
@@ -10308,6 +10389,21 @@ button.course-table-curriculum-file-name:disabled {
     .course-table td {
         padding-inline: 6px;
     }
+}
+
+.course-table-sign-scale-option {
+    height: auto;
+    min-height: 28px;
+    max-width: min(100%, 16rem);
+    padding-block: 3px;
+    white-space: normal;
+}
+
+.course-table-sign-scale-option :deep(.v-chip__content),
+.course-table-sign-scale-option :deep(.v-btn__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 </style>

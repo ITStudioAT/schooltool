@@ -1601,7 +1601,10 @@ class CourseWorkController extends Controller
             $typeRules[] = Rule::in($allowedTypes);
         }
 
-        $gradeRules = $entryService->gradeRulesForCourse($this->teachingCourseActor($auth_user, $course), $course, $request->input('type', $course_work->type));
+        $courseActor = $this->teachingCourseActor($auth_user, $course);
+        $requestedType = $request->input('type', $course_work->type);
+        $gradeRules = $entryService->gradeRulesForCourse($courseActor, $course, $requestedType,
+            $this->storedWorkGradeAllowance($course_work, $requestedType, $request->input('groups')));
         $maximumPlus = $this->validatedMaximumPlus($request, $course, $this->teachingCourseActor($auth_user, $course), $entryService, $course_work);
         $this->appendMaximumPlusGradeRule($gradeRules, $maximumPlus);
         $rules = $this->workValidationRules($typeRules, false, $course, $gradeRules);
@@ -1644,9 +1647,12 @@ class CourseWorkController extends Controller
         $validated['maximum_plus'] = $maximumPlus;
 
         if (! array_key_exists('groups', $validated)) {
+            $storedGradeRules = $entryService->gradeRulesForCourse($courseActor, $course, $requestedType,
+                $this->storedWorkGradeAllowance($course_work, $requestedType, $course_work->groups));
+            $this->appendMaximumPlusGradeRule($storedGradeRules, $maximumPlus);
             Validator::make(['groups' => $course_work->groups], [
-                'groups.*.grade' => $gradeRules,
-                'groups.*.grades.*.grade' => $gradeRules,
+                'groups.*.grade' => $storedGradeRules,
+                'groups.*.grades.*.grade' => $storedGradeRules,
             ])->validate();
             $validated['groups'] = $course_work->groups;
         }
@@ -2096,6 +2102,136 @@ class CourseWorkController extends Controller
         }
 
         return $rules;
+    }
+
+    private function storedWorkGradeAllowance(TeachingCourseWork $work, mixed $type, mixed $incomingGroups): ?Closure
+    {
+        if (! is_string($type) || $work->type === null || $type !== $work->type) {
+            return null;
+        }
+
+        $storedGroups = is_array($work->groups) ? $work->groups : [];
+        $storedGradesByStudent = [];
+        foreach ($storedGroups as $storedGroup) {
+            if (! is_array($storedGroup)) {
+                continue;
+            }
+            $groupGrade = $storedGroup['grade'] ?? null;
+            $individual = [];
+            foreach ((array) ($storedGroup['grades'] ?? []) as $row) {
+                if (is_array($row) && isset($row['student_id'])) {
+                    $individual[(int) $row['student_id']] = $row['grade'] ?? null;
+                }
+            }
+            $ids = array_merge(array_map('intval', (array) ($storedGroup['student_ids'] ?? [])), array_keys($individual));
+            foreach (array_unique($ids) as $id) {
+                if ($id > 0) {
+                    $individualGrade = $individual[$id] ?? null;
+                    $storedGradesByStudent[$id][] = ($individualGrade === null || $individualGrade === '') ? $groupGrade : $individualGrade;
+                }
+            }
+        }
+
+        return function (mixed $value, string $attribute) use ($storedGroups, $storedGradesByStudent, $incomingGroups): bool {
+            if (! is_string($value) || $value === '') {
+                return false;
+            }
+
+            if (preg_match('/\Agroups\.(\d+)\.grades\.(\d+)\.grade\z/', $attribute, $matches) === 1) {
+                $studentId = data_get(is_array($incomingGroups) ? $incomingGroups : [], ((int) $matches[1]).'.grades.'.((int) $matches[2]).'.student_id');
+                if ($studentId === null || ! is_numeric($studentId)) {
+                    return false;
+                }
+
+                return in_array($value, $storedGradesByStudent[(int) $studentId] ?? [], true);
+            }
+
+            if (preg_match('/\Agroups\.(\d+)\.grade\z/', $attribute, $matches) === 1) {
+                $group = is_array($incomingGroups) ? ($incomingGroups[(int) $matches[1]] ?? null) : null;
+                if (! is_array($group)) {
+                    return false;
+                }
+
+                $incomingIds = [];
+                $retainedOverrides = [];
+                foreach ((array) ($group['student_ids'] ?? []) as $id) {
+                    if ((int) $id > 0) {
+                        $incomingIds[(int) $id] = true;
+                    }
+                }
+                foreach ((array) ($group['grades'] ?? []) as $row) {
+                    if (! is_array($row) || ! isset($row['student_id']) || ! is_numeric($row['student_id']) || (int) $row['student_id'] <= 0) {
+                        continue;
+                    }
+                    $id = (int) $row['student_id'];
+                    $incomingIds[$id] = true;
+                    $rowGrade = $row['grade'] ?? null;
+                    if ($rowGrade !== null && trim((string) $rowGrade) !== '') {
+                        $retainedOverrides[$id] = true;
+                    }
+                }
+                $incomingIds = array_map('intval', array_keys($incomingIds));
+                $effectiveRecipients = array_values(array_filter($incomingIds, fn (int $id): bool => ! isset($retainedOverrides[$id])));
+
+                foreach ($storedGroups as $storedGroup) {
+                    if (! is_array($storedGroup) || ($storedGroup['grade'] ?? null) !== $value) {
+                        continue;
+                    }
+                    if ($this->matchesStoredGroupUnchanged($group, $storedGroup)) {
+                        return true;
+                    }
+                    $storedIds = array_map('intval', (array) ($storedGroup['student_ids'] ?? []));
+                    if ($effectiveRecipients === [] || $incomingIds === [] || array_diff($incomingIds, $storedIds) !== []) {
+                        continue;
+                    }
+                    $allRecipientsUnchanged = true;
+                    foreach ($effectiveRecipients as $recipientId) {
+                        if (! in_array($value, $storedGradesByStudent[$recipientId] ?? [], true)) {
+                            $allRecipientsUnchanged = false;
+                            break;
+                        }
+                    }
+                    if ($allRecipientsUnchanged) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+    }
+
+    private function matchesStoredGroupUnchanged(array $group, array $storedGroup): bool
+    {
+        $nullableString = fn (mixed $value): mixed => $value === '' ? null : $value;
+        foreach (['grade', 'name', 'date', 'comment'] as $field) {
+            if ($nullableString($group[$field] ?? null) !== $nullableString($storedGroup[$field] ?? null)) {
+                return false;
+            }
+        }
+
+        $groupIds = array_values(array_unique(array_map('intval', (array) ($group['student_ids'] ?? []))));
+        $storedIds = array_values(array_unique(array_map('intval', (array) ($storedGroup['student_ids'] ?? []))));
+        sort($groupIds);
+        sort($storedIds);
+        if ($groupIds !== $storedIds) {
+            return false;
+        }
+
+        $gradesMap = function (array $rows): array {
+            $map = [];
+            foreach ($rows as $row) {
+                if (is_array($row) && isset($row['student_id'])) {
+                    $grade = $row['grade'] ?? null;
+                    $map[(int) $row['student_id']] = $grade === '' ? null : $grade;
+                }
+            }
+            ksort($map);
+
+            return $map;
+        };
+
+        return $gradesMap((array) ($group['grades'] ?? [])) === $gradesMap((array) ($storedGroup['grades'] ?? []));
     }
 
     private function validatedMaximumPlus(Request $request, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService, ?TeachingCourseWork $work = null): ?int

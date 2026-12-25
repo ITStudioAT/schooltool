@@ -30,13 +30,14 @@ class TeachingEntryGradingPart extends Model
         'overall_points_grade_thresholds',
         'sign_grade_thresholds',
         'sign_adjustment',
+        'is_direct_grading',
     ];
 
-    protected $attributes = ['weight' => 1, 'is_required' => false, 'allowed_entry_types' => 'all', 'points_assessment_mode' => 'individual', 'individual_points_weighting_mode' => 'weighted'];
+    protected $attributes = ['weight' => 1, 'is_required' => false, 'allowed_entry_types' => 'all', 'points_assessment_mode' => 'individual', 'individual_points_weighting_mode' => 'weighted', 'is_direct_grading' => false];
 
     protected function casts(): array
     {
-        return ['weight' => 'decimal:3', 'is_required' => 'boolean', 'fixed_percentage' => 'decimal:3', 'overall_points_grade_thresholds' => 'array', 'sign_grade_thresholds' => 'array', 'sign_adjustment' => 'array'];
+        return ['weight' => 'decimal:3', 'is_required' => 'boolean', 'fixed_percentage' => 'decimal:3', 'overall_points_grade_thresholds' => 'array', 'sign_grade_thresholds' => 'array', 'sign_adjustment' => 'array', 'is_direct_grading' => 'boolean'];
     }
 
     /** @return list<string> */

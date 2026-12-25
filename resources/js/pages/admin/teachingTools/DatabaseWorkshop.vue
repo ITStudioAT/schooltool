@@ -6,7 +6,8 @@
                 <p>{{ ready && bytes ? 'Tabellen und Abfragen mit SQLite' : 'Arbeitsbereich für SQLite-Datenbanken' }}</p>
             </div>
             <nav class="file-actions" aria-label="Datenbankdatei">
-                <button class="control" type="button" :disabled="!ready || busy" @click="importInput?.click()">Importieren</button>
+                <button ref="importButton" class="control" type="button" :disabled="!ready || busy"
+                    @click="importInput?.click()">Importieren</button>
                 <input ref="importInput" type="file" accept=".sqlite,.sqlite3,.db,.db3,application/vnd.sqlite3"
                     hidden @change="queueImport" />
                 <button v-if="bytes && (ready || error)" class="control" type="button" :disabled="busy"
@@ -19,31 +20,49 @@
             {{ storageStatus }}
             <span v-if="status" class="status-message">{{ status }}</span>
         </div>
-        <p v-if="error && !structureField" class="workshop-error" role="alert">{{ error }}</p>
+        <p v-if="error && !structureField && !appendTarget && !createDatabaseDialog && !createTableDialog && !pendingStructureDelete && !sampleTarget"
+            class="workshop-error" role="alert">{{ error }}</p>
         <div v-if="!ready && error" class="form-actions">
             <button class="control" type="button" :disabled="busy" @click="initialize">Erneut versuchen</button>
-            <button v-if="bytes" class="control" type="button" :disabled="busy" @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
+            <button v-if="bytes" ref="deleteDatabaseButton" class="control" type="button" :disabled="busy"
+                @click="requestDatabaseDeletion">Datenbank löschen</button>
         </div>
 
-        <section v-if="replacement && bytes" class="replacement" aria-label="Datenbank ersetzen">
-            <strong>{{ replacement.action === 'import' ? `Datei importieren: ${replacement.file.name}` : 'Aktuelle Datenbank ersetzen?' }}</strong>
-            <p>Der bisherige Stand wird ersetzt. Über „Exportieren“ kannst du ihn vorher als Datei sichern.</p>
+        <section v-if="confirmation && bytes" class="replacement" aria-labelledby="workshop-confirmation">
+            <strong id="workshop-confirmation">{{ confirmation.file
+                ? `„${databaseName}“ durch „${confirmation.file.name}“ ersetzen?`
+                : `„${databaseName}“ wirklich löschen?` }}</strong>
+            <p>{{ confirmation.file ? 'Der bisherige Stand wird ersetzt.' : 'Alle Tabellen und Daten gehen verloren.' }}
+                <template v-if="savedQueries.length">Auch gespeicherte Abfragen werden entfernt. Sie sind nicht Teil des SQLite-Exports.</template>
+                Über „Exportieren“ kannst du die SQLite-Daten vorher sichern.</p>
             <div class="form-actions">
-                <button class="control primary" type="button" :disabled="busy" @click="replaceDatabase">{{ replacement.label }}</button>
-                <button class="control" type="button" :disabled="busy" @click="replacement = null">Abbrechen</button>
+                <button ref="cancelConfirmationButton" class="control" type="button" :disabled="busy"
+                    @click="cancelConfirmation">Abbrechen</button>
+                <button class="control" :class="confirmation.file ? 'primary' : 'danger'" type="button"
+                    :disabled="busy" @click="confirmDatabaseAction">
+                    {{ confirmation.file ? 'Datenbank ersetzen' : 'Endgültig löschen' }}
+                </button>
             </div>
         </section>
 
         <div v-if="ready" class="workbench" :aria-busy="busy">
             <aside class="table-list" aria-labelledby="workshop-databases-heading">
-                <h2 id="workshop-databases-heading">Datenbanken</h2>
+                <h2 id="workshop-databases-heading">Datenbank</h2>
                 <template v-if="bytes">
-                    <button class="control" type="button" :disabled="busy"
-                        @click="queueReplacement('reset', 'Leere Datenbank starten')">Leere Datenbank starten</button>
-                    <div class="list-heading"><h2>Tabellen</h2><span>{{ workspace.objects.length }}</span></div>
-                    <ul v-if="workspace.objects.length">
+                    <p class="database-name">{{ databaseName }}</p>
+                    <button ref="deleteDatabaseButton" class="control" type="button" :disabled="busy"
+                        @click="requestDatabaseDeletion">Datenbank löschen</button>
+                    <div class="list-heading"><h2>Tabellen</h2><span>{{ workspace.objects.length + draftTables.length }}</span></div>
+                    <ul v-if="workspace.objects.length || draftTables.length">
+                        <li v-for="name in draftTables" :key="`draft:${name}`">
+                            <button type="button" :disabled="busy" :aria-pressed="activeDraft === name && panel !== 'sql'"
+                                @click="selectDraft(name)">
+                                <span class="table-symbol" aria-hidden="true">▦</span>
+                                <code>{{ name }}</code><span class="view-label">Entwurf</span>
+                            </button>
+                        </li>
                         <li v-for="object in workspace.objects" :key="object.name">
-                            <button type="button" :disabled="busy" :aria-pressed="workspace.table?.name === object.name"
+                            <button type="button" :disabled="busy" :aria-pressed="!activeDraft && workspace.table?.name === object.name"
                                 @click="openTable(object.name)">
                                 <span class="table-symbol" aria-hidden="true">{{ object.type === 'view' ? '▤' : '▦' }}</span>
                                 <code>{{ object.name }}</code>
@@ -52,27 +71,45 @@
                         </li>
                     </ul>
                     <p v-else class="hint">Noch keine Tabellen.</p>
-                    <button class="control new-table" type="button" :disabled="busy" @click="showPanel('builder')">
+                    <button class="control new-table" type="button" :disabled="busy" aria-haspopup="dialog"
+                        @click="openCreateTableDialog">
                         <span aria-hidden="true">＋</span> Neue Tabelle
                     </button>
+                    <section class="query-shortcuts" aria-labelledby="workshop-queries-heading">
+                        <div class="list-heading">
+                            <h2 id="workshop-queries-heading">Gespeicherte Abfragen</h2>
+                            <span>{{ savedQueries.length }}</span>
+                        </div>
+                        <ul v-if="savedQueries.length">
+                            <li v-for="query in savedQueries" :key="query.name">
+                                <button type="button" :disabled="busy" @click="openSavedQuery($event, query)">
+                                    {{ query.name }}
+                                </button>
+                            </li>
+                        </ul>
+                        <p v-else class="hint">Noch keine Abfragen.</p>
+                    </section>
                 </template>
-                <button v-else type="button" class="control primary" :disabled="busy" @click="createDatabase">Datenbank anlegen</button>
+                <p v-else class="hint">In der Werkstatt ist Platz für eine Datenbank.</p>
             </aside>
 
             <section class="workbench-main" aria-label="Arbeitsbereich">
                 <nav v-if="bytes" class="panel-nav" aria-label="Ansichten der Werkstatt">
-                    <button class="control" type="button" :aria-pressed="panel === 'records'" :disabled="busy" @click="showPanel('records')">Datensätze</button>
-                    <button class="control" type="button" :aria-pressed="panel === 'structure'" :disabled="busy" @click="showPanel('structure')">Struktur</button>
+                    <button class="control" type="button" :aria-pressed="panel === 'records' && !activeDraft"
+                        :disabled="busy || !!activeDraft" @click="showPanel('records')">Datensätze</button>
+                    <button class="control" type="button" :aria-pressed="panel === 'structure' || (!!activeDraft && panel !== 'sql')"
+                        :disabled="busy" @click="showPanel('structure')">Struktur</button>
                     <button class="control" type="button" :aria-pressed="panel === 'sql'" :disabled="busy" @click="showPanel('sql')">SQL</button>
                 </nav>
 
                 <section v-if="!bytes" class="empty-workbench">
                     <h2>Noch keine Datenbank</h2>
                     <p>Lege eine SQLite-Datenbank an oder importiere eine vorhandene Datei.</p>
+                    <div class="form-actions">
+                        <button ref="createDatabaseButton" type="button" class="control primary" aria-haspopup="dialog"
+                            :disabled="busy" @click="openCreateDatabaseDialog">Datenbank anlegen</button>
+                    </div>
                 </section>
-
-                <DatabaseWorkshopTableForm v-else-if="panel === 'builder'" :busy="busy"
-                    @create="createTable" @cancel="showPanel('records')" />
 
                 <section v-else-if="panel === 'sql'" class="sql-panel" aria-labelledby="workshop-sql-heading">
                     <div class="editor-heading">
@@ -85,13 +122,18 @@
                         </label>
                     </div>
                     <label class="sr-only" for="workshop-sql">SQL-Anweisungen</label>
-                    <textarea id="workshop-sql" v-model="sql" class="sql-editor" spellcheck="false" autocapitalize="off"
-                         placeholder="SELECT 1;" @keydown.ctrl.enter.prevent="executeSql" @keydown.meta.enter.prevent="executeSql" />
+                    <textarea id="workshop-sql" ref="sqlEditor" v-model="sql" class="sql-editor" spellcheck="false" autocapitalize="off"
+                         placeholder="SELECT 1;" aria-describedby="workshop-sql-record-limit"
+                         @keydown.ctrl.enter.prevent="executeSql" @keydown.meta.enter.prevent="executeSql" />
+                    <p id="workshop-sql-record-limit" class="hint">Maximal {{ maxTableRecords }} Datensätze je Tabelle.</p>
                     <div class="form-actions sql-actions">
                         <button class="control primary" type="button" :disabled="busy || !sql.trim()" @click="executeSql">SQL ausführen</button>
                         <button v-if="executing" class="control" type="button" @click="stop">Abbrechen</button>
                         <span class="hint"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd></span>
                     </div>
+                    <DatabaseWorkshopSavedQueries ref="savedQueryActions" :queries="savedQueries" :sql="sql" :busy="busy" :error="queryError"
+                        :save-query="saveSqlQuery" :delete-query="deleteSqlQuery"
+                        @clear-error="queryError = ''" @load="loadSqlQuery" />
                     <div v-if="queryResult" class="sql-results" aria-live="polite">
                         <p>{{ queryResult.statements }} {{ queryResult.statements === 1 ? 'Anweisung ausgeführt' : 'Anweisungen ausgeführt' }}.
                             <template v-if="queryResult.changed">{{ queryResult.changed }} {{ String(queryResult.changed) === '1' ? 'Zeilenänderung' : 'Zeilenänderungen' }}.</template>
@@ -115,13 +157,37 @@
                     </div>
                 </section>
 
+                <section v-else-if="activeDraft" class="table-content" aria-labelledby="workshop-table-heading">
+                    <div class="editor-heading">
+                        <h2 id="workshop-table-heading" ref="draftHeading" tabindex="-1">{{ activeDraft }}</h2>
+                        <button class="control" type="button" :disabled="busy" @click="discardDraft">Entwurf verwerfen</button>
+                    </div>
+                    <p class="hint">Der Tabellenname ist gespeichert. Sobald du das erste Feld speicherst, steht die Tabelle auch in SQLite und im Export zur Verfügung.</p>
+                    <DatabaseWorkshopTableForm :key="activeDraft" :table-name="activeDraft" :busy="busy" @create="createTable" />
+                </section>
+
                 <section v-else-if="workspace.table" class="table-content" aria-labelledby="workshop-table-heading">
                     <div class="editor-heading">
-                        <h2 id="workshop-table-heading">{{ workspace.table.name }}</h2>
-                        <button v-if="panel === 'records' && workspace.table.editable && !recordForm" class="control primary"
-                            type="button" :disabled="busy" @click="openRecord(null)">Neuer Datensatz</button>
+                        <h2 id="workshop-table-heading" ref="tableHeading" tabindex="-1">{{ workspace.table.name }}</h2>
+                        <div v-if="workspace.table.editable" class="form-actions">
+                            <button class="control danger" type="button" aria-haspopup="dialog"
+                                :disabled="busy || !!recordForm || !!pendingDelete || !!appendTarget || !!structureField"
+                                @click="requestStructureDeletion">Tabelle löschen</button>
+                            <button v-if="panel === 'records' && !recordForm" class="control primary"
+                                type="button" :disabled="busy || remainingRecordSlots === 0" @click="openRecord(null)">Neuer Datensatz</button>
+                            <button v-if="fakerEnabled && panel === 'records' && !recordForm"
+                                ref="sampleButton" class="control" type="button" aria-haspopup="dialog"
+                                :disabled="busy || !!pendingDelete || remainingRecordSlots === 0" @click="openSamples">Beispieldaten</button>
+                            <button v-if="panel === 'structure' && !appendTarget"
+                                ref="appendButton" class="control primary" type="button" :disabled="busy || !!structureField"
+                                @click="openAppendField">Feld hinzufügen</button>
+                        </div>
                     </div>
                     <template v-if="panel === 'structure'">
+                        <div v-if="appendTarget" ref="appendFormArea">
+                            <DatabaseWorkshopTableForm :table-name="appendTarget.name" :existing-table="appendTarget"
+                                :busy="busy" :error="error" @append="appendField" @cancel="closeAppendField" />
+                        </div>
                         <div v-if="structureField" ref="structureFormArea">
                             <DatabaseWorkshopStructureForm :key="structureField.name"
                                 :field="structureField" :table="structureTarget.table" :busy="busy" :error="error"
@@ -135,8 +201,13 @@
                                     <th scope="row">{{ field.name }}</th><td><code>{{ field.type || '–' }}</code></td>
                                     <td>{{ fieldRules(field) || '–' }}</td><td><code>{{ field.fallback ?? '–' }}</code></td>
                                     <td v-if="workspace.table.editable">
-                                        <button class="control" type="button" :disabled="busy || !!structureField"
-                                            :aria-label="`Feld ${field.name} bearbeiten`" @click="openStructure(field)">Bearbeiten</button>
+                                        <div class="form-actions">
+                                            <button class="control" type="button" :disabled="busy || !!structureField || !!appendTarget"
+                                                :aria-label="`Feld ${field.name} bearbeiten`" @click="openStructure(field)">Bearbeiten</button>
+                                            <button class="control danger" type="button" :disabled="busy || !!structureField || !!appendTarget"
+                                                :aria-label="`Feld ${field.name} löschen`" aria-haspopup="dialog"
+                                                @click="requestStructureDeletion($event, field)">Löschen</button>
+                                        </div>
                                     </td>
                                 </tr></tbody>
                             </table>
@@ -145,6 +216,15 @@
                         <pre class="definition">{{ workspace.table.sql }}</pre>
                     </template>
                     <template v-else>
+                        <p v-if="workspace.table.editable" class="hint">
+                            <template v-if="workspace.table.recordCount > maxTableRecords">
+                                {{ workspace.table.recordCount }} Datensätze im Altbestand (Limit: {{ maxTableRecords }}).
+                            </template>
+                            <template v-else>{{ workspace.table.recordCount }} von {{ maxTableRecords }} Datensätzen.</template>
+                            <template v-if="!remainingRecordSlots">
+                                Lösche Datensätze, bevor du weitere hinzufügst.
+                            </template>
+                        </p>
                         <DatabaseWorkshopRecordForm v-if="recordForm" :key="recordForm.token" :fields="workspace.table.fields"
                             :record="recordForm.record" :busy="busy" @save="saveRecord" @cancel="recordForm = null" />
                         <div v-if="pendingDelete" class="replacement">
@@ -193,39 +273,147 @@
 
                 <section v-else class="empty-workbench">
                     <h2>Eine leere Datenbank</h2>
-                    <p>Entwirf deine erste Tabelle oder lege sie mit einer SQL-Anweisung an.</p>
+                    <p>Gib deiner ersten Tabelle einen Namen oder lege sie mit einer SQL-Anweisung an.</p>
                     <div class="form-actions">
                         <button ref="tableEntryButton" type="button" class="control primary" :disabled="busy"
-                            @click="showPanel('builder')">Tabelle entwerfen</button>
+                            @click="openCreateTableDialog">Tabelle anlegen</button>
                     </div>
                 </section>
             </section>
         </div>
+
+        <v-dialog v-model="createDatabaseDialog" persistent max-width="460" aria-labelledby="workshop-create-database-title"
+            @after-leave="restoreDatabaseCreateFocus">
+            <v-card>
+                <form @submit.prevent="createDatabase">
+                    <v-card-title id="workshop-create-database-title">Datenbank anlegen</v-card-title>
+                    <v-card-text>
+                        <v-text-field id="workshop-database-name" v-model="newDatabaseName" label="Name der Datenbank"
+                            maxlength="120" required autofocus hide-details :disabled="busy" />
+                        <v-alert v-if="error" type="error" role="alert" class="mt-3">{{ error }}</v-alert>
+                    </v-card-text>
+                    <v-card-actions class="justify-end">
+                        <v-btn min-height="44" :disabled="busy" @click="cancelCreateDatabase">Abbrechen</v-btn>
+                        <v-btn type="submit" color="primary" variant="flat" min-height="44" :loading="busy"
+                            :disabled="busy || !newDatabaseName.trim()">Anlegen</v-btn>
+                    </v-card-actions>
+                </form>
+            </v-card>
+        </v-dialog>
+        <DatabaseWorkshopSamplesDialog v-if="sampleTarget" :table="sampleTarget" :busy="busy" :remaining-slots="remainingRecordSlots"
+            :stale="sampleTarget !== workspace.table" :error="error"
+            @clear-error="error = ''" @cancel="closeSamples" @insert="insertSamples" />
+        <v-dialog :model-value="!!pendingStructureDelete" persistent max-width="460" aria-labelledby="workshop-delete-structure-title"
+            aria-describedby="workshop-delete-structure-summary" @after-leave="restoreStructureDeleteFocus">
+            <v-card>
+                <v-card-title id="workshop-delete-structure-title">
+                    {{ pendingStructureDelete?.field ? 'Feld löschen?' : 'Tabelle löschen?' }}
+                </v-card-title>
+                <v-card-text v-if="pendingStructureDelete">
+                    <p id="workshop-delete-structure-summary" class="delete-structure-summary">
+                        <template v-if="pendingStructureDelete.field">
+                            Feld <strong>„{{ pendingStructureDelete.field.name }}“</strong> in
+                            „{{ pendingStructureDelete.table.name }}“.
+                            {{ structureDeletionBlock || 'Alle Werte dieses Feldes werden endgültig gelöscht. Die übrigen Felder und Datensätze bleiben erhalten.' }}
+                        </template>
+                        <template v-else>
+                            Die Tabelle <strong>„{{ pendingStructureDelete.table.name }}“</strong> und alle ihre Datensätze
+                            werden endgültig gelöscht. Die Datenbank bleibt bestehen.
+                        </template>
+                    </p>
+                    <v-alert v-if="error" type="error" role="alert" class="mt-3">{{ error }}</v-alert>
+                </v-card-text>
+                <v-card-actions class="justify-end">
+                    <v-btn min-height="44" :disabled="busy" @click="cancelStructureDeletion">Abbrechen</v-btn>
+                    <v-btn color="error" variant="flat" min-height="44" :loading="busy"
+                        :disabled="busy || !!structureDeletionBlock || pendingStructureDelete?.table !== workspace.table"
+                        @click="deleteStructureItem">
+                        {{ pendingStructureDelete?.field ? 'Feld endgültig löschen' : 'Tabelle endgültig löschen' }}
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+        <v-dialog v-model="createTableDialog" persistent max-width="460" aria-labelledby="workshop-create-table-title"
+            @after-leave="restoreTableCreateFocus">
+            <v-card>
+                <form @submit.prevent="reserveTable">
+                    <v-card-title id="workshop-create-table-title">Tabelle anlegen</v-card-title>
+                    <v-card-text>
+                        <v-text-field id="workshop-table-name" v-model="newTableName" label="Tabellenname"
+                            maxlength="80" required autofocus hide-details :disabled="busy" />
+                        <v-alert v-if="error" type="error" role="alert" class="mt-3">{{ error }}</v-alert>
+                    </v-card-text>
+                    <v-card-actions class="justify-end">
+                        <v-btn min-height="44" :disabled="busy" @click="cancelCreateTable">Abbrechen</v-btn>
+                        <v-btn type="submit" color="primary" variant="flat" min-height="44" :loading="busy"
+                            :disabled="busy || !newTableName.trim()">Anlegen</v-btn>
+                    </v-card-actions>
+                </form>
+            </v-card>
+        </v-dialog>
     </article>
 </template>
 
 <script setup>
-import { computed, nextTick, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef } from 'vue'
 import DatabaseWorkshopTableForm from './DatabaseWorkshopTableForm.vue'
 import DatabaseWorkshopRecordForm from './DatabaseWorkshopRecordForm.vue'
+import DatabaseWorkshopSavedQueries from './DatabaseWorkshopSavedQueries.vue'
 import DatabaseWorkshopStructureForm from './DatabaseWorkshopStructureForm.vue'
-import { cellText, maxDatabaseSize, recordPageSize } from './databaseWorkshopSchema'
+import { cellText, maxDatabaseSize, maxTableRecords, recordPageSize } from './databaseWorkshopSchema'
 import { useDatabaseWorkshop } from './useDatabaseWorkshop'
 
-const props = defineProps({ accountId: { type: [String, Number], default: null } })
-const { workspace, queryResult, bytes, ready, busy, executing, error, status, unsaved, perform, initialize, stop } =
-    useDatabaseWorkshop(props.accountId === null ? null : String(props.accountId))
+const DatabaseWorkshopSamplesDialog = defineAsyncComponent(() => import('./DatabaseWorkshopSamplesDialog.vue'))
+const props = defineProps({ accountId: { type: [String, Number], default: null }, fakerEnabled: Boolean })
+const { workspace, queryResult, bytes, databaseName, draftTables, savedQueries, ready, busy: workerBusy, executing, error, status, unsaved,
+    perform, initialize, deleteDatabase, stop } = useDatabaseWorkshop(props.accountId === null ? null : String(props.accountId))
 const importInput = ref(null)
+const importButton = ref(null)
+const readingImport = ref(false)
+const busy = computed(() => workerBusy.value || readingImport.value)
+const remainingRecordSlots = computed(() => Math.max(0, maxTableRecords - (workspace.value.table?.recordCount ?? 0)))
 const tableEntryButton = ref(null)
+const createDatabaseButton = ref(null)
+const createDatabaseDialog = ref(false)
+const newDatabaseName = ref('')
+const createTableDialog = ref(false)
+const newTableName = ref('')
+const tableDialogTrigger = shallowRef(null)
+const selectedDraft = ref('')
+const activeDraft = computed(() => draftTables.value.includes(selectedDraft.value) ? selectedDraft.value
+    : workspace.value.table ? '' : draftTables.value[0] ?? '')
+const draftHeading = ref(null)
+const appendTarget = shallowRef(null)
+const appendButton = ref(null)
+const appendFormArea = ref(null)
+const pendingStructureDelete = shallowRef(null)
+const structureDeletionBlock = computed(() => {
+    const target = pendingStructureDelete.value
+    if (!target?.field) return ''
+    if (target.table.fields.length < 2) return 'SQLite benötigt mindestens ein Feld. Das letzte Feld kann nicht gelöscht werden.'
+    if (target.field.primary) return 'Das Feld ist Teil des Primärschlüssels. Entferne zuerst die Primärschlüssel-Regel.'
+    return ''
+})
+const tableHeading = ref(null)
+const sampleTarget = shallowRef(null)
+const sampleButton = ref(null)
+let structureDeleteTrigger = null
+const deleteDatabaseButton = ref(null)
+const cancelConfirmationButton = ref(null)
 const storageStatus = computed(() => {
     if (!ready.value) return busy.value || !error.value ? 'Werkstatt wird geöffnet …' : 'Werkstatt nicht verfügbar'
     if (!bytes.value) return busy.value ? 'Datenbank wird vorbereitet …' : ''
-    return unsaved.value ? 'Der aktuelle Stand ist nicht im Browser gesichert. Exportiere die Datei vor dem Schließen.'
-        : 'Speichert in diesem Browser'
+    if (!unsaved.value) return 'Speichert in diesem Browser'
+    return draftTables.value.length || savedQueries.value.length
+        ? 'Der aktuelle Stand ist nicht im Browser gesichert. Die Exportdatei enthält weder Entwürfe noch gespeicherte Abfragen.'
+        : 'Der aktuelle Stand ist nicht im Browser gesichert. Exportiere die Datei vor dem Schließen.'
 })
 const panel = ref('records')
 const sql = ref('')
-const replacement = shallowRef(null)
+const sqlEditor = ref(null)
+const savedQueryActions = ref(null)
+const queryError = ref('')
+const confirmation = shallowRef(null)
 const recordForm = shallowRef(null)
 const structureTarget = shallowRef(null)
 const structureField = computed(() => structureTarget.value?.field)
@@ -243,6 +431,7 @@ function showPanel(view) {
     panel.value = view
     recordForm.value = null
     structureTarget.value = null
+    appendTarget.value = null
     pendingDelete.value = null
 }
 
@@ -258,7 +447,7 @@ async function closeStructure(name) {
     structureTarget.value = null
     await nextTick()
     const index = workspace.value.table?.fields.findIndex(field => field.name === name)
-    structureTableArea.value?.querySelectorAll('tbody button')[index]?.focus()
+    structureTableArea.value?.querySelectorAll('tbody tr')[index]?.querySelector('button')?.focus()
 }
 
 async function saveStructure(changes) {
@@ -269,24 +458,174 @@ async function saveStructure(changes) {
 }
 
 async function openTable(table) {
-    if (await perform('inspect', { table, offset: 0 })) showPanel('records')
+    if (await perform('inspect', { table, offset: 0 })) {
+        selectedDraft.value = ''
+        showPanel('records')
+    }
+}
+
+function openCreateDatabaseDialog() {
+    if (busy.value || bytes.value) return
+    error.value = ''
+    newDatabaseName.value = ''
+    createDatabaseDialog.value = true
+}
+
+function cancelCreateDatabase() {
+    if (busy.value) return
+    error.value = ''
+    createDatabaseDialog.value = false
+}
+
+function restoreDatabaseCreateFocus() {
+    const target = bytes.value ? tableEntryButton : createDatabaseButton
+    target.value?.focus()
 }
 
 async function createDatabase() {
-    replacement.value = null
-    if (!await perform('reset', { offset: 0 }, 'Datenbank angelegt.')) return
-    showPanel('records')
-    await nextTick()
-    tableEntryButton.value?.focus()
+    const name = newDatabaseName.value.trim()
+    if (!createDatabaseDialog.value || busy.value || bytes.value || !name) return
+    if (await perform('reset', { name, offset: 0 }, 'Datenbank angelegt.')) resetWorkspaceView()
+    if (bytes.value) createDatabaseDialog.value = false
+}
+
+function openCreateTableDialog(event) {
+    if (busy.value || !bytes.value) return
+    error.value = ''
+    newTableName.value = ''
+    tableDialogTrigger.value = event.currentTarget
+    createTableDialog.value = true
+}
+
+function cancelCreateTable() {
+    if (busy.value) return
+    error.value = ''
+    createTableDialog.value = false
+}
+
+function restoreTableCreateFocus() {
+    const target = tableDialogTrigger.value
+    if (target?.isConnected) target.focus()
+    else draftHeading.value?.focus()
+    tableDialogTrigger.value = null
+}
+
+function selectDraft(name) {
+    error.value = ''
+    selectedDraft.value = name
+    showPanel('structure')
+}
+
+async function reserveTable() {
+    const table = newTableName.value.trim()
+    if (busy.value || !createTableDialog.value || !table) return
+    if (!await perform('reserveTable', { table }, 'Tabellenname gespeichert.')) return
+    selectDraft(table)
+    tableDialogTrigger.value = null
+    createTableDialog.value = false
+}
+
+async function discardDraft() {
+    if (await perform('discardTable', { table: activeDraft.value }, 'Tabellenentwurf verworfen.')) {
+        selectedDraft.value = ''
+        showPanel('records')
+    }
 }
 
 async function createTable(sqlText, createdTable) {
-    if (await perform('create', { sql: sqlText, createdTable, offset: 0 }, 'Tabelle angelegt.')) showPanel('records')
+    if (!draftTables.value.includes(createdTable)) return
+    if (await perform('create', { sql: sqlText, createdTable, offset: 0 }, 'Felder gespeichert.')) {
+        selectedDraft.value = ''
+        showPanel('structure')
+        await nextTick()
+        appendButton.value?.focus()
+    }
+}
+
+async function openAppendField() {
+    error.value = ''
+    appendTarget.value = workspace.value.table
+    await nextTick()
+    appendFormArea.value?.querySelector('input')?.focus()
+}
+
+async function closeAppendField() {
+    error.value = ''
+    appendTarget.value = null
+    await nextTick()
+    appendButton.value?.focus()
+}
+
+async function appendField(column) {
+    const table = appendTarget.value
+    if (await perform('addField', { table: table.name, expectedSql: table.sql, column, offset: 0 }, 'Feld hinzugefügt.')) {
+        await closeAppendField()
+    } else if (workspace.value.table?.name !== table.name || workspace.value.table.sql !== table.sql) {
+        appendTarget.value = null
+    }
+}
+
+function requestStructureDeletion(event, field = null) {
+    if (busy.value || !workspace.value.table?.editable) return
+    structureDeleteTrigger = event.currentTarget
+    error.value = ''
+    pendingStructureDelete.value = { table: workspace.value.table, field }
+}
+
+function cancelStructureDeletion() {
+    if (busy.value) return
+    error.value = ''
+    pendingStructureDelete.value = null
+}
+
+function restoreStructureDeleteFocus() {
+    const fallback = appendButton.value ?? tableHeading.value ?? draftHeading.value ?? tableEntryButton.value ?? createDatabaseButton.value
+    const target = structureDeleteTrigger?.isConnected ? structureDeleteTrigger : fallback
+    target?.focus()
+    structureDeleteTrigger = null
+}
+
+async function deleteStructureItem() {
+    const target = pendingStructureDelete.value
+    if (busy.value || !target || structureDeletionBlock.value || target.table !== workspace.value.table) return
+    const { table, field } = target
+    const action = field ? 'dropField' : 'dropTable'
+    const completed = await perform(action, { table: table.name, expectedSql: table.sql, column: field?.name, offset: 0 },
+        field ? 'Feld gelöscht.' : 'Tabelle gelöscht.')
+    if (!completed) return
+    structureDeleteTrigger = null
+    pendingStructureDelete.value = null
+    queryResult.value = null
+    if (!field) showPanel('records')
 }
 
 function openRecord(record) {
+    if (!record && remainingRecordSlots.value === 0) return
     pendingDelete.value = null
     recordForm.value = { record, token: ++formToken }
+}
+
+function openSamples() {
+    if (!props.fakerEnabled || busy.value || !workspace.value.table?.editable || remainingRecordSlots.value === 0) return
+    error.value = ''
+    sampleTarget.value = workspace.value.table
+}
+
+async function closeSamples() {
+    if (busy.value) return
+    error.value = ''
+    sampleTarget.value = null
+    await nextTick()
+    sampleButton.value?.focus()
+}
+
+async function insertSamples(rows) {
+    const table = sampleTarget.value
+    if (busy.value || !table || table !== workspace.value.table) return
+    if (await perform('seedRecords', { table: table.name, expectedSql: table.sql, rows, offset: 0 },
+        `${rows.length} ${rows.length === 1 ? 'Beispieldatensatz eingefügt' : 'Beispieldatensätze eingefügt'}.`)) {
+        await closeSamples()
+    }
 }
 
 async function saveRecord(inputs) {
@@ -329,39 +668,102 @@ function executeSql() {
     if (sql.value.trim()) return perform('sql', { sql: sql.value, offset: 0 })
 }
 
-function queueReplacement(action, label, file = null) {
-    replacement.value = { action, label, file }
-    if (!bytes.value) void replaceDatabase()
+async function openSavedQuery(event, query) {
+    const trigger = event.currentTarget
+    if (panel.value !== 'sql') {
+        showPanel('sql')
+        await nextTick()
+    }
+    savedQueryActions.value?.loadQuery(query, trigger)
+}
+
+function loadSqlQuery(querySql) {
+    sql.value = querySql
+    error.value = ''
+    queryResult.value = null
+    nextTick(() => sqlEditor.value?.focus())
+}
+
+async function updateSavedQueries(action, input, message) {
+    queryError.value = ''
+    const saved = await perform(action, input, message)
+    if (!saved) {
+        queryError.value = error.value
+        error.value = ''
+    }
+    return saved
+}
+
+function saveSqlQuery(query, previousName) {
+    return updateSavedQueries('saveQuery', { query, previousName }, 'Abfrage gespeichert.')
+}
+
+function deleteSqlQuery(queryName) {
+    return updateSavedQueries('deleteQuery', { queryName }, 'Abfrage gelöscht.')
+}
+
+async function requestConfirmation(file = null) {
+    confirmation.value = { file }
+    await nextTick()
+    cancelConfirmationButton.value?.focus()
+}
+
+function requestDatabaseDeletion() {
+    if (bytes.value && !busy.value) return requestConfirmation()
 }
 
 function queueImport(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file) return
+    if (!file || busy.value) return
     if (file.size > maxDatabaseSize) {
         error.value = 'Die SQLite-Datei darf höchstens 16 MiB groß sein.'
         return
     }
-    queueReplacement('import', 'Datei importieren', file)
+    if (bytes.value) return requestConfirmation(file)
+    return importDatabase(file)
 }
 
-async function replaceDatabase() {
-    const request = replacement.value
-    let replaced
-    if (request.file) {
-        try {
-            const imported = new Uint8Array(await request.file.arrayBuffer())
-            if (replacement.value !== request) return
-            replaced = await perform('import', { bytes: imported, table: null, offset: 0 }, 'Datenbank importiert.')
-        } catch {
-            error.value = 'Die Datei konnte nicht gelesen werden.'
-        }
-    } else {
-        replaced = await perform('reset', { offset: 0 }, 'Leere Datenbank gestartet.')
+async function importDatabase(file) {
+    const previousBytes = bytes.value
+    readingImport.value = true
+    try {
+        const imported = new Uint8Array(await file.arrayBuffer())
+        const name = file.name.replace(/\.(?:sqlite3?|db3?)$/i, '').trim() || 'Importierte Datenbank'
+        const importedDatabase = await perform('import', { name, bytes: imported, table: null, offset: 0 }, 'Datenbank importiert.')
+        if (importedDatabase || bytes.value !== previousBytes) resetWorkspaceView()
+    } catch {
+        error.value = 'Die Datei konnte nicht gelesen werden.'
+    } finally {
+        readingImport.value = false
     }
-    if (!replaced) return
-    ready.value = true
-    replacement.value = null
+}
+
+async function cancelConfirmation() {
+    const trigger = confirmation.value?.file ? importButton : deleteDatabaseButton
+    confirmation.value = null
+    await nextTick()
+    trigger.value?.focus()
+}
+
+async function confirmDatabaseAction() {
+    if (busy.value || !confirmation.value || !bytes.value) return
+    const { file } = confirmation.value
+    if (file) {
+        await importDatabase(file)
+    } else {
+        const previousBytes = bytes.value
+        if (await deleteDatabase() || bytes.value !== previousBytes) resetWorkspaceView()
+    }
+    await cancelConfirmation()
+    if (!bytes.value) createDatabaseButton.value?.focus()
+}
+
+function resetWorkspaceView() {
+    newDatabaseName.value = ''
+    selectedDraft.value = ''
+    sql.value = ''
+    queryError.value = ''
     showPanel('records')
 }
 
@@ -370,12 +772,19 @@ function exportDatabase() {
     const url = URL.createObjectURL(new Blob([bytes.value], { type: 'application/vnd.sqlite3' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = 'datenbank-werkstatt.sqlite3'
+    const filename = databaseName.value.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '')
+    link.download = `${filename || 'Datenbank'}.sqlite3`
     document.body.append(link)
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    status.value = 'SQLite-Datei zum Download bereitgestellt.'
+    const excluded = [
+        draftTables.value.length && 'Entwürfe ohne Felder',
+        savedQueries.value.length && 'gespeicherte Abfragen',
+    ].filter(Boolean)
+    status.value = excluded.length
+        ? `SQLite-Datei zum Download bereitgestellt. Nicht enthalten: ${excluded.join(', ')}.`
+        : 'SQLite-Datei zum Download bereitgestellt.'
 }
 </script>
 
@@ -419,6 +828,9 @@ function exportDatabase() {
 .table-list li button:hover { background: white; }
 .table-list li button[aria-pressed='true'] { border-color: #84b5b4; background: white; box-shadow: inset 3px 0 var(--accent); }
 .table-list code { overflow-wrap: anywhere; }
+.query-shortcuts { display: grid; gap: 8px; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); }
+.query-shortcuts button { overflow-wrap: anywhere; }
+.database-name { font-weight: 650; overflow-wrap: anywhere; }
 .table-symbol { color: var(--accent); font-size: 1.2rem; line-height: 1; }
 .view-label { margin-inline-start: auto; font-size: .74rem; color: var(--muted); }
 .workbench-main { min-width: 0; }
@@ -470,6 +882,7 @@ function exportDatabase() {
 .sql-results, .query-result { display: grid; gap: 7px; min-width: 0; }
 .query-result h3 { font-size: 1rem; }
 .workshop-error, .table-content :deep(.workshop-error), .replacement { padding: 10px 12px; margin-bottom: 10px; border: 1px solid #ce8e89; border-radius: 7px; color: #7d2721; background: #fff3f1; overflow-wrap: anywhere; }
+.delete-structure-summary { overflow-wrap: anywhere; }
 .replacement { display: grid; gap: 8px; border-color: #d7bc81; background: #fff9e9; color: #644607; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 720px) {

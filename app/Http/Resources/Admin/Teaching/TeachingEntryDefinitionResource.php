@@ -33,6 +33,7 @@ class TeachingEntryDefinitionResource extends JsonResource
             'maximum_points' => $this->maximum_points,
             'points_grade_thresholds' => $this->points_grade_thresholds === null ? null : (object) $this->points_grade_thresholds,
             'fixed_properties' => $this->fixed_properties ?? [],
+            'sign_scale' => $this->resource->signScale(),
             'standard_grade_occurrences' => $this->standard_grade_occurrences,
             'calculation_mode' => $this->calculation_mode ?? 'individual',
             'allows_maximum_plus' => (bool) $this->allows_maximum_plus,
@@ -60,6 +61,10 @@ class TeachingEntryDefinitionResource extends JsonResource
             'sokrates_early_warning' => $this->resource->sokratesEarlyWarning(),
             'has_table_marking' => $this->has_table_marking,
             'table_marking_color' => $this->table_marking_color,
+            'is_in_use' => $this->when(
+                array_key_exists('is_in_use', $this->resource->getAttributes()),
+                fn (): bool => (bool) $this->getAttribute('is_in_use'),
+            ),
         ];
     }
 }

@@ -68,13 +68,11 @@ export const teachingExplanations = [
         key: 'projekt-blink', category: 'raspberry-pi', title: 'Projekt Blink',
         description: 'Wir lassen eine externe LED blinken.',
         inline: true,
-        focusTitleId: 'raspberry-pi-blink-title',
     },
     {
         key: 'button-led', category: 'raspberry-pi', title: 'Button & LED',
         description: 'Mit einem Drucktaster schaltest du eine LED an und aus.',
         inline: true,
-        focusTitleId: 'raspberry-pi-button-led-title',
     },
 ].map(item => item.category === 'number-systems'
     ? { sourceSystem: 'Dezimal', ...item, ...numberSystemNotation(item.base), sourceNotation: numberSystemNotation(item.sourceBase || 10) }

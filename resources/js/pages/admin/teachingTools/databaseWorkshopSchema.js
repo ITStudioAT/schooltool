@@ -1,28 +1,56 @@
+const integerRange = '−9.223.372.036.854.775.808 bis 9.223.372.036.854.775.807'
+const finiteRealRange = 'ca. −1,798 × 10³⁰⁸ bis +1,798 × 10³⁰⁸ (endliche Werte)'
+
 export const columnTypes = [
-    { key: 'INTEGER', description: 'Ganze Zahl von −2⁶³ bis 2⁶³ − 1.' },
-    { key: 'TINYINT', description: 'Kleine ganze Zahl von −128 bis 127. Ein CHECK prüft den Bereich.' },
-    { key: 'SMALLINT', description: 'Ganze Zahl von −32.768 bis 32.767. Ein CHECK prüft den Bereich.' },
-    { key: 'BIGINT', description: 'Ganze Zahl im selben 64-Bit-Wertebereich wie INTEGER.' },
-    { key: 'TEXT', description: 'Text beliebiger Länge.' },
-    { key: 'VARCHAR', args: '80', description: 'Text mit Zeichenlimit. Ein CHECK prüft die Länge.' },
-    { key: 'CHAR', args: '2', description: 'Text mit genau dieser Anzahl an Zeichen.' },
-    { key: 'REAL', description: 'Fließkommazahl, etwa für Messwerte.' },
-    { key: 'FLOAT', description: 'Fließkommazahl. SQLite behandelt FLOAT wie REAL.' },
-    { key: 'DOUBLE', description: 'Fließkommazahl. SQLite behandelt DOUBLE wie REAL.' },
-    { key: 'NUMERIC', description: 'SQLite speichert passende Eingaben als Ganz- oder Kommazahl.' },
-    { key: 'DECIMAL', args: '7,2', description: 'Zahlenfeld mit numerischer Affinität. SQLite erzwingt Stellenzahl und Nachkommastellen nicht.' },
-    { key: 'BOOLEAN', description: '0 für Nein, 1 für Ja. Ein CHECK erlaubt diese beiden Werte.' },
-    { key: 'DATE', description: 'Ein Datum als Text, etwa 2025-09-10.' },
-    { key: 'TIME', description: 'Eine Uhrzeit als Text, etwa 14:30:00.' },
-    { key: 'DATETIME', description: 'Datum und Uhrzeit als Text, etwa 2025-09-10 14:30:00.' },
-    { key: 'TIMESTAMP', description: 'Zeitpunkt als Text, etwa 2025-09-10 14:30:00. SQLite rechnet die Zeitzone nicht automatisch um.' },
-    { key: 'YEAR', description: 'Eine vierstellige Jahreszahl von 1000 bis 9999.' },
-    { key: 'JSON', description: 'Strukturierter Text, etwa ["de","en"]. SQLite prüft die JSON-Schreibweise.' },
-    { key: 'ENUM', args: 'Bild, Ton, Licht', description: 'Text mit einer festen Auswahl. Trenne die erlaubten Werte durch Kommas.' },
-    { key: 'BLOB', description: 'Binärdaten. Im Formular gibst du die Bytes als Hexadezimaltext ein, etwa 89504E47.' },
+    { key: 'INTEGER', range: integerRange, description: 'Ganze Zahlen ohne Nachkommastellen, z. B. 24 Stück.' },
+    {
+        key: 'TINYINT', range: '−128 bis 127 mit Prüfregel',
+        description: 'Kleine ganze Zahlen, z. B. 0 bis 10 Punkte. Die Werkstatt fügt neuen Feldern die Prüfregel hinzu.',
+    },
+    {
+        key: 'SMALLINT', range: '−32.768 bis 32.767 mit Prüfregel',
+        description: 'Ganze Zahlen, z. B. 240 Stück im Lager. Die Werkstatt fügt neuen Feldern die Prüfregel hinzu.',
+    },
+    {
+        key: 'BIGINT', range: integerRange,
+        description: 'Auch sehr große ganze Zahlen, z. B. 5120000000 als Dateigröße in Byte.',
+    },
+    { key: 'TEXT', description: 'Namen, Beschreibungen oder längere Notizen, z. B. „Lieferung am Montag“.' },
+    {
+        key: 'VARCHAR', args: '80',
+        description: 'Text bis zur eingestellten Maximallänge, z. B. ein Name mit höchstens 80 Zeichen.',
+    },
+    { key: 'CHAR', args: '2', description: 'Text mit genau der eingestellten Länge, z. B. „AT“ bei zwei Zeichen.' },
+    { key: 'REAL', range: finiteRealRange, description: 'Kommazahlen wie 21,5 °C. Der Wert kann gerundet sein.' },
+    { key: 'FLOAT', range: finiteRealRange, description: 'Kommazahlen wie 12,75 m. Der Wert kann gerundet sein.' },
+    { key: 'DOUBLE', range: finiteRealRange, description: 'Kommazahlen wie 48,208174. Der Wert kann gerundet sein.' },
+    { key: 'NUMERIC', description: 'Ganze Zahlen oder Kommazahlen, z. B. 3 oder 2,75 als Menge in Kilogramm.' },
+    {
+        key: 'DECIMAL', args: '7,2',
+        description: 'Kommazahlen wie 19,95. Bei 7,2 sind zwei Nachkommastellen vorgesehen. SQLite erzwingt die Stellenzahl nicht und kann runden.',
+    },
+    { key: 'BOOLEAN', description: 'Eine Ja/Nein-Antwort, z. B. ob eine Rechnung bezahlt ist. Ja = 1, Nein = 0.' },
+    { key: 'DATE', description: 'Ein Kalendertag ohne Uhrzeit, z. B. 2025-09-10 als Geburtsdatum.' },
+    { key: 'TIME', description: 'Eine Uhrzeit ohne Datum, z. B. 14:30:00 als Beginn eines Kurses.' },
+    { key: 'DATETIME', description: 'Datum und Uhrzeit zusammen, z. B. 2025-09-10 14:30:00 für einen Termin.' },
+    {
+        key: 'TIMESTAMP',
+        description: 'Zeitpunkt eines Ereignisses, z. B. 2025-09-10T14:30:00+02:00 für einen Upload. SQLite rechnet Zeitzonen nicht um.',
+    },
+    { key: 'YEAR', range: '1000 bis 9999 mit Prüfregel', description: 'Vierstellige Jahreszahl, z. B. 2025.' },
+    { key: 'JSON', description: 'Listen oder Objekte in JSON-Schreibweise, z. B. ["de","en"] als Liste von Sprachen.' },
+    {
+        key: 'ENUM', args: 'Bild, Ton, Licht',
+        description: 'Genau ein Wert aus einer festen Liste, z. B. „Ton“ aus der Auswahl „Bild, Ton, Licht“.',
+    },
+    {
+        key: 'BLOB',
+        description: 'Dateiinhalte wie Bilder oder PDFs. Im Formular gibst du die Bytes als Hex-Paare ein, z. B. 89 50 4E 47.',
+    },
 ]
 
 export const maxDatabaseSize = 16 * 1024 * 1024
+export const maxTableRecords = 200
 export const recordPageSize = 30
 
 export function quoteIdentifier(value) {

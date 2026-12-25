@@ -207,9 +207,15 @@ class CourseStudentEntryController extends Controller
             $course
         );
 
+        $actor = $this->teachingCourseActor($auth_user, $course);
+        $requestedType = $request->input('type');
         $validated = $request->validate([
             'type' => ['required', 'string', 'max:255', Rule::in($allowedTypes)],
-            'grade' => $entryService->gradeRulesForCourse($this->teachingCourseActor($auth_user, $course), $course, $request->input('type')),
+            'grade' => $entryService->gradeRulesForCourse($actor, $course, $requestedType, function (mixed $value) use ($requestedType, $course_student_entry): bool {
+                return $requestedType === $course_student_entry->type
+                    && $course_student_entry->grade !== null
+                    && $value === $course_student_entry->grade;
+            }),
             'date' => 'nullable|date',
             'description' => 'nullable|string|max:1024',
             'eduflow_info' => 'sometimes|boolean',
@@ -220,7 +226,7 @@ class CourseStudentEntryController extends Controller
 
         if (! array_key_exists('grade', $validated) && $validated['type'] !== $course_student_entry->type) {
             Validator::make(['grade' => $course_student_entry->grade], [
-                'grade' => $entryService->gradeRulesForCourse($this->teachingCourseActor($auth_user, $course), $course, $validated['type']),
+                'grade' => $entryService->gradeRulesForCourse($actor, $course, $validated['type']),
             ])->validate();
         }
 
@@ -228,7 +234,6 @@ class CourseStudentEntryController extends Controller
         abort_unless($student, 403, 'Sie haben keine Berechtigung');
         $this->authorizeTeachingCourseStudent($course, $student);
 
-        $actor = $this->teachingCourseActor($auth_user, $course);
         $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs, $course_student_entry);
         if ($validated['type'] !== $course_student_entry->type && ! array_key_exists('eduflow_info', $validated)) {
             $validated['eduflow_info'] = null;

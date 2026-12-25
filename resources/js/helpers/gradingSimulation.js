@@ -58,7 +58,7 @@ export function isStoredSimulationValue(entry, value) {
     if (mode === 'grades') return /^[1-5]$/.test(value)
     if (mode === 'points') return /^\d+(?:[.,]\d+)?$/.test(value)
     if (mode === 'plus') return /^\+{1,50}$/.test(value)
-    if (mode === 'plus_minus') return /^(?:\+{1,50}|[-−]{1,50}|0|~)$/.test(value)
+    if (mode === 'plus_minus') return simulationSignValue(entry, value) !== null
     const options = entry.fixed_properties || []
     return options.length ? options.map(String).includes(value) : true
 }
@@ -118,16 +118,33 @@ function parseResult(value) {
     return decimal(value)
 }
 
-export function simulationSignBalance(part, valuesByEntry) {
-    const values = (part.entries || []).flatMap((entry) => valuesByEntry[entry.id] || [])
-    if (!values.length) return null
-    let balance = 0n
-    for (const raw of values) {
-        const value = raw.replaceAll('−', '-')
-        if (!/^(?:\+{1,50}|-{1,50}|0|~)$/.test(value)) return null
-        balance += value === '~' ? 1n : value === '0' ? 0n : BigInt(value.length) * (value[0] === '+' ? 2n : -2n)
+function simulationSignValue(entry, raw) {
+    const property = String(raw ?? '').trim()
+    const signs = property.replaceAll('−', '-')
+    if (signs === '+') return fraction(1n)
+    if (signs === '-') return fraction(-1n)
+    if (entry.properties_mode === 'plus_minus' && Array.isArray(entry.sign_scale)) {
+        const level = entry.sign_scale.find((option) => option.property === property)
+        if (level) return decimal(level.evaluation)
     }
-    return fraction(balance, 2n)
+
+    if (signs === '0') return fraction(0n)
+    if (signs === '~') return fraction(1n, 2n)
+    if (/^\+{1,50}$/.test(signs)) return fraction(BigInt(signs.length))
+    if (/^-{1,50}$/.test(signs)) return fraction(-BigInt(signs.length))
+    return null
+}
+
+export function simulationSignBalance(part, valuesByEntry) {
+    const values = []
+    for (const entry of part.entries || []) {
+        for (const raw of valuesByEntry[entry.id] || []) {
+            const value = simulationSignValue(entry, raw)
+            if (!value) return null
+            values.push(value)
+        }
+    }
+    return values.length ? sum(values) : null
 }
 
 export function simulationStructure(parts, groups, rootWeights, valuesByEntry) {
@@ -374,13 +391,7 @@ export function simulationPartGrade(part, valuesByEntry) {
     if (!thresholds || Object.keys(thresholds).length !== 4
         || [4, 3, 2, 1].some((grade) => !Number.isSafeInteger(thresholds[grade])
             || (grade < 4 && thresholds[grade] <= thresholds[grade + 1]))) return null
-    const values = entries.flatMap((entry) => valuesByEntry[entry.id] || [])
-    if (!values.length) return null
-    let balance = 0n
-    for (const raw of values) {
-        const value = raw.replaceAll('−', '-')
-        if (!/^(?:\+{1,50}|-{1,50}|0|~)$/.test(value)) return null
-        balance += value === '~' ? 1n : value === '0' ? 0n : BigInt(value.length) * (value[0] === '+' ? 2n : -2n)
-    }
-    return String([1, 2, 3, 4].find((grade) => balance >= BigInt(thresholds[grade]) * 2n) ?? 5)
+    const balance = simulationSignBalance(part, valuesByEntry)
+    if (!balance) return null
+    return String([1, 2, 3, 4].find((grade) => compare(balance, fraction(BigInt(thresholds[grade]))) >= 0) ?? 5)
 }

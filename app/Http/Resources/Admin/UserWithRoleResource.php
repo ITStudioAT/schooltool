@@ -35,6 +35,7 @@ class UserWithRoleResource extends JsonResource
             'login_ip' => $this->login_ip ? $this->login_ip : null,
             'teaching_active_semester' => $this->teaching_active_semester,
             'teaching_curricula_enabled' => $this->teaching_curricula_enabled ?? true,
+            'teaching_calculations_enabled' => data_get($this->teaching_grade_columns_by_schoolyear, 'calculations_enabled', true) !== false,
             'teaching_show_attendance' => $this->teaching_show_attendance ?? true,
             'teaching_show_works' => $this->teaching_show_works ?? true,
             'teaching_show_games' => $this->teaching_show_games ?? true,

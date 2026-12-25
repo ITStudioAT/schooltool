@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import CourseStudents from '@/pages/admin/teaching/overview/components/CourseStudents.vue'
 import axios from 'axios'
 import { computed, reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createTestingPinia } from '@pinia/testing'
+import { createVuetify } from 'vuetify'
+import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
+import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
 
 vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
@@ -1016,5 +1022,217 @@ describe('CourseStudents course-specific schema', () => {
 
         expect(context.bulkGradeInputMode).toBe('none')
         expect(computed.bulkEntryEnabled.call(context)).toBe(true)
+    })
+})
+
+describe('CourseStudents bulk fixed sign scale', () => {
+    function bulkContext(signScale: unknown, hasScale = true) {
+        const definition: any = {
+            category: 'Benotung', short_name: 'M', name: 'Mitarbeit',
+            has_properties: true, properties_mode: 'plus_minus',
+        }
+        if (hasScale) definition.sign_scale = signScale
+        const context: any = {
+            uses_entry_areas_for_grading_schema: true,
+            selected_course: {
+                id: 4,
+                students_info: [{ id: 11, user_id: 101 }],
+                teaching_entry_area: { id: 2, entry_definitions: [definition] },
+            },
+            bulk_entry_form: { type: 'M', grade: '', student_ids: [11], description: '', date: '2026-10-19' },
+        }
+        const methods = (CourseStudents as any).methods
+        const computed = (CourseStudents as any).computed
+        context.teachingWorks = computed.teachingWorks.call(context)
+        context.usesNewBulkEntryDefinitions = computed.usesNewBulkEntryDefinitions.call(context)
+        context.bulkHasFixedSignScale = computed.bulkHasFixedSignScale.call(context)
+        context.bulkGradeInputMode = computed.bulkGradeInputMode.call(context)
+        context.bulkMaximumPoints = computed.bulkMaximumPoints.call(context)
+        context.bulkGradeHint = computed.bulkGradeHint.call(context)
+        context.bulkSpecialGradeItems = computed.bulkSpecialGradeItems.call(context)
+        context.hasStudents = true
+        context.validateBulkGrade = methods.validateBulkGrade.bind(context)
+        return { context, computed, definition }
+    }
+
+    it('keeps legacy bulk plus_minus text mode for missing or null sign_scale', () => {
+        for (const [signScale, hasScale] of [[null, true], [undefined, false]] as const) {
+            const { context, computed } = bulkContext(signScale, hasScale)
+            expect(context.bulkHasFixedSignScale).toBe(false)
+            expect(context.bulkGradeInputMode).toBe('plus_minus')
+            expect(computed.gradeItemsForType.call(context)).toEqual([])
+            expect(computed.bulkEntryEnabled.call(context)).toBe(false)
+            context.bulk_entry_form.grade = '---'
+            expect(computed.bulkEntryEnabled.call(context)).toBe(true)
+        }
+    })
+
+    it('exposes only configured scale options without unconfigured 0 or ~ and keeps specials separate', () => {
+        const emptyScale = bulkContext([])
+        expect(emptyScale.context.bulkHasFixedSignScale).toBe(true)
+        expect(emptyScale.context.bulkGradeInputMode).toBe('fixed')
+        expect(emptyScale.computed.gradeItemsForType.call(emptyScale.context).map((item: any) => item.value)).toEqual(['+', '-'])
+        expect(emptyScale.computed.bulkSpecialGradeItems.call(emptyScale.context).map((item: any) => item.value)).toEqual(['NA', 'VL', 'F'])
+
+        const customScale = bulkContext([
+            { property: '0', evaluation: 0 },
+            { property: '~', evaluation: 0.5 },
+            { property: 'zwischen', evaluation: -0.25 },
+        ])
+        expect(customScale.computed.gradeItemsForType.call(customScale.context).map((item: any) => item.value)).toEqual(['+', '~', '0', 'zwischen', '-'])
+
+        const halfOnly = bulkContext([{ property: '~', evaluation: 0.5 }])
+        expect(halfOnly.computed.gradeItemsForType.call(halfOnly.context).map((item: any) => item.value)).toEqual(['+', '~', '-'])
+    })
+
+    it('saves an ASCII minus from the fixed bulk scale and validates selected specials', async () => {
+        const methods = (CourseStudents as any).methods
+        const store = vi.fn().mockResolvedValue(true)
+        const { context, computed } = bulkContext([])
+        context.bulk_entry_form.grade = '-'
+        context.hasStudents = true
+        context.bulk_entry_saving = false
+        context.entryStore = { store }
+        context.cancelBulkEntry = methods.cancelBulkEntry.bind(context)
+        context.toDateString = methods.toDateString.bind(context)
+        context.validateBulkGrade = methods.validateBulkGrade.bind(context)
+        context.bulkGradeHint = computed.bulkGradeHint.call(context)
+        context.bulkMaximumPoints = Number.NaN
+        context.bulkSpecialGradeItems = computed.bulkSpecialGradeItems.call(context)
+        context.emptyBulkEntryForm = () => ({ student_ids: [], type: '', grade: '', date: '2026-10-19', description: '' })
+        context.show_bulk_entry = true
+
+        expect(computed.bulkEntryEnabled.call(context)).toBe(true)
+        await methods.saveBulkEntry.call(context)
+        expect(store).toHaveBeenCalledTimes(1)
+        expect(store.mock.calls[0][0].grade).toBe('-')
+        expect(store.mock.calls[0][0].grade.charCodeAt(0)).toBe(45)
+    })
+
+    async function mountBulkStudents() {
+        const pinia = createTestingPinia({ createSpy: vi.fn })
+        const admin = useAdminStore(pinia)
+        admin.config = { user: { id: 7, teaching_active_semester: 1 } } as never
+        admin.action = '' as never
+
+        const courses = useCourseStore(pinia)
+        courses.uses_entry_areas_for_grading_schema = true
+        courses.selected_course = {
+            id: 18,
+            title: 'Mathematik',
+            students_info: [
+                { id: 11, user_id: 101, first_name: 'Ada', last_name: 'Eins' },
+                { id: 12, user_id: 102, first_name: 'Bea', last_name: 'Zwei' },
+            ],
+            course_dates: [],
+            teaching_entry_area: {
+                id: 5,
+                entry_definitions: [
+                    { category: 'Benotung', short_name: 'F', name: 'Fest', has_properties: true, properties_mode: 'plus_minus', sign_scale: [] },
+                    { category: 'Benotung', short_name: 'W', name: 'Mit Stufe', has_properties: true, properties_mode: 'plus_minus',
+                        sign_scale: [{ property: '0', evaluation: 0 }, { property: '~', evaluation: 0.5 }] },
+                    { category: 'Benotung', short_name: 'L', name: 'Legacy', has_properties: true, properties_mode: 'plus_minus', sign_scale: null },
+                    { category: 'Benotung', short_name: 'N', name: 'Ohne Skala', has_properties: true, properties_mode: 'plus_minus' },
+                ],
+            },
+        } as never
+
+        const entries = useCourseStudentEntryStore(pinia)
+        vi.mocked(entries.store).mockResolvedValue({ data: { id: 1 } } as never)
+
+        const wrapper = mount(CourseStudents, {
+            props: { showPerformances: false },
+            global: {
+                plugins: [pinia, createVuetify()],
+                stubs: {
+                    ItsGridBox: { template: '<div><slot name="header-actions" /><slot /></div>' },
+                    CourseStudentNotes: true,
+                    CourseStudentEntryMenu: true,
+                    CourseStudentGradesDialog: true,
+                    CourseStudentIndicators: true,
+                    CourseStudentEarlyWarnings: true,
+                    CourseStudentPerformance: true,
+                    CourseTable: true,
+                    'v-date-input': true,
+                    'v-checkbox': true,
+                    'v-textarea': true,
+                    'v-divider': true,
+                    'v-list-item-title': true,
+                    'v-text-field': {
+                        props: ['label', 'modelValue'],
+                        emits: ['update:modelValue'],
+                        template: '<input :data-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+                    },
+                },
+            },
+        })
+        wrapper.vm.show_bulk_entry = true
+        await flushPromises()
+        return { wrapper, entries }
+    }
+
+    it('renders fixed bulk chips with a distinct Leeren control and no Wert text input, keeping legacy text input unchanged', async () => {
+        const { wrapper, entries } = await mountBulkStudents()
+        const vm = wrapper.vm as any
+        try {
+            // Fixed scale with only + and - configured
+            vm.bulk_entry_form.type = 'F'
+            await flushPromises()
+            expect(wrapper.find('input[data-label="Wert"]').exists()).toBe(false)
+            const fixedOptions = wrapper.get('[data-testid="course-students-bulk-grade-options"]')
+            expect(fixedOptions.findAll('v-chip').map((chip) => chip.text())).toEqual(['Leeren', '+', '-'])
+            expect(fixedOptions.text()).not.toContain('—')
+            const scaleOptionChips = fixedOptions.findAll('v-chip').filter((chip) => chip.text() !== 'Leeren')
+            expect(scaleOptionChips.every((chip) => chip.classes().includes('course-table-sign-scale-option'))).toBe(true)
+
+            // Specials remain rendered separately
+            const allChipTexts = wrapper.findAll('v-chip').map((chip) => chip.text())
+            expect(allChipTexts).toEqual(expect.arrayContaining([
+                'NA · Nicht angetreten',
+                'VL · Vorgetäuschte Leistung',
+                'F · Gefehlt',
+            ]))
+
+            // Select minus, clear via Leeren, select minus again and save
+            const minusChip = fixedOptions.findAll('v-chip').find((chip) => chip.text() === '-')!
+            await minusChip.trigger('click')
+            expect(vm.bulk_entry_form.grade).toBe('-')
+            expect(vm.bulk_entry_form.grade.charCodeAt(0)).toBe(45)
+
+            await fixedOptions.findAll('v-chip').find((chip) => chip.text() === 'Leeren')!.trigger('click')
+            expect(vm.bulk_entry_form.grade).toBeNull()
+
+            await minusChip.trigger('click')
+            vm.bulk_entry_form.student_ids = [11, 12]
+            await flushPromises()
+            expect(vm.bulkEntryEnabled).toBe(true)
+            await vm.saveBulkEntry()
+            await flushPromises()
+            expect(entries.store).toHaveBeenCalledTimes(2)
+            for (const call of vi.mocked(entries.store).mock.calls) {
+                expect(call[0]).toMatchObject({ type: 'F', grade: '-' })
+            }
+
+            // Configured intermediate steps only (+, ~, 0, -) without extra unconfigured values
+            vm.show_bulk_entry = true
+            vm.bulk_entry_form.type = 'W'
+            await flushPromises()
+            const stepOptions = wrapper.get('[data-testid="course-students-bulk-grade-options"]')
+            expect(stepOptions.findAll('v-chip').map((chip) => chip.text())).toEqual(['Leeren', '+', '~', '0', '-'])
+
+            // Legacy plus_minus with sign_scale null and missing keeps text field and original dash clear chip behavior
+            for (const type of ['L', 'N']) {
+                vm.bulk_entry_form.type = type
+                vm.bulk_entry_form.grade = ''
+                await flushPromises()
+                expect(vm.bulkHasFixedSignScale).toBe(false)
+                expect(wrapper.find('input[data-label="Wert"]').exists()).toBe(true)
+                expect(wrapper.find('[data-testid="course-students-bulk-grade-options"]').exists()).toBe(false)
+                await wrapper.get('input[data-label="Wert"]').setValue('++')
+                expect(vm.bulk_entry_form.grade).toBe('++')
+            }
+        } finally {
+            wrapper.unmount()
+        }
     })
 })

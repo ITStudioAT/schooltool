@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Teaching\StoreTeachingEntryDefinitionRequest;
 use App\Http\Requests\Admin\Teaching\UpdateTeachingEntryDefinitionRequest;
 use App\Http\Resources\Admin\Teaching\TeachingEntryDefinitionResource;
+use App\Models\TeachingCourse;
+use App\Models\TeachingCourseWork;
 use App\Models\TeachingEntryDefinition;
 use App\Models\User;
 use App\Services\TeachingCourseStudentEntryService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -25,6 +28,7 @@ class TeachingEntryDefinitionController extends Controller
             ->whereBelongsTo($authUser)
             ->where('school_id', $authUser->school_id)
             ->where('schoolyear_id', $authUser->schoolyear_id)
+            ->withIsInUse()
             ->orderBy('teaching_entry_area_id')
             ->orderBy('category')
             ->orderBy('name')
@@ -42,6 +46,7 @@ class TeachingEntryDefinitionController extends Controller
             'schoolyear_id' => $authUser->schoolyear_id,
             'user_id' => $authUser->id,
         ]);
+        $entryDefinition->setAttribute('is_in_use', $entryDefinition->isInUse());
 
         return (new TeachingEntryDefinitionResource($entryDefinition))
             ->response()
@@ -55,7 +60,7 @@ class TeachingEntryDefinitionController extends Controller
         $authUser = $this->authorizedUser();
         $this->ensureEntryBelongsToUser($entryDefinition, $authUser);
 
-        $payload = $this->entryPayload($request->validated());
+        $payload = $this->entryPayload($request->validated(), $entryDefinition);
         if (! in_array($entryDefinition->grading_part_other_assessment_mode, TeachingEntryDefinition::allowedOtherAssessmentModes($payload['properties_mode']), true)) {
             $payload['grading_part_other_assessment_mode'] = null;
         }
@@ -79,13 +84,17 @@ class TeachingEntryDefinitionController extends Controller
         }
         $hasFreeProperties = $payload['has_properties'] && $payload['properties_mode'] === 'free';
         $propertyPattern = $payload['has_properties'] ? TeachingCourseStudentEntryService::propertyPattern($payload['properties_mode']) : null;
-        $specialProperties = $payload['enabled_special_properties'] ?? $entryDefinition->enabled_special_properties;
+        $specialProperties = TeachingEntryDefinition::SpecialProperties;
         if (! $payload['has_properties']) {
             $payload['calculation_mode'] = 'individual';
         }
 
+        $hasConfiguredSignScale = $payload['has_properties'] && $payload['properties_mode'] === 'plus_minus'
+            && in_array('+', $payload['fixed_properties'], true)
+            && in_array('-', $payload['fixed_properties'], true);
+
         $payload['property_evaluations'] = collect($payload['property_evaluations'] ?? $entryDefinition->property_evaluations ?? [])
-            ->filter(fn (array $evaluation): bool => ($payload['has_properties'] && in_array($evaluation['property'], $specialProperties, true)) || $hasFreeProperties || ($propertyPattern !== null
+            ->filter(fn (array $evaluation): bool => ($payload['has_properties'] && in_array($evaluation['property'], $specialProperties, true)) || $hasFreeProperties || ($hasConfiguredSignScale && in_array($evaluation['property'], $payload['fixed_properties'], true)) || ($propertyPattern !== null
                 ? preg_match($propertyPattern, $evaluation['property']) === 1
                 : in_array($evaluation['property'], $payload['fixed_properties'], true)))
             ->values()
@@ -97,15 +106,25 @@ class TeachingEntryDefinitionController extends Controller
             $payload['teaching_entry_grading_part_id'] = null;
         }
 
-        $entryDefinition->update($payload);
+        $this->ensureSignScalePreservesRecordedValues($entryDefinition, $payload);
 
-        return new TeachingEntryDefinitionResource($entryDefinition->refresh());
+        $entryDefinition->update($payload);
+        $entryDefinition->refresh();
+        $entryDefinition->setAttribute('is_in_use', $entryDefinition->isInUse());
+
+        return new TeachingEntryDefinitionResource($entryDefinition);
     }
 
-    public function destroy(TeachingEntryDefinition $entryDefinition): Response
+    public function destroy(TeachingEntryDefinition $entryDefinition): JsonResponse|Response
     {
         $authUser = $this->authorizedUser();
         $this->ensureEntryBelongsToUser($entryDefinition, $authUser);
+
+        if ($entryDefinition->isInUse()) {
+            return response()->json([
+                'message' => 'Diese Leistungsart wird in diesem Schuljahr bereits verwendet und kann nicht gelöscht werden.',
+            ], 409);
+        }
 
         $entryDefinition->delete();
 
@@ -130,7 +149,7 @@ class TeachingEntryDefinitionController extends Controller
      *     table_marking_color: ?string
      * }
      */
-    private function entryPayload(array $validated): array
+    private function entryPayload(array $validated, ?TeachingEntryDefinition $existing = null): array
     {
         $isGradingEntry = $validated['category'] === 'Benotung';
         $hasProperties = $isGradingEntry && (bool) $validated['has_properties'];
@@ -143,6 +162,44 @@ class TeachingEntryDefinitionController extends Controller
                 ->values()
                 ->all()
             : [];
+        $propertyEvaluationsPayload = array_key_exists('property_evaluations', $validated)
+            ? ['property_evaluations' => $validated['property_evaluations']]
+            : [];
+
+        if ($hasProperties && $propertiesMode === 'plus_minus') {
+            if (array_key_exists('sign_scale', $validated) && is_array($validated['sign_scale'])) {
+                $scale = $this->normalizeSignScale($validated['sign_scale']);
+                $fixedProperties = ['+', '-'];
+                foreach ($scale as $item) {
+                    $fixedProperties[] = $item['property'];
+                }
+                $fixedProperties = array_values(array_unique($fixedProperties));
+                sort($fixedProperties, SORT_STRING);
+
+                $replaceCodes = array_merge(
+                    array_column($scale, 'property'),
+                    $existing?->signScale() !== null ? array_diff($existing->fixed_properties ?? [], ['+', '-']) : [],
+                );
+                $propertyEvaluations = [];
+                foreach ($existing?->property_evaluations ?? [] as $evaluation) {
+                    if (! is_array($evaluation) || ! isset($evaluation['property']) || ! is_string($evaluation['property'])) {
+                        continue;
+                    }
+                    if (in_array($evaluation['property'], $replaceCodes, true)) {
+                        continue;
+                    }
+                    $propertyEvaluations[] = $evaluation;
+                }
+                foreach ($scale as $item) {
+                    $propertyEvaluations[] = ['property' => $item['property'], 'evaluation' => $item['evaluation']];
+                }
+                $propertyEvaluationsPayload = ['property_evaluations' => $propertyEvaluations];
+            } elseif ($existing?->signScale() !== null) {
+                $fixedProperties = $existing->fixed_properties ?? ['+', '-'];
+                sort($fixedProperties, SORT_STRING);
+                $propertyEvaluationsPayload = ['property_evaluations' => $existing->property_evaluations ?? []];
+            }
+        }
         $shortName = Str::of($validated['short_name'])->trim()->upper()->toString();
         $hasNotifications = ! $isGradingEntry
             && ! TeachingEntryDefinition::sokratesEarlyWarningFor($validated['category'], $shortName)
@@ -157,9 +214,9 @@ class TeachingEntryDefinitionController extends Controller
         $tableMarkingColor = $hasTableMarking ? $validated['table_marking_color'] : null;
 
         return [
-            ...(array_key_exists('property_evaluations', $validated) ? ['property_evaluations' => $validated['property_evaluations']] : []),
+            ...$propertyEvaluationsPayload,
             ...(array_key_exists('standard_grade_occurrences', $validated) ? ['standard_grade_occurrences' => TeachingEntryDefinition::normalizeStandardGradeOccurrences($validated['standard_grade_occurrences'])] : []),
-            ...(array_key_exists('enabled_special_properties', $validated) ? ['enabled_special_properties' => $validated['enabled_special_properties']] : []),
+            ...(! $isGradingEntry && array_key_exists('enabled_special_properties', $validated) ? ['enabled_special_properties' => $validated['enabled_special_properties']] : []),
             'teaching_entry_area_id' => (int) $validated['teaching_entry_area_id'],
             'short_name' => $shortName,
             'name' => Str::of($validated['name'])->trim()->toString(),
@@ -177,6 +234,156 @@ class TeachingEntryDefinitionController extends Controller
             'has_table_marking' => $hasTableMarking,
             'table_marking_color' => $tableMarkingColor,
         ];
+    }
+
+    /** @return list<array{property: string, evaluation: int|float}> */
+    private function normalizeSignScale(array $signScale): array
+    {
+        $normalized = [];
+        foreach ($signScale as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $value = $item['evaluation'] ?? 0;
+            $normalized[] = [
+                'property' => trim((string) ($item['property'] ?? '')),
+                'evaluation' => is_int($value) || is_float($value) ? $value : $value + 0,
+            ];
+        }
+
+        return $normalized;
+    }
+
+    private function ensureSignScalePreservesRecordedValues(TeachingEntryDefinition $entryDefinition, array $payload): void
+    {
+        $currentScale = $entryDefinition->signScale();
+        $nextScale = (new TeachingEntryDefinition($payload))->signScale();
+
+        if ($currentScale === null && $nextScale === null) {
+            return;
+        }
+
+        $identityChanged = $payload['short_name'] !== $entryDefinition->short_name
+            || (int) $payload['teaching_entry_area_id'] !== (int) $entryDefinition->teaching_entry_area_id
+            || $payload['category'] !== $entryDefinition->category
+            || $payload['properties_mode'] !== $entryDefinition->properties_mode;
+
+        if ($identityChanged) {
+            if ($this->hasScopedStudentEntries($entryDefinition) || $this->hasScopedWorkGrades($entryDefinition)) {
+                throw ValidationException::withMessages([
+                    'sign_scale' => 'Bei bereits vorhandenen Bewertungen kann eine feste Auswahlliste nicht über eine Änderung von Kürzel, Kursbereich oder Modus eingeführt oder entfernt werden.',
+                ]);
+            }
+
+            return;
+        }
+
+        if ($nextScale === null) {
+            return;
+        }
+
+        $currentValues = [];
+        foreach ($currentScale ?? [] as $item) {
+            $currentValues[$item['property']] = (float) $item['evaluation'];
+        }
+
+        $nextValues = [];
+        foreach ($nextScale as $item) {
+            $nextValues[$item['property']] = (float) $item['evaluation'];
+        }
+
+        $protectedCodes = [];
+        foreach ($nextValues as $property => $nextValue) {
+            $property = (string) $property;
+            if (array_key_exists($property, $currentValues)) {
+                if (abs($nextValue - $currentValues[$property]) > 1e-9) {
+                    $protectedCodes[] = $property;
+                }
+
+                continue;
+            }
+
+            $historicalValue = $entryDefinition->historicalSignValue($property);
+            if ($historicalValue === null || abs($nextValue - (float) $historicalValue) > 1e-9) {
+                $protectedCodes[] = $property;
+            }
+        }
+
+        foreach ($currentValues as $property => $currentValue) {
+            $property = (string) $property;
+            if (array_key_exists($property, $nextValues)) {
+                continue;
+            }
+
+            $historicalValue = $entryDefinition->historicalSignValue($property);
+            if ($historicalValue === null || abs($currentValue - (float) $historicalValue) > 1e-9) {
+                $protectedCodes[] = $property;
+            }
+        }
+
+        $protectedCodes = array_values(array_unique($protectedCodes));
+        if ($protectedCodes === []) {
+            return;
+        }
+
+        if ($this->hasScopedStudentEntries($entryDefinition, $protectedCodes) || $this->hasScopedWorkGrades($entryDefinition, $protectedCodes)) {
+            throw ValidationException::withMessages([
+                'sign_scale' => 'Bereits verwendete Kürzel der festen Auswahlliste können nur dann entfernt oder neu belegt werden, wenn der bisherige oder historische Wert erhalten bleibt.',
+            ]);
+        }
+    }
+
+    /** @param list<string>|null $grades */
+    private function hasScopedWorkGrades(TeachingEntryDefinition $entryDefinition, ?array $grades = null): bool
+    {
+        $scopedCourses = TeachingCourse::query()
+            ->select('id')
+            ->where('teaching_entry_area_id', $entryDefinition->teaching_entry_area_id)
+            ->where('school_id', $entryDefinition->school_id)
+            ->where('schoolyear_id', $entryDefinition->schoolyear_id)
+            ->where('user_id', $entryDefinition->user_id);
+
+        $works = TeachingCourseWork::query()
+            ->select('groups')
+            ->where('type', $entryDefinition->short_name)
+            ->whereIn('teaching_course_id', $scopedCourses)
+            ->cursor();
+
+        $matches = fn (mixed $grade): bool => is_string($grade) && ($grades === null
+            ? $grade !== ''
+            : in_array($grade, $grades, true));
+
+        foreach ($works as $work) {
+            foreach (is_array($work->groups) ? $work->groups : [] as $group) {
+                if (! is_array($group)) {
+                    continue;
+                }
+                if ($matches($group['grade'] ?? null)) {
+                    return true;
+                }
+                foreach (is_array($group['grades'] ?? null) ? $group['grades'] : [] as $gradeItem) {
+                    if (is_array($gradeItem) && $matches($gradeItem['grade'] ?? null)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string>|null $grades */
+    private function hasScopedStudentEntries(TeachingEntryDefinition $entryDefinition, ?array $grades = null): bool
+    {
+        return $entryDefinition->teachingCourses()
+            ->where('teaching_courses.school_id', $entryDefinition->school_id)
+            ->where('teaching_courses.schoolyear_id', $entryDefinition->schoolyear_id)
+            ->where('teaching_courses.user_id', $entryDefinition->user_id)
+            ->whereHas('teachingCourseStudentEntries', fn (Builder $query): Builder => $query
+                ->where('type', $entryDefinition->short_name)
+                ->whereNotNull('grade')
+                ->when($grades !== null, fn (Builder $query): Builder => $query->whereIn('grade', $grades)))
+            ->exists();
     }
 
     private function authorizedUser(): User

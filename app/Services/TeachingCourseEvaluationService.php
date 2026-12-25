@@ -136,9 +136,14 @@ class TeachingCourseEvaluationService
             $included->push($entry);
         }
         $types = $definitions->mapWithKeys(fn ($definition): array => [$definition->id => $this->type($definition, $included->where('type', $definition->short_name), $parts->firstWhere('id', $definition->teaching_entry_grading_part_id))]);
-        $partReports = $parts->map(fn ($part): array => $this->part($part, $definitions->where('teaching_entry_grading_part_id', $part->id)->map(fn ($definition) => $types[$definition->id])->values()->all(), $this->hasErrors($issues), $semesterCount === 2))->all();
+        $partReports = $parts->map(function ($part) use ($definitions, $types, $issues, $semesterCount): array {
+            $partDefinitions = $definitions->where('teaching_entry_grading_part_id', $part->id);
+            $hasConfiguredSignScale = $partDefinitions->contains(fn (TeachingEntryDefinition $definition): bool => $definition->properties_mode === 'plus_minus' && $definition->signScale() !== null);
+
+            return $this->part($part, $partDefinitions->map(fn ($definition) => $types[$definition->id])->values()->all(), $this->hasErrors($issues), $semesterCount === 2, $hasConfiguredSignScale);
+        })->all();
         $unassigned = $definitions->filter(fn ($definition): bool => ! $parts->contains('id', $definition->teaching_entry_grading_part_id))->map(fn ($definition) => $types[$definition->id])->values()->all();
-        if (collect($unassigned)->contains(fn ($type): bool => count($type['entries']) > 0)) {
+        if (! ($area?->exclude_unassigned_from_grade ?? false) && collect($unassigned)->contains(fn ($type): bool => count($type['entries']) > 0)) {
             $issues[] = $this->issue('unassigned_type', 'Bewertete Eintragstypen sind keinem Benotungsteil zugeordnet.');
         }
         $usesStructure = ($area?->grading_part_groups ?? []) !== [] || $area?->grading_level_weights !== null || $parts->contains(fn ($part): bool => in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true));
@@ -366,11 +371,15 @@ class TeachingCourseEvaluationService
         $gradeMethodPending = in_array($part?->points_assessment_mode, ['grade_each', 'grade_mean'], true)
             || (TeachingEntryGradingPart::isStandardGradeType($definition) && $definition->standard_grade_occurrences !== null);
         $supportsSigns = TeachingEntryGradingPart::entryTypeGroup($definition) === 'signs';
+        $isPlusMinus = $definition->properties_mode === 'plus_minus';
+        $hasConfiguredSignScale = $isPlusMinus && $definition->signScale() !== null;
         $overall = $part?->points_assessment_mode === 'sum_percent'
             || ($part?->allowed_entry_types === 'points' && $part->points_assessment_mode === 'overall');
         foreach ($entries as $entry) {
             $value = $signBalance
-                ? ($supportsSigns ? $this->signedValue($entry->grade) : null)
+                ? ($hasConfiguredSignScale
+                    ? $definition->signValue($entry->grade)
+                    : ($supportsSigns ? $this->signedValue($entry->grade) : null))
                 : $definition->resolvePropertyEvaluation((string) $entry->grade);
             $rowIssues = [];
             $status = $value === 'ignored' ? 'ignored' : 'included';
@@ -392,7 +401,10 @@ class TeachingCourseEvaluationService
         $sum = $this->sum($values);
         $trace = ['method' => $definition->calculation_mode, 'rule_label' => 'Bewertung nach Eintragseinstellungen', 'values' => $values, 'sum' => $sum->toFloat(), 'sum_exact' => (string) $sum, 'count' => count($values)];
         if ($signBalance) {
-            $trace = ['method' => 'sign_balance', 'rule_label' => 'Jedes Plus zählt +1, jedes Minus −1; 0 zählt neutral, ~ zählt +0,5.',
+            $ruleLabel = $hasConfiguredSignScale
+                ? 'Zugeordnete Werte der Plus-/Minus-Skala summieren (Saldo).'
+                : 'Jedes Plus zählt +1, jedes Minus −1; 0 zählt neutral, ~ zählt +0,5.';
+            $trace = ['method' => 'sign_balance', 'rule_label' => $ruleLabel,
                 'values' => $values, 'sum' => $sum->toFloat(), 'sum_exact' => (string) $sum, 'count' => count($values),
                 'balance' => $issues === [] && $values !== [] ? $sum->toFloat() : null];
         } elseif ($gradeMethodPending) {
@@ -453,7 +465,9 @@ class TeachingCourseEvaluationService
                 $result = $grade === null ? null : $this->number($grade);
             } elseif ($definition->properties_mode === 'plus_minus') {
                 $trace['method'] = 'sign_balance';
-                $trace['rule_label'] = 'Pluszeichen minus Minuszeichen';
+                $trace['rule_label'] = $hasConfiguredSignScale
+                    ? 'Zugeordnete Werte der Plus-/Minus-Skala summieren (Saldo).'
+                    : 'Pluszeichen minus Minuszeichen';
                 if ($definition->grading_part_assessment_mode !== 'other' || ! in_array($definition->grading_part_other_assessment_mode, ['balance_rounding', 'balance_adjustment'], true)) {
                     $issues[] = $this->issue('sign_grade_undefined', 'Die Umrechnung der Plus-/Minusbilanz in eine gewichtete Note ist nicht festgelegt.');
                 }
@@ -471,7 +485,7 @@ class TeachingCourseEvaluationService
             'status' => $this->hasErrors($issues) ? 'incomplete' : ($values === [] ? 'empty' : 'complete'), 'trace' => $trace, 'issues' => $issues, 'entries' => $rows];
     }
 
-    private function part(TeachingEntryGradingPart $part, array $types, bool $periodIncomplete = false, bool $separateSemesters = true): array
+    private function part(TeachingEntryGradingPart $part, array $types, bool $periodIncomplete = false, bool $separateSemesters = true, bool $hasConfiguredSignScale = false): array
     {
         $issues = [];
         $result = null;
@@ -499,7 +513,10 @@ class TeachingCourseEvaluationService
             $values = array_merge([], ...array_map(fn (array $type): array => $type['trace']['values'], $types));
             $balanceStatus = $periodIncomplete || collect($types)->contains('status', 'incomplete') ? 'incomplete' : ($values === [] ? 'empty' : 'complete');
             $balance = $balanceStatus === 'complete' ? $this->sum($values) : null;
-            $trace = ['method' => 'plus_minus', 'rule_label' => 'Pluszeichen minus Minuszeichen; 0 zählt neutral. Die Umrechnung des Saldos in eine Note ist noch nicht festgelegt.',
+            $balanceLabel = $hasConfiguredSignScale
+                ? 'Saldo aus den zugeordneten Werten der Plus-/Minus-Skala.'
+                : 'Pluszeichen minus Minuszeichen; 0 zählt neutral, ~ zählt +0,5.';
+            $trace = ['method' => 'plus_minus', 'rule_label' => $balanceLabel.' Die Umrechnung des Saldos in eine Note ist noch nicht festgelegt.',
                 'values' => $values, 'balance' => $balance?->toFloat(), 'balance_exact' => $balance ? (string) $balance : null,
                 'balance_status' => $balanceStatus, 'count' => count($values)];
             $trace['purpose'] = match ($part->points_assessment_mode) {
@@ -513,10 +530,10 @@ class TeachingCourseEvaluationService
                 'adjust_points' => 'Die Punkteanpassung benötigt gültige Faktoren und einen auswertbaren Punktebereich.',
                 default => 'Die Umrechnung des Plus-/Minus-Saldos in eine Note ist noch nicht festgelegt.',
             };
-            $trace['rule_label'] = 'Pluszeichen minus Minuszeichen; 0 zählt neutral, ~ zählt +0,5. '.$pendingRule;
+            $trace['rule_label'] = $balanceLabel.' '.$pendingRule;
             if ($part->points_assessment_mode === 'sign_grade' && $part->hasValidSignGradeThresholds()) {
                 $trace['thresholds'] = $part->sign_grade_thresholds;
-                $trace['rule_label'] = 'Pluszeichen minus Minuszeichen; 0 zählt neutral, ~ zählt +0,5. Die höchste erreichte Saldo-Grenze bestimmt die Note; darunter gilt Nicht genügend (5).';
+                $trace['rule_label'] = $balanceLabel.' Die höchste erreichte Saldo-Grenze bestimmt die Note; darunter gilt Nicht genügend (5).';
                 if ($balance !== null) {
                     $result = $this->number(5);
                     foreach ([1, 2, 3, 4] as $grade) {

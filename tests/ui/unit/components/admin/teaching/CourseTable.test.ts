@@ -31,6 +31,7 @@ import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { clearWorkDropboxStates, confirmCreatedWorkExercise, loadWorkExercise, workDropboxBinding, workDropboxStates } from '@/helpers/workDropbox'
+import { hasFixedSignScale, hasUnlistedGradeValue, teachingSignScaleItems } from '@/helpers/teachingSignScale'
 
 vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled'], emits: ['updatefiles'], template: '<div />',
@@ -2264,6 +2265,87 @@ describe('CourseTable manual work completion', () => {
             expect(works.completionSavingId).toBeNull()
         } finally { wrapper.unmount(); vi.unstubAllGlobals() }
     })
+
+    it.each([
+        { isGroupWork: false, tab: 'students' },
+        { isGroupWork: true, tab: 'groups' },
+    ])('renders fixed sign scale chips for individual/group work and retains historical grades (isGroupWork: $isGroupWork)', async ({ isGroupWork, tab }) => {
+        const { wrapper, works, courses, date, first } = mountCompletionTable(false, true)
+        courses.uses_entry_areas_for_grading_schema = true
+        courses.selected_course.students_info = [{ id: 901, user_id: 12, first_name: 'Ada', last_name: 'Test' }] as never
+        courses.selected_course.teaching_entry_area.entry_definitions = [{
+            category: 'Benotung', short_name: 'A5', name: 'Auftrag', has_properties: true,
+            properties_mode: 'plus_minus', sign_scale: [],
+        }] as never
+        const work = { ...first, automation_enabled: false, is_group_work: isGroupWork, finish_until_date: date.date,
+            groups: [{ date: date.date, student_ids: [12], use_individual_grades: true,
+                grades: [{ student_id: 12, grade: '++' }] }] }
+        works.courseWorks = [work] as never
+        try {
+            await flushPromises()
+            await wrapper.get(`.course-table-work-summary[aria-label="${work.title}: Arbeit öffnen"]`).trigger('click')
+            await flushPromises()
+            await startManualGrading(wrapper, tab)
+            if (isGroupWork) await wrapper.get('[data-testid="course-table-work-group-card-0"]').trigger('click')
+            await flushPromises()
+
+            const unlistedTestId = isGroupWork
+                ? 'course-table-group-work-unlisted-grade-12'
+                : 'course-table-individual-work-unlisted-grade-12'
+            const unlistedChip = wrapper.get(`[data-testid="${unlistedTestId}"]`)
+            expect(unlistedChip.text()).toContain('++')
+
+            const choiceField = unlistedChip.element.parentElement!
+            expect(choiceField.querySelectorAll('input')).toHaveLength(0)
+            const optionLabels = [...choiceField.querySelectorAll('v-chip')]
+                .filter((chip) => chip !== unlistedChip.element)
+                .map((chip) => chip.textContent?.trim())
+            expect(optionLabels).toEqual(['+', '-'])
+            expect(optionLabels).not.toContain('0')
+            expect(optionLabels).not.toContain('~')
+            expect(optionLabels).not.toContain('++')
+
+            const save = wrapper.findAll('button').find((button) => button.text() === 'Speichern')!
+            await save.trigger('click')
+            await flushPromises()
+            expect(works.update).toHaveBeenCalledWith(expect.objectContaining({
+                groups: [expect.objectContaining({
+                    grades: [expect.objectContaining({ student_id: 12, grade: '++' })],
+                })],
+            }))
+            works.update.mockClear()
+
+            const minusChip = [...choiceField.querySelectorAll('v-chip')].find((chip) => chip.textContent?.trim() === '-')!
+            minusChip.dispatchEvent(new Event('click'))
+            await flushPromises()
+            expect(wrapper.find(`[data-testid="${unlistedTestId}"]`).exists()).toBe(false)
+            expect((wrapper.vm as any).workDialogForm.groups[0].grades).toEqual([{ student_id: 12, grade: '-' }])
+            expect((wrapper.vm as any).workDialogForm.groups[0].grades[0].grade.charCodeAt(0)).toBe(45)
+        } finally { wrapper.unmount() }
+    })
+
+    it('keeps the legacy text input for individual work grading when sign_scale is null', async () => {
+        const { wrapper, works, courses, date, first } = mountCompletionTable(false, true)
+        courses.uses_entry_areas_for_grading_schema = true
+        courses.selected_course.students_info = [{ id: 901, user_id: 12, first_name: 'Ada', last_name: 'Test' }] as never
+        courses.selected_course.teaching_entry_area.entry_definitions = [{
+            category: 'Benotung', short_name: 'A5', name: 'Auftrag', has_properties: true,
+            properties_mode: 'plus_minus', sign_scale: null,
+        }] as never
+        const work = { ...first, automation_enabled: false, finish_until_date: date.date,
+            groups: [{ date: date.date, student_ids: [12], grades: [{ student_id: 12, grade: '' }] }] }
+        works.courseWorks = [work] as never
+        try {
+            await flushPromises()
+            await wrapper.get(`.course-table-work-summary[aria-label="${work.title}: Arbeit öffnen"]`).trigger('click')
+            await flushPromises()
+            await startManualGrading(wrapper, 'students')
+            const panel = wrapper.get('[data-testid="course-table-work-students-panel"]')
+            expect(panel.find('.course-table-work-grade-choice-field').exists()).toBe(false)
+            const input = panel.get('input[inputmode="decimal"], input')
+            expect(input.exists()).toBe(true)
+        } finally { wrapper.unmount() }
+    })
 })
 
 describe('CourseTable personal work feedback', () => {
@@ -3186,6 +3268,135 @@ describe('CourseTable evaluation import', () => {
             expect(courseStore.selected_course?.students_info).toHaveLength(13)
             expect(courseStore.loadCourseDetails).toHaveBeenCalledWith(28, { force: true })
         } finally { wrapper.unmount() }
+    })
+})
+
+describe('CourseTable fixed sign scale configuration', () => {
+    it('keeps legacy plus_minus configuration when sign_scale is null or missing', () => {
+        expect(hasFixedSignScale({ category: 'Benotung', properties_mode: 'plus_minus' })).toBe(false)
+        expect(hasFixedSignScale({ category: 'Benotung', properties_mode: 'plus_minus', sign_scale: null })).toBe(false)
+        expect(hasFixedSignScale({ category: 'Benotung', properties_mode: 'plus', sign_scale: [] })).toBe(false)
+        expect(hasFixedSignScale({ category: 'Verhalten', has_properties: true, properties_mode: 'plus_minus', sign_scale: [] })).toBe(false)
+        expect(hasFixedSignScale({ category: 'Benotung', has_properties: false, properties_mode: 'plus_minus', sign_scale: [] })).toBe(false)
+
+        const methods = (CourseTable as any).methods
+        for (const definition of [
+            { category: 'Benotung', short_name: 'M', has_properties: true, properties_mode: 'plus_minus' },
+            { category: 'Benotung', short_name: 'M', has_properties: true, properties_mode: 'plus_minus', sign_scale: null },
+        ]) {
+            const context = {
+                uses_entry_areas_for_grading_schema: true,
+                selected_course: { teaching_entry_area: { id: 1, entry_definitions: [definition] } },
+            }
+            expect(methods.courseWorkGradeConfigurationForType.call(context, 'M')).toEqual({ items: [], mode: 'plus_minus' })
+        }
+    })
+
+    it('orders freely named grades by their configured values, including the limits', () => {
+        expect(teachingSignScaleItems([]).map((item) => item.value)).toEqual(['+', '-'])
+        expect(teachingSignScaleItems(null).map((item) => item.value)).toEqual(['+', '-'])
+
+        const items = teachingSignScaleItems([
+            { property: '0', evaluation: 0 },
+            { property: '-', evaluation: -1 },
+            { property: '~', evaluation: 0.5 },
+            { property: '+', evaluation: 1 },
+            { property: '2-', evaluation: -2 },
+            { property: '--', evaluation: -1.5 },
+            { property: '++', evaluation: 1.5 },
+            { property: '2+', evaluation: 2 },
+            { property: 'NA', evaluation: 99 },
+            { property: 'VL', evaluation: 98 },
+            { property: 'F', evaluation: -99 },
+            { property: '−0,5', evaluation: -0.5 },
+            { property: 'kaputt', evaluation: 'keine-zahl' },
+        ])
+        expect(items.map((item) => item.value)).toEqual(['2+', '++', '+', '~', '0', '−0,5', '-', '--', '2-'])
+        expect(items.at(-3)).toEqual({ title: '-', value: '-' })
+        expect(items.at(-3)!.value.charCodeAt(0)).toBe(45)
+        expect(teachingSignScaleItems([{ property: '~', evaluation: 0.5 }]).map((item) => item.value)).toEqual(['+', '~', '-'])
+    })
+
+    it('detects unlisted historical grades without flagging listed or special grades', () => {
+        const items = teachingSignScaleItems([{ property: '~', evaluation: 0.5 }])
+        const specials = [{ value: 'NA' }, { value: 'VL' }]
+        expect(hasUnlistedGradeValue('', items, specials)).toBe(false)
+        expect(hasUnlistedGradeValue('+', items, specials)).toBe(false)
+        expect(hasUnlistedGradeValue('-', items, specials)).toBe(false)
+        expect(hasUnlistedGradeValue('−', items, specials)).toBe(true)
+        expect(hasUnlistedGradeValue('NA', items, specials)).toBe(false)
+        expect(hasUnlistedGradeValue('++', items, specials)).toBe(true)
+        expect(hasUnlistedGradeValue('0', items, specials)).toBe(true)
+    })
+
+    it('resolves fixed sign scale for single entries, work grading and cell work entries', () => {
+        const methods = (CourseTable as any).methods
+        const definition = {
+            category: 'Benotung',
+            short_name: 'M',
+            has_properties: true,
+            properties_mode: 'plus_minus',
+            sign_scale: [{ property: '~', evaluation: 0.5 }],
+        }
+        const work = { id: 65, type: 'M' }
+        const context = {
+            uses_entry_areas_for_grading_schema: true,
+            selected_course: { teaching_entry_area: { id: 1, entry_definitions: [definition] } },
+            courseWorkForCellEntry: () => work,
+            courseWorkGradeConfigurationForType: methods.courseWorkGradeConfigurationForType,
+            courseWorkGradeInputModeForType: methods.courseWorkGradeInputModeForType,
+            specialGradeItemsForType: methods.specialGradeItemsForType,
+        }
+        const expectedItems = [{ title: '+', value: '+' }, { title: '~', value: '~' }, { title: '-', value: '-' }]
+        expect(methods.courseWorkGradeConfigurationForType.call(context, 'M')).toEqual({ items: expectedItems, mode: 'fixed' })
+        expect(methods.courseWorkGradeInputModeForType.call(context, 'M')).toBe('fixed')
+        expect(methods.courseWorkEntryGradeItems.call(context, { teaching_course_work_id: 65 })).toEqual(expectedItems)
+        expect(methods.courseWorkEntryGradeInputMode.call(context, { teaching_course_work_id: 65 })).toBe('fixed')
+        expect(methods.gradeInputValidation.call(context, '++', 'fixed', 'M')).toBe(true)
+        expect(methods.gradeInputValidation.call(context, '-', 'fixed', 'M')).toBe(true)
+        expect(methods.gradeInputValidation.call(context, 'NA', 'fixed', 'M')).toBe(true)
+    })
+
+    it('saves an unchanged historical work-cell grade and an ASCII minus selection', async () => {
+        const methods = (CourseTable as any).methods
+        for (const grade of ['++', '-']) {
+            const update = vi.fn().mockResolvedValue({ data: {} })
+            const definition = {
+                category: 'Benotung', short_name: 'M', has_properties: true,
+                properties_mode: 'plus_minus', sign_scale: [],
+            }
+            const work = {
+                id: 65, teaching_course_id: 18, type: 'M',
+                groups: [{ student_ids: [10], grade: null, use_individual_grades: true, grades: [{ student_id: 10, grade }] }],
+            }
+            const context: any = {
+                ...methods,
+                courseWorkEntrySavingUid: null,
+                registeredEntryStudentId: 10,
+                config: { user: { id: 7 } },
+                courseWorks: [work],
+                selected_course: {
+                    id: 18,
+                    teaching_entry_area: { id: 1, entry_definitions: [definition] },
+                },
+                uses_entry_areas_for_grading_schema: true,
+                courseWorksStore: null,
+                courseWorkStore: { update },
+                courseWorkForCellEntry: methods.courseWorkForCellEntry,
+                courseWorkGroupIndexForStudent: methods.courseWorkGroupIndexForStudent,
+                courseWorkGroupForCellEntry: methods.courseWorkGroupForCellEntry,
+                courseWorkEntryDrafts: { 'assessment-31': { comment: '', grade, originalComment: '', originalGrade: grade } },
+                cellEntries: [{ uid: 'assessment-31', source: 'course_work', teaching_course_work_id: 65 }],
+                loadCourseTableData: vi.fn().mockResolvedValue(true),
+                applySavedCourseWork: vi.fn(),
+                $emit: vi.fn(),
+            }
+            context.courseWorkGradeInputModeForType = methods.courseWorkGradeInputModeForType.bind(context)
+            context.courseWorkEntryGradeInputMode = methods.courseWorkEntryGradeInputMode.bind(context)
+            await methods.saveCourseWorkCellEntry.call(context, { uid: 'assessment-31', teaching_course_work_id: 65, source: 'course_work' })
+            expect(update).toHaveBeenCalledTimes(1)
+            expect(update.mock.calls[0][0].groups[0].grades).toEqual([{ student_id: 10, grade }])
+        }
     })
 })
 
@@ -8750,5 +8961,192 @@ describe('CourseTable', () => {
             confirmed_by: 'Maria Muster',
         })).toBe('Nach Anmeldung bestätigt von Maria Muster')
         expect(confirmationLabel({ confirmation_method: null })).toBe('Bestätigt (Art nicht erfasst)')
+    })
+
+    it('keeps legacy text input for single entries when sign_scale is null or missing', async () => {
+        for (const signScale of [null, undefined]) {
+            const definition: any = { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true, properties_mode: 'plus_minus' }
+            if (signScale !== undefined) definition.sign_scale = signScale
+            const { wrapper } = mountStudentEntryDialog([definition])
+            try {
+                await flushPromises()
+                const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+                await form.findAll('button').find((button) => button.text() === 'M - Mitarbeit')!.trigger('click')
+
+                expect(wrapper.find('[data-testid="course-table-new-entry-grades"]').exists()).toBe(false)
+                expect(wrapper.find('[data-testid="course-table-new-entry-special-grades"]').exists()).toBe(false)
+                expect((wrapper.vm as any).availableEntryGradeInputMode).toBe('plus_minus')
+                const valueInput = form.get('input:not([type="date"])')
+                await valueInput.setValue('++')
+                expect((wrapper.vm as any).entryForm.grade).toBe('++')
+                await valueInput.setValue('~')
+                expect((wrapper.vm as any).entryForm.grade).toBe('~')
+            } finally { wrapper.unmount() }
+        }
+    })
+
+    it.each([
+        { signScale: [], expected: ['+', '-'] },
+        { signScale: [{ property: '~', evaluation: 0.5 }], expected: ['+', '~', '-'] },
+        { signScale: [{ property: '0', evaluation: 0 }, { property: '~', evaluation: 0.5 }], expected: ['+', '~', '0', '-'] },
+        { signScale: [{ property: '2+', evaluation: 2 }, { property: '++', evaluation: 0.5 }, { property: '--', evaluation: -2 }],
+            expected: ['2+', '+', '++', '-', '--'] },
+    ])('renders only configured fixed sign scale buttons for new single entries ($expected)', async ({ signScale, expected }) => {
+        const { wrapper, entries } = mountStudentEntryDialog([
+            { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true, properties_mode: 'plus_minus', sign_scale: signScale },
+        ])
+        vi.mocked(entries.store).mockResolvedValue({ data: { id: 99, type: 'M' } } as never)
+        try {
+            await flushPromises()
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            await form.findAll('button').find((button) => button.text() === 'M - Mitarbeit')!.trigger('click')
+
+            const options = wrapper.get('[data-testid="course-table-new-entry-grades"]')
+            expect(options.findAll('button').map((button) => button.text())).toEqual(expected)
+            expect(form.findAll('input')).toHaveLength(1)
+            expect(form.find('input[type="date"]').exists()).toBe(true)
+
+            const specialGrades = wrapper.get('[data-testid="course-table-new-entry-special-grades"]')
+            expect(specialGrades.findAll('v-chip').map((chip) => chip.text())).toEqual([
+                'NA · Nicht angetreten',
+                'VL · Vorgetäuschte Leistung',
+                'F · Gefehlt',
+            ])
+
+            const minusButton = options.findAll('button').find((button) => button.text() === '-')!
+            await minusButton.trigger('click')
+            expect((wrapper.vm as any).entryForm.grade).toBe('-')
+            expect((wrapper.vm as any).entryForm.grade.charCodeAt(0)).toBe(45)
+
+            await form.findAll('button').find((button) => button.text() === 'Speichern')!.trigger('click')
+            await flushPromises()
+            expect(entries.store).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'M', grade: '-' }))
+        } finally { wrapper.unmount() }
+    })
+
+    it('offers enabled special grades separately from fixed sign scale for new entries', async () => {
+        const { wrapper, entries } = mountStudentEntryDialog([
+            { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true,
+                properties_mode: 'plus_minus', sign_scale: [] },
+        ])
+        vi.mocked(entries.store).mockResolvedValue({ data: { id: 100, type: 'M' } } as never)
+        try {
+            await flushPromises()
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            await form.findAll('button').find((button) => button.text() === 'M - Mitarbeit')!.trigger('click')
+
+            const specialGrades = wrapper.get('[data-testid="course-table-new-entry-special-grades"]')
+            expect(specialGrades.findAll('v-chip').map((chip) => chip.text())).toEqual([
+                'NA · Nicht angetreten',
+                'VL · Vorgetäuschte Leistung',
+                'F · Gefehlt',
+            ])
+            expect(wrapper.get('[data-testid="course-table-new-entry-grades"]').text()).not.toContain('NA')
+
+            await specialGrades.findAll('v-chip')[0].trigger('click')
+            expect((wrapper.vm as any).entryForm.grade).toBe('NA')
+            await form.findAll('button').find((button) => button.text() === 'Speichern')!.trigger('click')
+            await flushPromises()
+            expect(entries.store).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'M', grade: 'NA' }))
+        } finally { wrapper.unmount() }
+    })
+
+    it('shows a historical unlisted grade when editing, keeps it on save, and replaces it on selection', async () => {
+        const entry = { id: 21, user_id: 38, teaching_course_id: 18, date: '2026-10-19', type: 'M', grade: '++', description: 'Bestand' }
+        const definition = { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true, properties_mode: 'plus_minus', sign_scale: [{ property: '~', evaluation: 0.5 }] }
+        const { wrapper, entries } = mountStudentEntryDialog([definition], { entry, source: 'assessment' })
+        vi.mocked(entries.update).mockResolvedValue({ data: { ...entry } } as never)
+        try {
+            await flushPromises()
+            const editForm = wrapper.get(`[data-testid="course-table-cell-entry-edit-form-assessment-21"]`)
+            const options = wrapper.get('[data-testid="course-table-edit-entry-grades"]')
+            expect(options.findAll('button').map((button) => button.text())).toEqual(['+', '~', '-'])
+            expect(editForm.findAll('input')).toHaveLength(0)
+            const unlisted = wrapper.get('[data-testid="course-table-entry-unlisted-grade"]')
+            expect(unlisted.text()).toContain('++')
+
+            await editForm.findAll('button').find((button) => button.text() === 'Speichern')!.trigger('click')
+            await flushPromises()
+            expect(entries.update).toHaveBeenCalledWith(expect.objectContaining({ id: 21, grade: '++' }))
+        } finally { wrapper.unmount() }
+
+        const reopened = mountStudentEntryDialog([definition], { entry, source: 'assessment' })
+        try {
+            await flushPromises()
+            expect(reopened.wrapper.find('[data-testid="course-table-entry-unlisted-grade"]').exists()).toBe(true)
+            const options = reopened.wrapper.get('[data-testid="course-table-edit-entry-grades"]')
+            await options.findAll('button').find((button) => button.text() === '-')!.trigger('click')
+            await flushPromises()
+            expect((reopened.wrapper.vm as any).entryForm.grade).toBe('-')
+            expect(reopened.wrapper.find('[data-testid="course-table-entry-unlisted-grade"]').exists()).toBe(false)
+        } finally { reopened.wrapper.unmount() }
+    })
+
+    it('renders fixed sign scale choices for a course work entry in the cell dialog', async () => {
+        const definition = { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true, properties_mode: 'plus_minus', sign_scale: [] }
+        const work = {
+            id: 65, teaching_course_id: 18, title: 'Plusminusarbeit', type: 'M', is_group_work: false, date_for_all_groups: '2026-10-19',
+            groups: [{ student_ids: [38], grade: null, use_individual_grades: true, grades: [{ student_id: 38, grade: '++' }] }],
+        }
+        const workEntry = {
+            id: 31, user_id: 38, teaching_course_id: 18, date: '2026-10-19', type: 'M', grade: '++',
+            source: 'course_work', teaching_course_work_id: 65,
+        }
+        const { wrapper, entries } = mountStudentEntryDialog([definition], { entry: workEntry, source: 'assessment' })
+        const works = useCourseWorkStore()
+        works.courseWorks = [work] as never
+        works.update = vi.fn().mockResolvedValue({ data: { ...work } }) as never
+        entries.courseEntries = [workEntry] as never
+        ;(wrapper.vm as any).loadCourseTableData = vi.fn().mockResolvedValue(true)
+        try {
+            await flushPromises()
+            ;(wrapper.vm as any).openStandaloneCellEntry({ entry: workEntry, source: 'assessment' })
+            await flushPromises()
+
+            const gradeBox = wrapper.get('[data-testid="course-table-cell-work-grade-assessment-31"]')
+            expect(gradeBox.find('input').exists()).toBe(false)
+            const optionChips = gradeBox.findAll('v-chip').filter((chip) => chip.attributes('data-testid') !== 'course-table-cell-work-unlisted-grade-assessment-31')
+            expect(optionChips.map((chip) => chip.text())).toEqual(['+', '-'])
+            expect(wrapper.get('[data-testid="course-table-cell-work-unlisted-grade-assessment-31"]').text()).toContain('++')
+
+            await optionChips.find((chip) => chip.text() === '-')!.trigger('click')
+            await flushPromises()
+            expect(wrapper.find('[data-testid="course-table-cell-work-unlisted-grade-assessment-31"]').exists()).toBe(false)
+
+            await wrapper.get('[data-testid="course-table-cell-work-save-assessment-31"]').trigger('click')
+            await flushPromises()
+            expect(works.update).toHaveBeenCalledWith(expect.objectContaining({
+                groups: [expect.objectContaining({ grades: [{ student_id: 38, grade: '-' }] })],
+            }))
+        } finally { wrapper.unmount() }
+    })
+
+    it('wraps long sign-scale labels with full accessible names without changing normal grade buttons', async () => {
+        const longProperty = 'Sehr lange eigene Zwischenstufe mit 48 Zeichen X'.slice(0, 48)
+        const signScaleLabel = teachingSignScaleItems([{ property: longProperty, evaluation: 0.5 }])
+            .find((item) => item.value === longProperty)!.value
+        const { wrapper } = mountStudentEntryDialog([
+            { category: 'Benotung', short_name: 'M', name: 'Mitarbeit', has_properties: true, properties_mode: 'plus_minus',
+                sign_scale: [{ property: longProperty, evaluation: 0.5 }] },
+            { category: 'Benotung', short_name: 'F', name: 'Feste Noten', has_properties: true, properties_mode: 'fixed',
+                fixed_properties: ['1', '2'] },
+        ])
+        try {
+            await flushPromises()
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            await form.findAll('button').find((button) => button.text() === 'M - Mitarbeit')!.trigger('click')
+            const signOptions = wrapper.get('[data-testid="course-table-new-entry-grades"]').findAll('button')
+            const longButton = signOptions.find((button) => button.text() === signScaleLabel)!
+            expect(longProperty.length).toBeGreaterThan(40)
+            expect(longButton.classes()).toContain('course-table-sign-scale-option')
+            expect(longButton.attributes('title')).toBe(longProperty)
+            expect(longButton.attributes('aria-label') ?? longButton.text()).toBe(longProperty)
+
+            await form.findAll('button').find((button) => button.text() === 'F - Feste Noten')!.trigger('click')
+            const normalButtons = wrapper.get('[data-testid="course-table-new-entry-grades"]').findAll('button')
+            expect(normalButtons.map((button) => button.text())).toEqual(['1', '2'])
+            expect(normalButtons.every((button) => !button.classes().includes('course-table-sign-scale-option'))).toBe(true)
+            expect(normalButtons.every((button) => button.attributes('title') === undefined)).toBe(true)
+        } finally { wrapper.unmount() }
     })
 })

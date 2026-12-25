@@ -20,7 +20,7 @@ export function readWorkshopSnapshot(storage, account) {
     })
 }
 
-export function saveWorkshopSnapshot(storage, account, revision, bytes) {
+export function saveWorkshopSnapshot(storage, account, revision, bytes, name = null, draftTables = [], savedQueries = []) {
     return new Promise((resolve, reject) => {
         const transaction = storage.transaction('workspaces', 'readwrite')
         const store = transaction.objectStore('workspaces')
@@ -28,7 +28,13 @@ export function saveWorkshopSnapshot(storage, account, revision, bytes) {
         let conflict = false
         request.onsuccess = () => {
             conflict = (request.result?.revision ?? 0) !== revision
-            if (!conflict) store.put({ revision: revision + 1, bytes, festivalExampleChecked: true }, account)
+            if (!conflict) {
+                store.put({
+                    revision: revision + 1, bytes, name, festivalExampleChecked: true,
+                    ...(draftTables.length ? { draftTables } : {}),
+                    ...(savedQueries.length ? { savedQueries } : {}),
+                }, account)
+            }
         }
         transaction.oncomplete = () => resolve(conflict ? null : revision + 1)
         transaction.onabort = () => reject(transaction.error)

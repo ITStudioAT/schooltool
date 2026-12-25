@@ -27,8 +27,8 @@
         .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
         p + p { margin-top: 4pt; }
         .example { color: #4a6374; }
-        .or-explanation { margin-top: 1cm; }
-        table { width: 100%; margin: 1.2cm 0; border-collapse: collapse; font-size: 9.5pt; }
+        .or-explanation { margin-top: 9pt; }
+        table { width: 100%; margin: 10pt 0; border-collapse: collapse; font-size: 9.5pt; }
         th, td { padding: 2pt 5pt; border: .65pt solid #cddbe4; text-align: left; vertical-align: top; }
         thead th { background: #e9f2f4; }
         tbody th { font-weight: normal; }
@@ -49,7 +49,7 @@
     <header class="hero">
         <div class="hero-meta">
             <p class="course">Schooltool · Datenbank-Labor</p>
-            <p class="stand">Stand: 23.12.2026</p>
+            <p class="stand">Stand: 25.12.2026</p>
         </div>
         <h1>Selektionsabfragen</h1>
         <p class="lede">Ein SQL-Merkblatt am Beispiel einer Bibliothek</p>
@@ -77,26 +77,41 @@ WHERE verfuegbar = 1;</code></pre>
     <section>
         <h2><span class="number">4</span>WHERE: Passende Zeilen auswählen</h2>
         <p><code>WHERE</code> lässt nur passende Zeilen durch. Die Filterspalte muss nicht in der Ausgabe stehen: Oben wird nach <code>verfuegbar</code> gefiltert, obwohl nur <code>titel</code> angezeigt wird.</p>
-        <table aria-label="Vergleichsoperatoren in WHERE">
-            <thead>
-                <tr><th scope="col">Operator</th><th scope="col">Bedeutung</th><th scope="col">Beispielbedingung</th></tr>
-            </thead>
-            <tbody>
-                <tr><th scope="row"><code>=</code></th><td>gleich</td><td><code>genre = 'Abenteuer'</code></td></tr>
-                <tr><th scope="row"><code>&lt;&gt;</code> / <code>!=</code></th><td>ungleich</td><td><code>genre &lt;&gt; 'Roman'</code></td></tr>
-                <tr><th scope="row"><code>&lt;</code></th><td>kleiner als</td><td><code>seitenanzahl &lt; 250</code></td></tr>
-                <tr><th scope="row"><code>&lt;=</code></th><td>kleiner oder gleich</td><td><code>seitenanzahl &lt;= 250</code></td></tr>
-                <tr><th scope="row"><code>&gt;</code></th><td>größer als</td><td><code>seitenanzahl &gt; 250</code></td></tr>
-                <tr><th scope="row"><code>&gt;=</code></th><td>größer oder gleich</td><td><code>seitenanzahl &gt;= 250</code></td></tr>
-            </tbody>
-        </table>
-        <p class="example"><strong>Grenze beachten:</strong> Bei <code>&lt; 250</code> fällt ein Buch mit genau 250 Seiten weg; bei <code>&lt;= 250</code> zählt es mit.</p>
+        <p><strong><code>AND</code>:</strong> Beide Bedingungen müssen zutreffen.</p>
+        <pre><code>SELECT titel, seitenanzahl
+FROM buecher
+WHERE genre = 'Abenteuer' AND seitenanzahl &lt;= 250;</code></pre>
+        <p>Nur „Der geheime Garten“ (224 Seiten) passt. „Die Insel der Entdecker“ gehört zwar zu Abenteuer, hat aber 312 Seiten.</p>
+        <p class="or-explanation"><strong><code>OR</code>:</strong> Mindestens eine Bedingung muss zutreffen. Ersetzt du oben <code>AND</code> durch <code>OR</code>, erhältst du vier Treffer: beide Abenteuerbücher sowie „Spuren im Wald“ und „Das Rätsel am See“.</p>
+        <p class="example"><strong>Mit Klammern gruppieren:</strong> <code>AND</code> hat Vorrang vor <code>OR</code>. Willst du nur verfügbare Abenteuerbücher <em>oder</em> verfügbare Bücher bis 250 Seiten, schreibe den Filter so:</p>
+        <pre><code>WHERE verfuegbar = 1
+  AND (genre = 'Abenteuer' OR seitenanzahl &lt;= 250)</code></pre>
     </section>
 
     <div class="last-page">
         <section>
-            <h2><span class="number">5</span>Bereiche, Listen, Textmuster und fehlende Werte</h2>
-            <p>In <code>WHERE</code> kannst du auch Bereiche prüfen, nach mehreren Werten suchen oder ein Textmuster verwenden.</p>
+            <h2><span class="number">5</span>Suchwerte und Operatoren</h2>
+            <p><strong>Text:</strong> Setze den Suchtext in einfache Anführungszeichen. <code>WHERE genre = 'Abenteuer'</code> findet beide Abenteuerbücher. Spaltennamen und Zahlen bleiben hier ohne Anführungszeichen.</p>
+            <p><strong>Datum:</strong> Schreibe das Datum als <code>'JJJJ-MM-TT'</code>. <code>WHERE zugangsdatum &gt;= '2025-11-12'</code> findet Bücher ab diesem Tag, den Tag selbst eingeschlossen: „Die Insel der Entdecker“ und „Sterne über der Stadt“.</p>
+            <p><strong>Textmuster:</strong> <code>WHERE titel LIKE '%Garten%'</code> findet „Der geheime Garten“. Das Muster steht in einfachen Anführungszeichen. <code>%</code> steht für beliebig viele Zeichen (auch keine), <code>_</code> für genau ein Zeichen.</p>
+            <table aria-label="Vergleichsoperatoren in WHERE">
+                <thead>
+                    <tr><th scope="col">Operator</th><th scope="col">Bedeutung</th><th scope="col">Beispielbedingung</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th scope="row"><code>=</code></th><td>gleich</td><td><code>genre = 'Abenteuer'</code></td></tr>
+                    <tr><th scope="row"><code>&lt;&gt;</code> / <code>!=</code></th><td>ungleich</td><td><code>genre &lt;&gt; 'Roman'</code></td></tr>
+                    <tr><th scope="row"><code>&lt;</code></th><td>kleiner als</td><td><code>seitenanzahl &lt; 250</code></td></tr>
+                    <tr><th scope="row"><code>&lt;=</code></th><td>kleiner oder gleich</td><td><code>seitenanzahl &lt;= 250</code></td></tr>
+                    <tr><th scope="row"><code>&gt;</code></th><td>größer als</td><td><code>seitenanzahl &gt; 250</code></td></tr>
+                    <tr><th scope="row"><code>&gt;=</code></th><td>größer oder gleich</td><td><code>seitenanzahl &gt;= 250</code></td></tr>
+                </tbody>
+            </table>
+            <p class="example"><strong>Grenze beachten:</strong> Bei <code>&lt; 250</code> fällt ein Buch mit genau 250 Seiten weg; bei <code>&lt;= 250</code> zählt es mit.</p>
+        </section>
+
+        <section>
+            <h2>Weitere Bedingungen in WHERE</h2>
             <table aria-label="Weitere Bedingungen in WHERE">
                 <thead>
                     <tr><th scope="col">Bedingung</th><th scope="col">Beispiel und Bedeutung</th></tr>
@@ -109,19 +124,6 @@ WHERE verfuegbar = 1;</code></pre>
                 </tbody>
             </table>
             <p class="example"><strong>Beispiel:</strong> <code>titel LIKE 'Spuren%'</code> findet im Bücherbestand „Spuren im Wald“.</p>
-        </section>
-
-        <section>
-            <h2><span class="number">6</span>Bedingungen mit AND oder OR kombinieren</h2>
-            <p><strong><code>AND</code>:</strong> Beide Bedingungen müssen zutreffen.</p>
-            <pre><code>SELECT titel, seitenanzahl
-FROM buecher
-WHERE genre = 'Abenteuer' AND seitenanzahl &lt;= 250;</code></pre>
-            <p>Nur „Der geheime Garten“ (224 Seiten) passt. „Die Insel der Entdecker“ gehört zwar zu Abenteuer, hat aber 312 Seiten.</p>
-            <p class="or-explanation"><strong><code>OR</code>:</strong> Mindestens eine Bedingung muss zutreffen. Ersetzt du oben <code>AND</code> durch <code>OR</code>, erhältst du vier Treffer: beide Abenteuerbücher sowie „Spuren im Wald“ und „Das Rätsel am See“.</p>
-            <p class="example"><strong>Mit Klammern gruppieren:</strong> <code>AND</code> hat Vorrang vor <code>OR</code>. Willst du nur verfügbare Abenteuerbücher <em>oder</em> verfügbare Bücher bis 250 Seiten, schreibe den Filter so:</p>
-            <pre><code>WHERE verfuegbar = 1
-  AND (genre = 'Abenteuer' OR seitenanzahl &lt;= 250)</code></pre>
         </section>
 
         <footer class="legal-notes">

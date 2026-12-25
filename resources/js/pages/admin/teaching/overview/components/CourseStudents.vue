@@ -98,18 +98,19 @@
                                             :rules="[validateBulkGrade]"
                                             label="Wert"
                                             maxlength="50" />
-                                        <div v-else class="d-flex flex-wrap ga-1 justify-end">
+                                        <div v-else class="d-flex flex-wrap ga-1 justify-end" data-testid="course-students-bulk-grade-options">
                                             <v-chip
                                                 size="small"
                                                 :variant="bulk_entry_form.grade ? 'outlined' : 'flat'"
                                                 :color="bulk_entry_form.grade ? 'default' : 'success'"
                                                 @click="bulk_entry_form.grade = null">
-                                                —
+                                                {{ bulkHasFixedSignScale ? 'Leeren' : '—' }}
                                             </v-chip>
                                             <v-chip
                                                 v-for="grade in gradeItemsForType"
                                                 :key="`bulk-grade-${grade.value}`"
                                                 size="small"
+                                                :class="{ 'course-table-sign-scale-option': bulkHasFixedSignScale }"
                                                 :title="grade.title"
                                                 :disabled="!bulk_entry_form.type"
                                                 :variant="bulk_entry_form.grade === grade.value ? 'flat' : 'tonal'"
@@ -399,6 +400,7 @@ import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
 import { isInTeachingSemester, teachingSemesterCount, teachingCourseMatchesSchoolyear, teachingPerformanceDateScope, teachingStarDateScope } from '@/helpers/teachingSemester'
+import { hasFixedSignScale, teachingSignScaleItems } from '@/helpers/teachingSignScale'
 import { teachingWorksVisible, visibleTeachingEntries } from '@/helpers/workOverview'
 import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
 import { mapWritableState } from 'pinia'
@@ -629,7 +631,11 @@ export default {
             const work = this.teachingWorks.find((w) => w.short_name === selectedType)
 
             if (this.usesNewBulkEntryDefinitions) {
-                if (!work?.has_properties || work.properties_mode !== 'fixed') return []
+                if (!work?.has_properties) return []
+                if (hasFixedSignScale(work)) {
+                    return teachingSignScaleItems(work.sign_scale)
+                }
+                if (work.properties_mode !== 'fixed') return []
 
                 return (Array.isArray(work.fixed_properties) ? work.fixed_properties : [])
                     .map((property) => String(property || '').trim())
@@ -660,9 +666,15 @@ export default {
 
             const definition = this.teachingWorks.find((work) => work.short_name === this.bulk_entry_form.type)
             if (!definition?.has_properties) return 'none'
+            if (hasFixedSignScale(definition)) return 'fixed'
 
             return ['fixed', 'plus', 'plus_minus', 'points'].includes(definition.properties_mode)
                 ? definition.properties_mode : 'free'
+        },
+        bulkHasFixedSignScale() {
+            if (!this.usesNewBulkEntryDefinitions || !this.bulk_entry_form.type) return false
+            const definition = this.teachingWorks.find((work) => work.short_name === this.bulk_entry_form.type)
+            return hasFixedSignScale(definition)
         },
         bulkMaximumPoints() {
             return Number(this.teachingWorks.find((work) => work.short_name === this.bulk_entry_form.type)?.maximum_points)
@@ -2162,5 +2174,19 @@ export default {
         width: 100%;
         margin: 0 !important;
     }
+}
+
+.course-table-sign-scale-option {
+    height: auto;
+    min-height: 28px;
+    max-width: min(100%, 16rem);
+    padding-block: 3px;
+    white-space: normal;
+}
+
+.course-table-sign-scale-option :deep(.v-chip__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 </style>

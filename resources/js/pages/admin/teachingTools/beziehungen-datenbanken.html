@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>Beziehungen / Relationen – Datenbank-Labor</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 15mm 17mm 15mm 30mm;
+            @bottom-right {
+                content: counter(page) "/" counter(pages);
+                font: 8.5pt Helvetica, sans-serif;
+                color: #4a6374;
+            }
+        }
+        body { margin: 0; font: 10.3pt/1.35 Helvetica, sans-serif; color: #193247; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: 30pt; line-height: 1.07; letter-spacing: -.5pt; margin-top: 5pt; }
+        .hero { border-top: 3pt solid #006b70; border-bottom: .7pt solid #cddbe4; padding: 7pt 0; }
+        .hero-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8pt; }
+        .course { color: #006b70; font-weight: bold; }
+        .stand { color: #4a6374; font-size: 8.5pt; text-align: right; }
+        .lede { color: #4a6374; margin-top: 9pt; }
+        code { font-family: "Consolas", "Courier New", monospace; font-size: .9em; }
+        section { margin-top: 16pt; }
+        section + section { margin-top: 19pt; }
+        h2 { font-size: 14.5pt; line-height: 1.2; margin-bottom: 8pt; break-after: avoid-page; }
+        .number { display: inline-block; font-size: 9pt; color: #006b70; border: .7pt solid #a8c9c7; background: #e0f3f0; width: 15pt; line-height: 15pt; text-align: center; vertical-align: 2pt; margin-right: 5pt; }
+        p + p { margin-top: 4pt; }
+        .example { margin-top: 5pt; color: #4a6374; }
+        table { width: 100%; margin: 8pt 0 8pt; border-collapse: collapse; font-size: 9pt; line-height: 1.28; }
+        th, td { padding: 3pt 5pt; border: .65pt solid #cddbe4; text-align: left; vertical-align: top; }
+        thead th { background: #e9f2f4; font-weight: bold; }
+        tr { break-inside: avoid; }
+        .marked { background: #e0f3f0; font-weight: bold; }
+        .table-caption { color: #006b70; font-weight: bold; font-size: 8.8pt; margin-bottom: 3pt; }
+        .fk-grid { display: flex; align-items: center; gap: 8pt; margin: 8pt 0; break-inside: avoid; }
+        .fk-box { flex: 1; }
+        .fk-box--book { flex: 1.48; }
+        .fk-box table { margin: 0; }
+        .fk-arrow { flex: 0 0 26pt; text-align: center; color: #006b70; font: bold 16pt/1.1 "DejaVu Sans", Helvetica, sans-serif; }
+        .direction { border-left: 2pt solid #006b70; padding-left: 8pt; margin-top: 8pt; break-inside: avoid; }
+        .diagram { margin: 8pt 0 5pt; break-inside: avoid; }
+        .diagram svg { display: block; width: 100%; height: auto; }
+        .diagram figcaption { color: #4a6374; font-size: 8.8pt; margin-top: 3pt; }
+        .legal-notes { margin-top: 8pt; break-inside: avoid; color: #4a6374; }
+        .legal-notes p { margin-top: 2pt; font-size: 8.5pt; }
+        .legal-notes a { color: #006b70; text-decoration: underline; }
+        .nowrap { white-space: nowrap; }
+        @media print {
+            .last-page { break-before: page; min-height: 264mm; display: flex; flex-direction: column; }
+            .last-page > section:first-child { margin-top: 0; }
+            .last-page > section + section { margin-top: 22pt; }
+            .legal-notes { margin-top: auto; padding-top: 10pt; }
+        }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-meta">
+            <p class="course">Schooltool · Datenbank-Labor</p>
+            <p class="stand">Stand: 25.12.2026</p>
+        </div>
+        <h1>Beziehungen / Relationen</h1>
+        <p class="lede">Ein Merkblatt am Beispiel einer Bibliothek</p>
+    </header>
+
+    <section>
+        <h2><span class="number">1</span>Warum zwei Tabellen?</h2>
+        <p><strong>Redundanz</strong> bedeutet, dass dieselbe Information unnötig mehrfach gespeichert wird. Stehen Genre und Beschreibung direkt in jeder Buchzeile, wiederholen sich die markierten Angaben bei beiden Abenteuerbüchern:</p>
+        <table aria-label="Eine Tabelle mit mehrfach gespeicherten Genre-Angaben">
+            <thead>
+                <tr><th scope="col">Buch-ID</th><th scope="col">Buchtitel</th><th scope="col">Genre</th><th scope="col">Beschreibung</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>3</td><td>Der geheime Garten</td><td class="marked">Abenteuer</td><td class="marked">Geschichten über Reisen und Entdeckungen.</td></tr>
+                <tr><td>4</td><td>Die Insel der Entdecker</td><td class="marked">Abenteuer</td><td class="marked">Geschichten über Reisen und Entdeckungen.</td></tr>
+                <tr><td>5</td><td>Sterne über der Stadt</td><td>Roman</td><td>Längere Erzählungen mit ausführlich entwickelten Figuren.</td></tr>
+            </tbody>
+        </table>
+        <p>Wird beim Umbenennen eine der beiden Zeilen vergessen, steht etwa schon „Abenteuer &amp; Reisen“, beim anderen Buch noch „Abenteuer“ – die Angaben widersprechen sich. In <strong>zwei Tabellen</strong> speichert <code>genres</code> Name und Beschreibung nur <strong>einmal</strong>; <code>buecher</code> verweist mit <code>genre_id = 1</code> darauf. Dann änderst du beim Umbenennen nur eine Stelle.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">2</span>Jedes Genre hat eine ID</h2>
+        <p>Eine Beziehung verbindet passende Zeilen aus zwei Tabellen. Dafür braucht jedes Genre eine eindeutige Kennzeichnung: <code>genres.id</code> ist der <strong>Primärschlüssel</strong> der Tabelle <code>genres</code>.</p>
+        <table aria-label="Tabelle genres mit dem Primärschlüssel id">
+            <thead>
+                <tr><th scope="col">id (Primärschlüssel)</th><th scope="col">name</th><th scope="col">beschreibung</th></tr>
+            </thead>
+            <tbody>
+                <tr><td class="marked">1</td><td>Abenteuer</td><td>Geschichten über Reisen und Entdeckungen.</td></tr>
+                <tr><td class="marked">2</td><td>Krimi</td><td>Spannende Fälle, geheimnisvolle Spuren und ihre Auflösung.</td></tr>
+                <tr><td class="marked">3</td><td>Roman</td><td>Längere Erzählungen mit ausführlich entwickelten Figuren.</td></tr>
+            </tbody>
+        </table>
+        <p class="example"><strong>Primärschlüssel:</strong> Jeder Wert in <code>genres.id</code> ist ausgefüllt und kommt in dieser Spalte genau einmal vor. Deshalb identifiziert die Genre-ID <code>1</code> eindeutig das Genre „Abenteuer“.</p>
+    </section>
+
+    <section>
+        <h2><span class="number">3</span>Vom Buch zu seinem Genre</h2>
+        <p>In <code>buecher</code> steht für die Zuordnung die Spalte <code>genre_id</code>. Sie ist der <strong>Fremdschlüssel</strong>, weil ihr Wert auf den Primärschlüssel <code>genres.id</code> der anderen Tabelle verweist:</p>
+        <div class="fk-grid">
+            <div class="fk-box fk-box--book">
+                <p class="table-caption">buecher · Buchzeile</p>
+                <table aria-label="Buchzeile mit Buch-ID 3 und genre_id 1">
+                    <thead>
+                        <tr><th scope="col"><code>id</code> (Buch-ID)</th><th scope="col"><code>titel</code></th><th scope="col"><code>genre_id</code> (FK)</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><strong>3</strong></td><td>Der geheime Garten</td><td class="marked">1</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="fk-arrow" aria-hidden="true">→</div>
+            <div class="fk-box">
+                <p class="table-caption">genres · Genrezeile</p>
+                <table aria-label="Genrezeile mit Genre-ID 1">
+                    <thead>
+                        <tr><th scope="col"><code>id</code> (Genre-ID)</th><th scope="col"><code>name</code></th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td class="marked">1</td><td>Abenteuer</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <p><strong>Buch-ID 3 ≠ Genre-ID 1:</strong> Die <code>3</code> in <code>buecher.id</code> ist die ID des Buchexemplars „Der geheime Garten“. Die <code>1</code> in <code>buecher.genre_id</code> ist dagegen keine Buch-ID: Suche diese <code>1</code> in <code>genres.id</code>. Dort steht „Abenteuer“.</p>
+    </section>
+
+    <div class="last-page">
+        <section>
+            <h2><span class="number">4</span>Die Zuordnung in beide Richtungen lesen</h2>
+            <p>Die gleiche Zuordnung beantwortet zwei Fragen – mit denselben Beispieldaten aus <code>buecher</code> und <code>genres</code>:</p>
+            <table aria-label="Spalten id, titel und genre_id aller fünf Buchzeilen">
+                <thead>
+                    <tr><th scope="col">id (Buch-ID)</th><th scope="col">titel</th><th scope="col">genre_id</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>1</td><td>Spuren im Wald</td><td>2</td></tr>
+                    <tr><td>2</td><td>Das Rätsel am See</td><td>2</td></tr>
+                    <tr><td>3</td><td>Der geheime Garten</td><td class="marked">1</td></tr>
+                    <tr><td>4</td><td>Die Insel der Entdecker</td><td class="marked">1</td></tr>
+                    <tr><td>5</td><td>Sterne über der Stadt</td><td>3</td></tr>
+                </tbody>
+            </table>
+            <div class="direction">
+                <p><strong>Vom Buch zum Genre:</strong> Welches Genre hat „Die Insel der Entdecker“? Finde in <code>buecher</code> die Zeile mit Buch-ID <code>4</code>. Der Wert in <code>genre_id</code> lautet <code>1</code>. Suche diese <code>1</code> in <code>genres.id</code> – <em>nicht</em> in <code>buecher.id</code>, wo die 1 zu „Spuren im Wald“ gehört. In <code>genres</code> findest du zu <code>id = 1</code> den Namen „Abenteuer“.</p>
+            </div>
+            <div class="direction">
+                <p><strong>Vom Genre zu den Büchern:</strong> Welche Bücher gehören zu „Abenteuer“? Beginne bei „Abenteuer“ in <code>genres</code> (<code>id = 1</code>) und prüfe oben alle fünf Buchzeilen nach <code>genre_id = 1</code>. Ergebnis: die Buch-IDs <code>3</code> und <code>4</code>, also „Der geheime Garten“ und „Die Insel der Entdecker“. Die übrigen drei Bücher haben <code>genre_id = 2</code> (Krimi) bzw. <code>genre_id = 3</code> (Roman) und gehören nicht zu Abenteuer.</p>
+            </div>
+        </section>
+
+        <section>
+            <h2><span class="number">5</span>1:n-Beziehung</h2>
+            <p>Zu <strong>einem</strong> Genre können <strong>mehrere</strong> Bücher gehören. Jedes Buch ist in dieser Variante genau einem Genre zugeordnet. Das ist eine <strong>1:n-Beziehung</strong> zwischen der 1-Seite <code>genres</code> und der n-Seite <code>buecher</code>:</p>
+            <figure class="diagram">
+                <svg viewBox="0 0 462 122" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Verzweigtes Diagramm: Abenteuer mit ID 1 ist über genre_id 1 mit Der geheime Garten und Die Insel der Entdecker verbunden">
+                    <defs>
+                        <marker id="pfeil" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                            <path d="M0 0 L8 4 L0 8 z" fill="#006b70"/>
+                        </marker>
+                    </defs>
+                    <g font-family="Helvetica, sans-serif">
+                        <text x="10" y="11" font-size="8.5" font-weight="bold" fill="#4a6374">1-Seite · Tabelle genres</text>
+                        <text x="262" y="11" font-size="8.5" font-weight="bold" fill="#4a6374">n-Seite · Tabelle buecher</text>
+
+                        <rect x="10" y="33" width="150" height="56" rx="4" fill="#e0f3f0" stroke="#006b70" stroke-width="1.1"/>
+                        <text x="85" y="55" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#193247">Abenteuer</text>
+                        <text x="85" y="73" text-anchor="middle" font-size="9.5" fill="#193247">genres.id = 1</text>
+
+                        <path d="M160 61 H196 V40 H256" fill="none" stroke="#006b70" stroke-width="1.3" marker-end="url(#pfeil)"/>
+                        <path d="M160 61 H196 V88 H256" fill="none" stroke="#006b70" stroke-width="1.3" marker-end="url(#pfeil)"/>
+                        <circle cx="196" cy="61" r="2.2" fill="#006b70"/>
+                        <text x="166" y="54" font-size="9" font-weight="bold" fill="#006b70">1</text>
+                        <text x="236" y="32" font-size="9" font-weight="bold" fill="#006b70">n</text>
+                        <text x="236" y="80" font-size="9" font-weight="bold" fill="#006b70">n</text>
+
+                        <rect x="262" y="20" width="192" height="40" rx="4" fill="#ffffff" stroke="#a8c9c7" stroke-width="1"/>
+                        <text x="272" y="36" font-size="10" font-weight="bold" fill="#193247">Der geheime Garten</text>
+                        <text x="272" y="51" font-size="8.8" fill="#4a6374">Buch-ID 3 · genre_id = 1</text>
+
+                        <rect x="262" y="68" width="192" height="40" rx="4" fill="#ffffff" stroke="#a8c9c7" stroke-width="1"/>
+                        <text x="272" y="84" font-size="10" font-weight="bold" fill="#193247">Die Insel der Entdecker</text>
+                        <text x="272" y="99" font-size="8.8" fill="#4a6374">Buch-ID 4 · genre_id = 1</text>
+                    </g>
+                </svg>
+                <figcaption>Die Bücher gehören zu „Abenteuer“, weil ihre <code>genre_id</code> (<code>1</code>) mit der <code>id</code> des Genres übereinstimmt.</figcaption>
+            </figure>
+            <p class="example"><strong>FK bleibt bei Umbenennung:</strong> Wird „Abenteuer“ in <code>genres.name</code> etwa in „Abenteuer &amp; Reisen“ umbenannt, ändert sich nur dieser Name. <code>genres.id</code> bleibt <code>1</code>, und die <code>genre_id</code> beider Bücher bleibt ebenfalls <code>1</code> – der Fremdschlüssel verweist also weiterhin auf dasselbe Genre.</p>
+        </section>
+
+        <footer class="legal-notes">
+            <p><strong>KI-Hinweis:</strong> Dieses Dokument wurde mit Unterstützung von KI erstellt, inhaltlich geprüft und redaktionell bearbeitet.</p>
+            <p><strong>Lizenz:</strong> Dieses Dokument steht unter der Lizenz <a href="https://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Namensnennung – Nicht kommerziell 4.0 International <span class="nowrap">(CC BY-NC 4.0)</span></a>. Verlinkte Fremdinhalte unterliegen ihren jeweiligen Nutzungsbedingungen.</p>
+            <p><strong>Namensnennung:</strong> Dipl.-Ing. Günther Kron</p>
+        </footer>
+    </div>
+</body>
+</html>

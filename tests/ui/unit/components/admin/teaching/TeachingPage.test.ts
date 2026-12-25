@@ -219,6 +219,21 @@ describe('Teaching page navigation', () => {
         ])
     })
 
+    it('updates the reports menu when the saved calculations preference changes', () => {
+        const context = {
+            config: { roles: ['teacher'], user: { teaching_calculations_enabled: false } },
+            hasAnyRole: (Teaching as any).methods.hasAnyRole,
+        }
+        const visibleItems = () => (Teaching as any).computed.visibleNavigationItems.call(context)
+            .map((item: { key: string }) => item.key)
+
+        expect(visibleItems()).not.toContain('reports')
+        expect(visibleItems()).toContain('display')
+
+        context.config.user.teaching_calculations_enabled = true
+        expect(visibleItems()).toContain('reports')
+    })
+
     it.each([
         ['admin', true],
         ['super_admin', true],

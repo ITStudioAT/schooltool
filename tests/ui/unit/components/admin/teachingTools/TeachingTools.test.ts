@@ -180,7 +180,7 @@ describe('Teaching tools navigation', () => {
         expect(next.attributes('disabled')).toBeUndefined()
 
         await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
-        await lab.get('[aria-label="Lernschritte"]').findAll('button').at(-1)!.trigger('click')
+        await lab.get('[aria-label="Lernschritte"]').findAll('button')[3].trigger('click')
         expect(lab.get('h2').text()).toBe('Passende Datensätze auswählen')
         const controls = lab.get('[aria-label="Abfrage ausprobieren"]')
         const controlSelect = (label: string) => controls.findAll('label').find(item => item.text().startsWith(label))!.get('select')
@@ -1846,7 +1846,7 @@ describe('Teaching tools navigation', () => {
         const labTarget = router.resolve(labCard.attributes('href')!)
         expect(labTarget.path).toBe(labPath)
         expect(labTarget.query).toMatchObject(lessonQuery)
-        expect(labTarget.query.focus).toBeUndefined()
+        expect(labTarget.query.focus).toBe('1')
         expect(labTarget.query.preview).toBeUndefined()
         expect(labTarget.hash).toBe('#labor')
         await labCard.trigger('click')
@@ -1854,7 +1854,7 @@ describe('Teaching tools navigation', () => {
 
         expect(router.currentRoute.value.path).toBe(labPath)
         expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
-        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(router.currentRoute.value.query.focus).toBe('1')
         expect(router.currentRoute.value.query.preview).toBeUndefined()
         expect(router.currentRoute.value.hash).toBe('#labor')
         expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
@@ -1870,7 +1870,7 @@ describe('Teaching tools navigation', () => {
         const labBackTarget = router.resolve(labBackLink.attributes('href')!)
         expect(labBackTarget.path).toBe(overviewPath)
         expect(labBackTarget.query).toMatchObject(lessonQuery)
-        expect(labBackTarget.query.focus).toBeUndefined()
+        expect(labBackTarget.query.focus).toBe('1')
         expect(labBackTarget.query.preview).toBeUndefined()
         await labBackLink.trigger('click')
         await flushPromises()
@@ -1881,7 +1881,7 @@ describe('Teaching tools navigation', () => {
         const workshopTarget = router.resolve(workshopCard.attributes('href')!)
         expect(workshopTarget.path).toBe(workshopPath)
         expect(workshopTarget.query).toMatchObject(lessonQuery)
-        expect(workshopTarget.query.focus).toBeUndefined()
+        expect(workshopTarget.query.focus).toBe('1')
         expect(workshopTarget.query.preview).toBeUndefined()
         expect(workshopTarget.hash).toBe('#labor')
         await workshopCard.trigger('click')
@@ -1890,7 +1890,7 @@ describe('Teaching tools navigation', () => {
 
         expect(router.currentRoute.value.path).toBe(workshopPath)
         expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
-        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(router.currentRoute.value.query.focus).toBe('1')
         expect(router.currentRoute.value.query.preview).toBeUndefined()
         expect(router.currentRoute.value.hash).toBe('#labor')
         expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
@@ -1902,7 +1902,7 @@ describe('Teaching tools navigation', () => {
         const workshopBackTarget = router.resolve(workshopBackLink.attributes('href')!)
         expect(workshopBackTarget.path).toBe(overviewPath)
         expect(workshopBackTarget.query).toMatchObject(lessonQuery)
-        expect(workshopBackTarget.query.focus).toBeUndefined()
+        expect(workshopBackTarget.query.focus).toBe('1')
         expect(workshopBackTarget.query.preview).toBeUndefined()
         await workshopBackLink.trigger('click')
         await flushPromises()
@@ -1978,10 +1978,13 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(wrapper.get('.database-lab #database-lab-step').text()).toBe('Tabelle, Datensatz, Spalte und Feld'))
     })
 
-    const focusModeEntry = (wrapper) => wrapper.get('.explanation-tools').findAll('button')
-        .find(button => button.text().trim() === 'Fokusmodus')
+    const expectNoFocusMode = (wrapper) => {
+        expect(wrapper.find('dialog').exists()).toBe(false)
+        expect(wrapper.find('.database-focus-dialog').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Fokusmodus')
+    }
 
-    it('opens the Raspberry Pi lab from its overview and keeps the teacher lesson when leaving preview or focus mode', async () => {
+    it('opens the Raspberry Pi lab from its overview and keeps the teacher lesson when leaving preview', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations', 'mailpit', 42, ['teacher'], true)
         const button = (label: string) => wrapper.findAll('button').find(item => item.text().trim() === label)!
         const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
@@ -2016,13 +2019,8 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
         expect(lab().get('h2').text()).toBe(teacherLesson)
 
-        await focusModeEntry(wrapper)!.trigger('click')
-        await vi.waitFor(() => expect(wrapper.get('dialog[open] h2').text()).toBe(teacherLesson))
-        expect(wrapper.get('dialog[open]').attributes('aria-labelledby')).toBe('raspberry-pi-lab-title')
-        await button('Fokusmodus beenden').trigger('click')
-        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(false))
+        expectNoFocusMode(wrapper)
         expect(lab().get('h2').text()).toBe(teacherLesson)
-        expect(document.activeElement).toBe(focusModeEntry(wrapper)!.element)
 
         await wrapper.get('.explanations__back').trigger('click')
         await flushPromises()
@@ -2153,7 +2151,7 @@ describe('Teaching tools navigation', () => {
 
         await wrapper.findAll('button').find(button => button.text() === 'Vorschau')!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Projekt Blink'))
-        expect(focusModeEntry(wrapper)).toBeUndefined()
+        expectNoFocusMode(wrapper)
         const preview = wrapper.get('[role="dialog"] article')
         expect(preview.get('h2').text()).toBe('Ziel')
         await preview.get('button[aria-label="Seite 4: Farbcode"]').trigger('click')
@@ -2237,32 +2235,65 @@ describe('Teaching tools navigation', () => {
         expect(status()).toMatch(/getrennt|offen/)
     })
 
-    it('keeps the Projekt Blink page when opening and leaving focus mode', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/projekt-blink', 'mailpit', 42, ['teacher'], true)
+    it('opens Projekt Blink with legacy focus=1 in the normal view and keeps page, query and hash during navigation and preview', async () => {
+        const path = '/admin/teaching-tools/explanations/projekt-blink'
+        const startUrl = `${path}?seite=widerstaende&ansicht=test&focus=1#projekt`
+        const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
         const blink = () => wrapper.get('article.blink-explanation')
         const pageButton = (label: string) => blink().get(`button[aria-label="${label}"]`)
-        await vi.waitFor(() => expect(blink().get('h2').text()).toBe('Ziel'))
-        await pageButton('Seite 3: Widerstände').trigger('click')
-        await flushPromises()
+        await vi.waitFor(() => expect(blink().get('h2').text()).toBe('Widerstände'))
 
-        const entry = focusModeEntry(wrapper)!
-        await entry.trigger('click')
-        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(true))
-        const dialog = wrapper.get('dialog[open]')
-        expect(router.currentRoute.value.query.focus).toBe('1')
-        expect(dialog.get(`#${dialog.attributes('aria-labelledby')}`).text()).toBe('Projekt Blink')
-        expect(dialog.get('h2').text()).toBe('Widerstände')
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+        expect(router.currentRoute.value.query).toEqual({ seite: 'widerstaende', ansicht: 'test', focus: '1' })
+        expect(router.currentRoute.value.hash).toBe('#projekt')
+        expect(wrapper.findAll('article.blink-explanation')).toHaveLength(1)
+        expectNoFocusMode(wrapper)
 
         await pageButton('Seite 6: Physik & Berechnung').trigger('click')
         await flushPromises()
-        expect(dialog.get('h2').text()).toBe('Physik & Berechnung')
-        expect(router.currentRoute.value.query).toMatchObject({ seite: 'physik', focus: '1' })
-        const exit = dialog.findAll('button').find(button => button.text().trim() === 'Fokusmodus beenden')!
-        await exit.trigger('click')
-        await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(false))
-        expect(router.currentRoute.value.query.focus).toBeUndefined()
         expect(blink().get('h2').text()).toBe('Physik & Berechnung')
-        expect(document.activeElement).toBe(entry.element)
+        expect(router.currentRoute.value.query).toEqual({ seite: 'physik', ansicht: 'test', focus: '1' })
+        expect(router.currentRoute.value.hash).toBe('#projekt')
+        expectNoFocusMode(wrapper)
+
+        await wrapper.findAll('.explanation-tools button').find(button => button.text().trim() === 'Vorschau')!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Projekt Blink'))
+        expect(wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG')
+        expect(router.currentRoute.value.query).toMatchObject({ seite: 'physik', ansicht: 'test', focus: '1', preview: '1' })
+        expect(wrapper.findAll('article.blink-explanation')).toHaveLength(1)
+        expect(wrapper.find('[role="dialog"] article.blink-explanation').exists()).toBe(true)
+        expectNoFocusMode(wrapper)
+
+        await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
+        expect(router.currentRoute.value.query).toEqual({ seite: 'physik', ansicht: 'test', focus: '1' })
+        expect(router.currentRoute.value.hash).toBe('#projekt')
+        await vi.waitFor(() => expect(blink().get('h2').text()).toBe('Physik & Berechnung'))
+        expectNoFocusMode(wrapper)
+    })
+
+    it('opens Button & LED with legacy focus=1 in the normal view without a focus dialog and keeps its page and query', async () => {
+        const path = '/admin/teaching-tools/explanations/button-led'
+        const startUrl = `${path}?seite=material&focus=1&quelle=kurs#taster`
+        const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
+        const lesson = () => wrapper.get('article.button-led-explanation')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Das brauchst du'))
+
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+        expect(lesson().get('img').attributes('src')).toContain('button-led-material.png')
+        expectNoFocusMode(wrapper)
+
+        await lesson().get('.button-led-page-nav').findAll('button')
+            .find(button => button.text().includes('Taster verstehen'))!.trigger('click')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Taster verstehen'))
+        expect(router.currentRoute.value.query).toEqual({ seite: 'taster', focus: '1', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#taster')
+        expectNoFocusMode(wrapper)
+
+        router.back()
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Das brauchst du'))
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+        expectNoFocusMode(wrapper)
     })
 
     it('shows one Thonny installation step at a time and returns to the last step from MicroPython', async () => {
@@ -2487,44 +2518,33 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(boardHeading()).toBe('Schritt 3 von 3: Standardansicht einschalten'))
     })
 
-    it('keeps Raspberry focus mode, student preview and teacher URL positions separate and restores them', async () => {
+    it('keeps Raspberry student preview and teacher URL positions separate and restores them', async () => {
         const labPath = '/admin/teaching-tools/explanations/raspberry-pi'
         const { wrapper, router } = await renderTools(`${labPath}?quelle=kurs&chapter=ausprobieren&step=eingebaute-led#labor`, 'mailpit', 42, ['teacher'], true)
         const query = () => router.currentRoute.value.query
-        const button = (label: string) => wrapper.findAll('button').find(item => item.text().trim() === label)!
-        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text()).toBe('Die eingebaute LED steuern'))
+        const lab = () => wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"]')
+        await vi.waitFor(() => expect(lab().get('h2').text()).toBe('Die eingebaute LED steuern'))
+        expectNoFocusMode(wrapper)
 
-        await focusModeEntry(wrapper)!.trigger('click')
-        await vi.waitFor(() => expect(query().focus).toBe('1'))
-        await vi.waitFor(() => expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
+        await lab().get('[aria-label="Lernteile"]').findAll('button')[0].trigger('click')
+        await vi.waitFor(() => expect(query()).toMatchObject({ quelle: 'kurs', chapter: 'start' }))
 
-        const focusDialog = () => wrapper.get('dialog[open]')
-        await focusDialog().get('[aria-label="Lernteile"]').findAll('button')[0].trigger('click')
-        await vi.waitFor(() => expect(query()).toMatchObject({ focus: '1', chapter: 'start' }))
-
-        await focusDialog().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
+        await lab().get('[aria-label="Lernschritte"]').findAll('button')[1].trigger('click')
         await vi.waitFor(() => expect(query()).toMatchObject({
-            focus: '1', quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'herunterladen',
+            quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'herunterladen',
         }))
         expect(router.currentRoute.value.hash).toBe('#labor')
 
-        await focusDialog().get('.lesson-actions .primary').trigger('click')
+        await lab().get('.lesson-actions .primary').trigger('click')
         await vi.waitFor(() => expect(query().page).toBe('installieren'))
-        expect(query().focus).toBe('1')
-        expect(focusDialog().get('h2').text()).toBe('Thonny installieren')
-        expect(focusDialog().get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
+        expect(lab().get('h2').text()).toBe('Thonny installieren')
+        expect(lab().get('.board-toolbar h3').text()).toBe('Schritt 2 von 3: Installieren und öffnen')
         expect(wrapper.findAll('article[aria-labelledby="raspberry-pi-lab-title"]')).toHaveLength(1)
-
-        await button('Fokusmodus beenden').trigger('click')
-        await vi.waitFor(() => expect(query().focus).toBeUndefined())
-        expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
-        expect(document.activeElement).toBe(focusModeEntry(wrapper)!.element)
         expect(query()).toEqual({ quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren' })
         expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] .board-toolbar h3').text())
-            .toBe('Schritt 2 von 3: Installieren und öffnen')
+        expectNoFocusMode(wrapper)
 
-        await button('Vorschau').trigger('click')
+        await wrapper.findAll('.explanation-tools button').find(item => item.text().trim() === 'Vorschau')!.trigger('click')
         await vi.waitFor(() => expect(query().preview).toBe('1'))
         expect(query()).toEqual({
             quelle: 'kurs', chapter: 'start', step: 'thonny-installieren', page: 'installieren', preview: '1',
@@ -2564,6 +2584,7 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] .board-toolbar h3').text())
             .toBe('Schritt 2 von 3: Installieren und öffnen'))
         expect(router.currentRoute.value.path).toBe(labPath)
+        expectNoFocusMode(wrapper)
     })
 
     it('restores Raspberry preview from previewChapter, previewStep and previewPage on fresh mount and cleans labDestination and close', async () => {
@@ -2596,19 +2617,21 @@ describe('Teaching tools navigation', () => {
         })
         await vi.waitFor(() => expect(stale.wrapper.get('[role="dialog"] article h2').text()).toBe('Was ist ein Raspberry Pi Pico 2?'))
 
-        const both = await renderTools(
-            `${labPath}?chapter=ausprobieren&step=eingebaute-led&focus=1&preview=1&previewChapter=start&previewStep=thonny-installieren&previewPage=herunterladen&quelle=kurs#labor`,
-            'mailpit', 42, ['teacher'], true,
-        )
-        await vi.waitFor(() => expect(both.wrapper.get('[role="dialog"] article h2').text()).toBe('Thonny installieren'))
-        await both.wrapper.get('[role="dialog"] [aria-label="Erklärung schließen"]').trigger('click')
-        await vi.waitFor(() => expect(both.router.currentRoute.value.query.preview).toBeUndefined())
-        expect(both.router.currentRoute.value.query).toEqual({
+        const legacyFocusUrl = `${labPath}?chapter=ausprobieren&step=eingebaute-led&focus=1&preview=1`
+            + '&previewChapter=start&previewStep=thonny-installieren&previewPage=herunterladen&quelle=kurs#labor'
+        const withLegacyFocus = await renderTools(legacyFocusUrl, 'mailpit', 42, ['teacher'], true)
+        await vi.waitFor(() => expect(withLegacyFocus.wrapper.get('[role="dialog"] article h2').text()).toBe('Thonny installieren'))
+        expect(withLegacyFocus.router.currentRoute.value.fullPath).toBe(legacyFocusUrl)
+        expectNoFocusMode(withLegacyFocus.wrapper)
+        await withLegacyFocus.wrapper.get('[role="dialog"] [aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(withLegacyFocus.router.currentRoute.value.query.preview).toBeUndefined())
+        expect(withLegacyFocus.router.currentRoute.value.query).toEqual({
             chapter: 'ausprobieren', step: 'eingebaute-led', focus: '1', quelle: 'kurs',
         })
-        expect(both.router.currentRoute.value.hash).toBe('#labor')
-        await vi.waitFor(() => expect((both.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
-        expect(both.wrapper.get('dialog[open] h2').text()).toBe('Die eingebaute LED steuern')
+        expect(withLegacyFocus.router.currentRoute.value.hash).toBe('#labor')
+        await vi.waitFor(() => expect(withLegacyFocus.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text())
+            .toBe('Die eingebaute LED steuern'))
+        expectNoFocusMode(withLegacyFocus.wrapper)
     })
 
     it.each([
@@ -2734,149 +2757,144 @@ describe('Teaching tools navigation', () => {
         expect(pdfLink().attributes('href')).toBe(raspberryPiStartPdfUrl)
     })
 
-    it('offers the database focus mode only in the V4 lab view, not in classic, overview, workshop, student preview or invalid focus value', async () => {
+    it('offers no focus mode button or dialog in database views, Raspberry Pi lab or inline projects even with focus=1', async () => {
         const classic = await renderTools('/admin/teaching-tools/explanations/databases?focus=1', 'mailpit', 42, ['teacher'], false)
-        expect(focusModeEntry(classic.wrapper)).toBeUndefined()
-        expect((classic.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        expect(classic.wrapper.get('article[aria-labelledby="database-lab-title"]').exists()).toBe(true)
+        expectNoFocusMode(classic.wrapper)
+        expect(classic.router.currentRoute.value.query.focus).toBe('1')
 
-        const overview = await renderTools('/admin/teaching-tools/explanations/databases/overview?focus=1', 'mailpit', 42, ['teacher'], true)
-        expect(focusModeEntry(overview.wrapper)).toBeUndefined()
-        expect(overview.wrapper.find('dialog[open]').exists()).toBe(false)
+        const overviewUrl = '/admin/teaching-tools/explanations/databases/overview?focus=1'
+        const overview = await renderTools(overviewUrl, 'mailpit', 42, ['teacher'], true)
+        expect(overview.wrapper.get('[aria-label="Verfügbare Erklärungen"]').exists()).toBe(true)
+        expectNoFocusMode(overview.wrapper)
+        expect(overview.router.currentRoute.value.fullPath).toBe(overviewUrl)
 
         const workshop = await renderTools('/admin/teaching-tools/explanations/databases/workshop?focus=1', 'mailpit', 42, ['teacher'], true)
-        expect(focusModeEntry(workshop.wrapper)).toBeUndefined()
-        expect((workshop.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        await vi.waitFor(() => expect(workshop.wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
         expect(workshop.wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+        expectNoFocusMode(workshop.wrapper)
+        expect(workshop.router.currentRoute.value.query.focus).toBe('1')
 
-        const studentPreview = await renderTools('/admin/teaching-tools/explanations/databases?preview=1&focus=1', 'mailpit', 42, ['teacher'], true)
+        const studentPreviewUrl = '/admin/teaching-tools/explanations/databases?preview=1&focus=1'
+        const studentPreview = await renderTools(studentPreviewUrl, 'mailpit', 42, ['teacher'], true)
         await vi.waitFor(() => expect(studentPreview.wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG'))
-        expect(focusModeEntry(studentPreview.wrapper)).toBeUndefined()
-        expect((studentPreview.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
-        expect(studentPreview.wrapper.find('dialog[open]').exists()).toBe(false)
+        expect(studentPreview.wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('Schüleransicht')
+        expect(studentPreview.router.currentRoute.value.fullPath).toBe(studentPreviewUrl)
+        expectNoFocusMode(studentPreview.wrapper)
+        await studentPreview.wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
+        await vi.waitFor(() => expect(studentPreview.router.currentRoute.value.query.preview).toBeUndefined())
+        expect(studentPreview.router.currentRoute.value.query).toEqual({ focus: '1' })
+        expect(studentPreview.wrapper.get('article[aria-labelledby="database-lab-title"]').exists()).toBe(true)
+        expectNoFocusMode(studentPreview.wrapper)
 
         const invalidFocus = await renderTools('/admin/teaching-tools/explanations/databases?focus=0', 'mailpit', 42, ['teacher'], true)
-        expect((invalidFocus.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
+        expect(invalidFocus.wrapper.get('article[aria-labelledby="database-lab-title"]').exists()).toBe(true)
+        expectNoFocusMode(invalidFocus.wrapper)
+        expect(invalidFocus.router.currentRoute.value.query.focus).toBe('0')
 
-        const v4Lab = await renderTools('/admin/teaching-tools/explanations/databases?focus=1', 'mailpit', 42, ['teacher'], true)
-        const entry = focusModeEntry(v4Lab.wrapper)
-        expect(entry).toBeDefined()
-        expect(entry!.attributes('aria-haspopup')).toBe('dialog')
-        await vi.waitFor(() => expect((v4Lab.wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
+        const raspberry = await renderTools(
+            '/admin/teaching-tools/explanations/raspberry-pi?focus=1&chapter=start&step=thonny-installieren',
+            'mailpit', 42, ['teacher'], true,
+        )
+        await vi.waitFor(() => expect(raspberry.wrapper.get('article[aria-labelledby="raspberry-pi-lab-title"] h2').text())
+            .toBe('Thonny installieren'))
+        expectNoFocusMode(raspberry.wrapper)
+        expect(raspberry.router.currentRoute.value.query).toEqual({ focus: '1', chapter: 'start', step: 'thonny-installieren' })
     })
 
-    it('opens and closes V4 focus mode natively via focus=1 without losing lab progress or other URL state', async () => {
+    it('opens legacy focus=1 URLs in the normal V4 database lab without losing lesson state, query or hash across history and preview', async () => {
         const basePath = '/admin/teaching-tools/explanations/databases'
-        const path = `${basePath}?quelle=kurs&chapter=grundlagen&step=datenbank#labor`
-        const { wrapper, router } = await renderTools(path, 'mailpit', 42, ['teacher'], true)
-        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
-        const labElement = lab.element
-        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
-        await vi.waitFor(() => expect(lab.get('#database-lab-step').text()).toBe('Was ist eine Datenbank?'))
+        const startUrl = `${basePath}?focus=1&quelle=kurs&chapter=grundlagen&step=datenbank#labor`
+        const { wrapper, router } = await renderTools(startUrl, 'mailpit', 42, ['teacher'], true)
+        const lab = () => wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab().findAll('button').find(item => item.text().trim() === label)!
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe('Was ist eine Datenbank?'))
+
+        expect(router.currentRoute.value.fullPath).toBe(startUrl)
+        expectNoFocusMode(wrapper)
         await button('Buch 2 suchen').trigger('click')
-        expect(lab.get('.search-result').text()).toContain('Verfügbar: Nein')
+        expect(lab().get('.search-result').text()).toContain('Verfügbar: Nein')
         await button('Weiter').trigger('click')
         await vi.waitFor(() => expect(router.currentRoute.value.query.step).toBe('tabellenaufbau'))
-        await button('Datensatz').trigger('click')
-        const lessonTitle = lab.get('#database-lab-step').text()
-        expect(lab.find('tr.marked-row').exists()).toBe(true)
-
-        const entry = focusModeEntry(wrapper)!
-        await entry.trigger('click')
-        await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBe('1'))
-
-        const dialogWrapper = wrapper.get('dialog')
-        const dialogElement = dialogWrapper.element as HTMLDialogElement
-        expect(dialogElement.open).toBe(true)
-        expect(dialogElement.getAttribute('aria-labelledby')).toBe('database-lab-title')
-        expect(router.currentRoute.value.path).toBe(basePath)
-        expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(router.currentRoute.value.query).toMatchObject({
+        expect(router.currentRoute.value.query).toEqual({
             focus: '1', quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau',
         })
-        expect(dialogElement.contains(labElement)).toBe(true)
-        expect(wrapper.findAll('article[aria-labelledby="database-lab-title"]')).toHaveLength(1)
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expectNoFocusMode(wrapper)
+
+        await button('Datensatz').trigger('click')
+        const lessonTitle = lab().get('#database-lab-step').text()
+        expect(lab().find('tr.marked-row').exists()).toBe(true)
+        const tabellenaufbauUrl = router.currentRoute.value.fullPath
+
+        router.back()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(startUrl))
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe('Was ist eine Datenbank?'))
+        expectNoFocusMode(wrapper)
+
+        router.forward()
+        await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(tabellenaufbauUrl))
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe(lessonTitle))
+        expect(router.currentRoute.value.hash).toBe('#labor')
+        expectNoFocusMode(wrapper)
+
+        await wrapper.findAll('.explanation-tools button').find(item => item.text().trim() === 'Vorschau')!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] #database-lab-step').text()).toBe('Was ist eine Datenbank?'))
+        expect(wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG')
+        expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('Schüleransicht')
         expect(wrapper.findAll('#database-lab-title')).toHaveLength(1)
-        expect(new DOMWrapper(dialogElement).get('#database-lab-step').text()).toBe(lessonTitle)
-        expect(new DOMWrapper(dialogElement).find('tr.marked-row').exists()).toBe(true)
-
-        const exitButton = dialogWrapper.findAll('button').find(button => button.text().trim() === 'Fokusmodus beenden')!
-        expect(exitButton).toBeDefined()
-        expect(document.activeElement).toBe(exitButton.element)
-
-        await exitButton.trigger('click')
-        await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBeUndefined())
-        expect(dialogElement.open).toBe(false)
-        expect(dialogElement.contains(labElement)).toBe(false)
+        expect(router.currentRoute.value.query).toEqual({
+            focus: '1', quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau', preview: '1',
+        })
         expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(router.currentRoute.value.query).toEqual({ quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau' })
-        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').element).toBe(labElement)
-        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
-        expect(wrapper.get('tr.marked-row').text()).toContain('Das Rätsel am See')
-        expect(document.activeElement).toBe(entry.element)
+        expectNoFocusMode(wrapper)
 
-        await entry.trigger('click')
+        await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
         await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBe('1'))
-        expect(dialogElement.open).toBe(true)
-        // Simulate the native Escape sequence (keydown, cancel event, dialog close).
-        dialogElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-        if (dialogElement.open) dialogElement.dispatchEvent(new Event('cancel', { cancelable: true }))
-        if (dialogElement.open) dialogElement.close()
-        await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBeUndefined())
-        expect(dialogElement.open).toBe(false)
-        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').element).toBe(labElement)
-        expect(wrapper.get('#database-lab-step').text()).toBe(lessonTitle)
-        expect(document.activeElement).toBe(entry.element)
+        await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
+        expect(router.currentRoute.value.query).toEqual({
+            focus: '1', quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau',
+        })
         expect(router.currentRoute.value.hash).toBe('#labor')
-        expect(router.currentRoute.value.query).toEqual({ quelle: 'kurs', chapter: 'grundlagen', step: 'tabellenaufbau' })
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe(lessonTitle))
+        expectNoFocusMode(wrapper)
     })
 
-    it('closes focus mode without modal leftovers on overview and workshop navigation, student preview or V4 off', async () => {
+    it('keeps legacy focus=1 harmless across overview, workshop, student preview and V4 toggle without modal leftovers', async () => {
         const labPath = '/admin/teaching-tools/explanations/databases'
         const overviewPath = `${labPath}/overview`
         const lessonQuery = { chapter: 'tabellenentwurf', section: 'buecher', step: 'dezimalzahlen' }
-        const lessonUrl = `${labPath}?chapter=tabellenentwurf&section=buecher&step=dezimalzahlen`
+        const lessonUrl = `${labPath}?focus=1&chapter=tabellenentwurf&section=buecher&step=dezimalzahlen`
         const { wrapper, router } = await renderTools(lessonUrl, 'mailpit', 42, ['teacher'], true)
-        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
-        await vi.waitFor(() => expect(lab.get('#database-lab-step').text()).toBe('Einen Ersatzpreis centgenau speichern'))
-        const lessonTitle = lab.get('#database-lab-step').text()
-        expect(lab.find('a.workshop-link').exists()).toBe(false)
-
-        await focusModeEntry(wrapper)!.trigger('click')
-        await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBe('1'))
-        const firstDialogElement = wrapper.get('dialog').element as HTMLDialogElement
-        expect(firstDialogElement.open).toBe(true)
-        expect(new DOMWrapper(firstDialogElement).find('a.workshop-link').exists()).toBe(false)
-        expect(new DOMWrapper(firstDialogElement).find('a[href*="/workshop"]').exists()).toBe(false)
+        const lab = () => wrapper.get('article[aria-labelledby="database-lab-title"]')
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe('Einen Ersatzpreis centgenau speichern'))
+        const lessonTitle = lab().get('#database-lab-step').text()
+        expect(lab().find('a.workshop-link').exists()).toBe(false)
+        expect(router.currentRoute.value.fullPath).toBe(lessonUrl)
+        expectNoFocusMode(wrapper)
 
         await router.push({ path: overviewPath, query: { ...router.currentRoute.value.query } })
         await flushPromises()
-        await vi.waitFor(() => expect(firstDialogElement.open).toBe(false))
         expect(router.currentRoute.value.path).toBe(overviewPath)
-        expect(document.querySelector('dialog[open]')).toBeNull()
-        expect(wrapper.find('dialog').exists()).toBe(false)
+        expect(router.currentRoute.value.query).toEqual({ focus: '1', ...lessonQuery })
         expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+        expectNoFocusMode(wrapper)
 
         const workshopCard = wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="SQL-Werkstätte öffnen"]')
         const workshopTarget = router.resolve(workshopCard.attributes('href')!)
         expect(workshopTarget.path).toBe(`${labPath}/workshop`)
         expect(workshopTarget.query).toMatchObject(lessonQuery)
-        expect(workshopTarget.query.focus).toBeUndefined()
+        expect(workshopTarget.query.focus).toBe('1')
         expect(workshopTarget.query.preview).toBeUndefined()
         await workshopCard.trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(wrapper.get('#workshop-title').text()).toBe('SQL-Werkstatt'))
         expect(router.currentRoute.value.path).toBe(`${labPath}/workshop`)
         expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
-        expect(router.currentRoute.value.query.focus).toBeUndefined()
+        expect(router.currentRoute.value.query.focus).toBe('1')
         expect(router.currentRoute.value.query.preview).toBeUndefined()
-        expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
-        expect(document.querySelector('dialog[open]')).toBeNull()
         expect(wrapper.find('article[aria-labelledby="database-lab-title"]').exists()).toBe(false)
+        expectNoFocusMode(wrapper)
 
         await wrapper.get('a.explanations__back').trigger('click')
         await flushPromises()
@@ -2884,31 +2902,31 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Verfügbare Erklärungen"]').get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe(labPath)
-        await vi.waitFor(() => expect(wrapper.get('article[aria-labelledby="database-lab-title"] #database-lab-step').text()).toBe(lessonTitle))
-        const dialogElement = wrapper.get('dialog').element as HTMLDialogElement
-        expect(dialogElement).not.toBe(firstDialogElement)
-        expect(dialogElement.open).toBe(false)
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe(lessonTitle))
+        expect(router.currentRoute.value.query).toEqual({ focus: '1', ...lessonQuery })
+        expectNoFocusMode(wrapper)
 
-        await focusModeEntry(wrapper)!.trigger('click')
+        await wrapper.findAll('.explanation-tools button').find(item => item.text().trim() === 'Vorschau')!.trigger('click')
         await flushPromises()
-        await vi.waitFor(() => expect(router.currentRoute.value.query.focus).toBe('1'))
-        expect(dialogElement.open).toBe(true)
-        await router.push({ query: { ...router.currentRoute.value.query, preview: '1' } })
-        await flushPromises()
-        expect(dialogElement.open).toBe(false)
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('Schüleransicht'))
         expect(wrapper.get('[role="dialog"]').element.tagName).not.toBe('DIALOG')
+        expect(wrapper.findAll('#database-lab-title')).toHaveLength(1)
+        expectNoFocusMode(wrapper)
 
         await wrapper.get('[aria-label="Erklärung schließen"]').trigger('click')
         await flushPromises()
         await vi.waitFor(() => expect(router.currentRoute.value.query.preview).toBeUndefined())
-        await focusModeEntry(wrapper)!.trigger('click')
-        await flushPromises()
-        await vi.waitFor(() => expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(true))
+        expect(router.currentRoute.value.query).toEqual({ focus: '1', ...lessonQuery })
+        await vi.waitFor(() => expect(lab().get('#database-lab-step').text()).toBe(lessonTitle))
+        expectNoFocusMode(wrapper)
+
         useAdminStore().config.admin_tile_navigation_enabled = false
         await flushPromises()
-        expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
-        expect(focusModeEntry(wrapper)).toBeUndefined()
+        expect(wrapper.get('article[aria-labelledby="database-lab-title"]').exists()).toBe(true)
+        expect(lab().get('#database-lab-step').text()).toBe(lessonTitle)
         expect(router.currentRoute.value.query).toMatchObject(lessonQuery)
+        expect(router.currentRoute.value.query.focus).toBe('1')
+        expectNoFocusMode(wrapper)
     })
 
     it('navigates the database lab by stable chapter, section and step IDs with browser back and forward', async () => {
@@ -3007,7 +3025,24 @@ describe('Teaching tools navigation', () => {
         expect(pdfLink().attributes('href')).toBe(selectionHref)
 
         await lab.get('[aria-label="Lernteile"]').findAll('button')[4].trigger('click')
-        expect(pdfLink().exists()).toBe(false)
+        expect(pdfLink().text()).toBe('Beziehungen als PDF')
+        expect(pdfLink().attributes('download')).toBe('beziehungen-datenbanken.pdf')
+        const relationsHref = pdfLink().attributes('href')
+        expect(relationsHref).toBeTruthy()
+        expect(relationsHref).not.toBe(selectionHref)
+
+        await lab.get('[aria-label="Lernschritte"]').findAll('button').at(-1)!.trigger('click')
+        expect(pdfLink().attributes('href')).toBe(relationsHref)
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[5].trigger('click')
+        expect(pdfLink().text()).toBe('JOIN als PDF')
+        expect(pdfLink().attributes('download')).toBe('join-datenbanken.pdf')
+        const joinHref = pdfLink().attributes('href')
+        expect(joinHref).toBeTruthy()
+        expect(joinHref).not.toBe(relationsHref)
+
+        await lab.get('[aria-label="Lernschritte"]').findAll('button').at(-1)!.trigger('click')
+        expect(pdfLink().attributes('href')).toBe(joinHref)
 
         const standaloneRouter = createRouter({
             history: createMemoryHistory(),
@@ -3233,12 +3268,12 @@ describe('Teaching tools navigation', () => {
     })
 
     it('filters book records and projects columns with consistent SQL and results', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[3].trigger('click')
         expect(lab.get('[aria-label="Lernschritte"]').findAll('button').map(step => step.text())).toEqual([
-            '1Einführung', '2SELECT', '3FROM', '4WHERE',
+            '1Einführung', '2SELECT', '3FROM', '4WHERE', '5Suchwerte und Operatoren',
         ])
         await button('Weiter').trigger('click')
         expect(lab.get('[aria-label="SQL-Baustein"]').text()).toBe('SELECT titel, seitenanzahl')
@@ -3255,6 +3290,8 @@ describe('Teaching tools navigation', () => {
         expect(whereResult?.findAll('tbody tr')).toHaveLength(2)
         expect(lab.findAll('[aria-label="Treffer"]')).toHaveLength(2)
         expect(lab.get('[aria-label="Bedingungen kombinieren"]').text()).toContain("WHERE genre = 'Abenteuer' OR seitenanzahl <= 250")
+        expect(lab.text()).not.toContain('Nach Text, Datum oder Muster suchen')
+        expect(lab.text()).not.toContain('Operatoren und Bedingungen in WHERE')
         const controls = lab.get('[aria-label="Abfrage ausprobieren"]')
         const controlSelect = (label: string) => controls.findAll('label').find(item => item.text().startsWith(label))!.get('select')
         const pageInput = controls.findAll('label').find(item => item.text().startsWith('Seitenzahl'))!.get('input')
@@ -3285,6 +3322,37 @@ describe('Teaching tools navigation', () => {
         await pageInput.setValue('')
         expect(lab.get('[aria-label="SQL-Abfrage"]').text()).not.toContain('WHERE')
         expect(result().findAll('tbody tr')).toHaveLength(5)
+        expect(lab.get('.lesson-actions .primary').text()).toBe('Weiter')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Suchwerte und Operatoren')
+        expect(lab.get('[aria-label="Lernschritte"] button[aria-current="step"]').text()).toBe('5Suchwerte und Operatoren')
+        await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({
+            chapter: 'selektionsabfragen', step: 'suchwerte-und-operatoren',
+        }))
+        expect(router.currentRoute.value.fullPath).toContain('chapter=selektionsabfragen&step=suchwerte-und-operatoren')
+        expect(lab.find('[aria-label="Abfrage ausprobieren"]').exists()).toBe(false)
+        const searchExamples = lab.get('[aria-labelledby="where-search-examples"]').text()
+        expect(searchExamples).toContain('Text mit einfachen Anführungszeichen')
+        expect(searchExamples).toContain("WHERE genre = 'Abenteuer'")
+        expect(searchExamples).toContain('Datum im Format JJJJ-MM-TT')
+        expect(searchExamples).toContain("WHERE zugangsdatum >= '2025-11-12'")
+        expect(searchExamples).toContain('Textmuster mit LIKE')
+        expect(searchExamples).toContain("WHERE titel LIKE '%Garten%'")
+        const operatorTable = lab.findAll('table').find(table => table.get('caption').text() === 'Operatoren und Bedingungen in WHERE')!
+        expect(operatorTable.text()).toContain('BETWEEN')
+        expect(operatorTable.text()).toContain('LIKE')
+        expect(operatorTable.text()).toContain('IS NULL / IS NOT NULL')
+        expect(lab.get('.lesson-actions .primary').text()).toBe('Zu den Beziehungen')
+
+        const direct = await renderTools(
+            '/admin/teaching-tools/explanations/databases?chapter=selektionsabfragen&step=suchwerte-und-operatoren',
+        )
+        const directLab = direct.wrapper.get('article[aria-labelledby="database-lab-title"]')
+        expect(directLab.get('h2').text()).toBe('Suchwerte und Operatoren')
+        expect(directLab.get('[aria-label="Lernschritte"] button[aria-current="step"]').text()).toBe('5Suchwerte und Operatoren')
+        expect(directLab.text()).toContain('Operatoren und Bedingungen in WHERE')
+        expect(directLab.find('[aria-label="Abfrage ausprobieren"]').exists()).toBe(false)
+
         await button('Zu den Beziehungen').trigger('click')
         expect(lab.get('h2').text()).toBe('Warum zwei Tabellen?')
         const [combined, genresTable, productsTable] = lab.findAll('table')
@@ -3313,7 +3381,14 @@ describe('Teaching tools navigation', () => {
                 ['Sterne über der Stadt', '3'],
             ])
         await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Suchwerte und Operatoren')
+        expect(lab.find('[aria-label="Abfrage ausprobieren"]').exists()).toBe(false)
+        await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Passende Datensätze auswählen')
+        expect(lab.get('[aria-label="Abfrage ausprobieren"]').exists()).toBe(true)
+        expect(lab.text()).not.toContain('Operatoren und Bedingungen in WHERE')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Suchwerte und Operatoren')
         await button('Zu den Beziehungen').trigger('click')
         expect(lab.get('h2').text()).toBe('Warum zwei Tabellen?')
         await button('Weiter').trigger('click')

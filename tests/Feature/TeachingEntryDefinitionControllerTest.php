@@ -5,6 +5,9 @@ use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
+use App\Models\TeachingCourseStudentEntry;
+use App\Models\TeachingCourseWork;
 use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
@@ -467,6 +470,8 @@ function definitionAreaFor(User $user, Schoolyear $schoolyear, string $name): Te
 
 function teachingEntryFor(User $user, Schoolyear $year, TeachingEntryArea $area, array $attributes = []): TeachingEntryDefinition
 {
+    $propertiesMode = $attributes['properties_mode'] ?? 'fixed';
+
     return TeachingEntryDefinition::query()->create([
         'school_id' => $user->school_id,
         'schoolyear_id' => $year->id,
@@ -477,13 +482,34 @@ function teachingEntryFor(User $user, Schoolyear $year, TeachingEntryArea $area,
         'description' => null,
         'category' => 'Benotung',
         'has_properties' => true,
-        'properties_mode' => 'fixed',
-        'fixed_properties' => ['+', '-'],
+        'properties_mode' => $propertiesMode,
+        'fixed_properties' => in_array($propertiesMode, ['fixed', 'free'], true) ? ['+', '-'] : [],
         'has_notifications' => false,
         'notification_recipients' => [],
         'has_table_marking' => false,
         'table_marking_color' => null,
         ...$attributes,
+    ]);
+}
+
+function definitionCourseFor(User $user, Schoolyear $schoolyear, TeachingEntryArea $area, array $attributes = []): TeachingCourse
+{
+    return TeachingCourse::factory()->create([
+        'school_id' => $user->school_id,
+        'schoolyear_id' => $schoolyear->id,
+        'user_id' => $user->id,
+        'teaching_entry_area_id' => $area->id,
+        ...$attributes,
+    ]);
+}
+
+function definitionStudentEntryFor(TeachingCourse $course, User $student, string $type, ?string $grade = '+'): TeachingCourseStudentEntry
+{
+    return TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $course->id,
+        'user_id' => $student->id,
+        'type' => $type,
+        'grade' => $grade,
     ]);
 }
 
@@ -826,6 +852,192 @@ test('update and destroy reject foreign entries and destroy removes an owned ent
     $this->assertModelMissing($owned);
 });
 
+test('index marks grading definitions used by course student entries or ungraded works without n+1 queries', function () {
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+
+    $usedByEntry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'M', 'name' => 'Mitarbeit']);
+    $usedByWork = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'SA', 'name' => 'Schularbeit']);
+    $unused = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'FR', 'name' => 'Freiwillige Übung']);
+
+    definitionStudentEntryFor($course, $student, 'M');
+    TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $course->id,
+        'type' => 'SA',
+        'title' => 'Unbenotete Schularbeit',
+    ]);
+
+    $response = $this->actingAs($this->teacher, 'sanctum')
+        ->getJson('/api/admin/teaching/entry_definitions')
+        ->assertOk()
+        ->assertJsonCount(3, 'data');
+
+    $byId = collect($response->json('data'))->keyBy('id');
+    expect($byId[$usedByEntry->id]['is_in_use'])->toBeTrue()
+        ->and($byId[$usedByWork->id]['is_in_use'])->toBeTrue()
+        ->and($byId[$unused->id]['is_in_use'])->toBeFalse()
+        ->and(TeachingCourseStudentEntry::query()->where('type', 'SA')->exists())->toBeFalse();
+
+    DB::enableQueryLog();
+    $this->getJson('/api/admin/teaching/entry_definitions')->assertOk();
+    $baselineQueryCount = count(DB::getQueryLog());
+    DB::disableQueryLog();
+    DB::flushQueryLog();
+
+    foreach (['Z1', 'Z2', 'Z3'] as $code) {
+        teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => $code, 'name' => 'Typ '.$code]);
+    }
+    definitionStudentEntryFor($course, $student, 'Z1');
+    TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'type' => 'Z2']);
+
+    DB::enableQueryLog();
+    $expanded = $this->getJson('/api/admin/teaching/entry_definitions')->assertOk();
+    $expandedQueryCount = count(DB::getQueryLog());
+    DB::disableQueryLog();
+    DB::flushQueryLog();
+
+    $byId = collect($expanded->json('data'))->keyBy('id');
+    $byCode = collect($expanded->json('data'))->keyBy('short_name');
+    expect($byId[$usedByEntry->id]['is_in_use'])->toBeTrue()
+        ->and($byId[$usedByWork->id]['is_in_use'])->toBeTrue()
+        ->and($byId[$unused->id]['is_in_use'])->toBeFalse()
+        ->and($byCode['Z1']['is_in_use'])->toBeTrue()
+        ->and($byCode['Z2']['is_in_use'])->toBeTrue()
+        ->and($byCode['Z3']['is_in_use'])->toBeFalse()
+        ->and($expandedQueryCount)->toBe($baselineQueryCount);
+});
+
+test('destroy blocks used grading definitions with 409 and leaves all rows intact', function (string $source) {
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'M']);
+
+    $studentEntry = null;
+    $work = null;
+    if ($source !== 'work') {
+        $studentEntry = definitionStudentEntryFor($course, $student, 'M', $source === 'ungraded entry' ? null : '+');
+    }
+    if ($source === 'work') {
+        $work = TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'type' => 'M']);
+    }
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->getJson('/api/admin/teaching/entry_definitions')
+        ->assertOk()
+        ->assertJsonPath('data.0.is_in_use', true);
+
+    $this->deleteJson("/api/admin/teaching/entry_definitions/{$entry->id}")
+        ->assertConflict()
+        ->assertJsonPath('message', 'Diese Leistungsart wird in diesem Schuljahr bereits verwendet und kann nicht gelöscht werden.');
+
+    $this->assertModelExists($entry);
+    if ($studentEntry !== null) {
+        $this->assertModelExists($studentEntry);
+    }
+    if ($work !== null) {
+        $this->assertModelExists($work);
+    }
+})->with(['student entry', 'ungraded entry', 'work']);
+
+test('matching type outside the same area schoolyear school or teacher or outside grading does not block deletion', function (string $scenario, string $category, string $shortName) {
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $overrides = match ($scenario) {
+        'other area' => ['teaching_entry_area_id' => $this->otherArea->id],
+        'other schoolyear' => ['schoolyear_id' => Schoolyear::factory()->create(['school_id' => $this->school->id])->id],
+        'other teacher' => ['user_id' => $this->otherTeacher->id],
+        'other school' => ['school_id' => School::factory()->create()->id],
+        'same context' => [],
+        default => throw new InvalidArgumentException("Unknown scenario {$scenario}"),
+    };
+    $categoryAttributes = $category === 'Benotung' ? [] : ['has_properties' => false, 'has_notifications' => false];
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => $shortName,
+        'category' => $category,
+        ...$categoryAttributes,
+    ]);
+
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area, $overrides);
+    definitionStudentEntryFor($course, $student, $shortName);
+    TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'type' => $shortName]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->getJson('/api/admin/teaching/entry_definitions')
+        ->assertOk()
+        ->assertJsonPath('data.0.is_in_use', false);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => $shortName, 'category' => $category,
+    ]))->assertOk()->assertJsonPath('data.is_in_use', false);
+
+    $this->deleteJson("/api/admin/teaching/entry_definitions/{$entry->id}")->assertNoContent();
+    $this->assertModelMissing($entry);
+})->with([
+    'other area' => ['other area', 'Benotung', 'M'],
+    'other schoolyear' => ['other schoolyear', 'Benotung', 'M'],
+    'other teacher' => ['other teacher', 'Benotung', 'M'],
+    'other school' => ['other school', 'Benotung', 'M'],
+    'behaviour category' => ['same context', 'Verhalten', 'BV'],
+    'other category with grading type' => ['same context', 'Weitere', 'M'],
+]);
+
+test('update returns fresh is_in_use after short name area or category changes and destroy follows new state', function () {
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'type' => 'SA']);
+
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'M']);
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, ['short_name' => 'sa']))
+        ->assertOk()
+        ->assertJsonPath('data.short_name', 'SA')
+        ->assertJsonPath('data.is_in_use', true);
+    $this->deleteJson("/api/admin/teaching/entry_definitions/{$entry->id}")->assertConflict();
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->otherArea, ['short_name' => 'SA']))
+        ->assertOk()
+        ->assertJsonPath('data.teaching_entry_area_id', $this->otherArea->id)
+        ->assertJsonPath('data.is_in_use', false);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, ['short_name' => 'SA']))
+        ->assertOk()
+        ->assertJsonPath('data.is_in_use', true);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => 'SA', 'category' => 'Verhalten',
+    ]))->assertOk()
+        ->assertJsonPath('data.category', 'Verhalten')
+        ->assertJsonPath('data.is_in_use', false);
+
+    $this->deleteJson("/api/admin/teaching/entry_definitions/{$entry->id}")->assertNoContent();
+    $this->assertModelMissing($entry);
+});
+
+test('store returns is_in_use while calculation settings resource responses omit it', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area))
+        ->assertCreated()
+        ->assertJsonPath('data.is_in_use', false)
+        ->json('data.id');
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}/calculation-settings", [
+        'property_evaluations' => [['property' => '+', 'evaluation' => 1]],
+    ])->assertOk()
+        ->assertJsonPath('data.short_name', 'A')
+        ->assertJsonMissingPath('data.is_in_use');
+});
+
+test('destroy checks ownership before blocking a used definition', function () {
+    $foreign = teachingEntryFor($this->otherTeacher, $this->schoolyear, $this->foreignArea, ['short_name' => 'F']);
+    $foreignCourse = definitionCourseFor($this->otherTeacher, $this->schoolyear, $this->foreignArea);
+    TeachingCourseWork::factory()->create(['teaching_course_id' => $foreignCourse->id, 'type' => 'F']);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->deleteJson("/api/admin/teaching/entry_definitions/{$foreign->id}")
+        ->assertForbidden();
+
+    $this->assertModelExists($foreign);
+});
+
 test('calculation settings save explicit property evaluations without changing the entry definition', function () {
     $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['fixed_properties' => ['+', '-', '0', 'X']]);
     $evaluations = [
@@ -1004,21 +1216,185 @@ test('free entry property suggestions persist and do not restrict individual map
         ->assertJsonPath('data.property_evaluations', $mappings);
 });
 
-test('special properties default to all codes and persist explicit selections', function () {
+test('special properties always expose all codes for grading while legacy selections are validated only', function () {
     $this->actingAs($this->teacher, 'sanctum');
     $payload = validEntryPayload($this->area);
     $id = $this->postJson('/api/admin/teaching/entry_definitions', $payload)->assertCreated()
         ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])->json('data.id');
+    $entry = TeachingEntryDefinition::query()->findOrFail($id);
+    expect($entry->getRawOriginal('enabled_special_properties'))->toBeNull();
+
+    $legacyId = $this->postJson('/api/admin/teaching/entry_definitions', [
+        ...$payload, 'short_name' => 'B', 'enabled_special_properties' => ['F'],
+    ])->assertCreated()->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])->json('data.id');
+    expect(TeachingEntryDefinition::query()->findOrFail($legacyId)->getRawOriginal('enabled_special_properties'))->toBeNull();
+    $this->postJson('/api/admin/teaching/entry_definitions', [
+        ...$payload, 'short_name' => 'C', 'enabled_special_properties' => ['X'],
+    ])->assertUnprocessable()->assertJsonValidationErrors('enabled_special_properties.0');
+
+    $entry->update(['enabled_special_properties' => ['F']]);
     $this->putJson("/api/admin/teaching/entry_definitions/{$id}", [...$payload, 'enabled_special_properties' => ['F']])
-        ->assertOk()->assertJsonPath('data.enabled_special_properties', ['F']);
+        ->assertOk()->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F']);
     $this->putJson("/api/admin/teaching/entry_definitions/{$id}", $payload)
-        ->assertOk()->assertJsonPath('data.enabled_special_properties', ['F']);
+        ->assertOk()->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F']);
     $this->putJson("/api/admin/teaching/entry_definitions/{$id}", [...$payload, 'enabled_special_properties' => []])
-        ->assertOk()->assertJsonPath('data.enabled_special_properties', []);
+        ->assertOk()->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F']);
+    expect($entry->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["F"]');
+
     foreach ([['X'], ['F', 'F']] as $invalid) {
         $this->putJson("/api/admin/teaching/entry_definitions/{$id}", [...$payload, 'enabled_special_properties' => $invalid])
             ->assertUnprocessable()->assertJsonValidationErrors('enabled_special_properties.0');
     }
+    expect($entry->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["F"]');
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'category' => 'Weitere', 'has_notifications' => false, 'enabled_special_properties' => ['VL'],
+    ]))->assertOk()->assertJsonPath('data.enabled_special_properties', ['VL']);
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'category' => 'Weitere', 'has_notifications' => false,
+    ]))->assertOk()->assertJsonPath('data.enabled_special_properties', ['VL']);
+    expect($entry->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["VL"]');
+});
+
+test('grading index and update keep all special mappings and domain settings despite historical lists and category switch', function () {
+    $part = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ]);
+    $mappings = [
+        ['property' => 'NA', 'evaluation' => 2],
+        ['property' => 'VL', 'evaluation' => 'ignored'],
+        ['property' => 'F', 'evaluation' => -1],
+        ['property' => '+', 'evaluation' => 1],
+    ];
+    $specialMappings = array_slice($mappings, 0, 3);
+    $disabled = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'M1',
+        'enabled_special_properties' => [],
+        'property_evaluations' => $mappings,
+        'teaching_entry_grading_part_id' => $part->id,
+    ]);
+    $partial = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'M2',
+        'properties_mode' => 'free',
+        'enabled_special_properties' => ['F'],
+        'property_evaluations' => $specialMappings,
+    ]);
+    $standard = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'SG',
+        'fixed_properties' => ['1', '2', '3', '4', '5'],
+        'enabled_special_properties' => ['F'],
+        'standard_grade_occurrences' => ['mode' => 'fixed', 'count' => 2],
+    ]);
+    $behaviour = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'BV',
+        'category' => 'Verhalten',
+        'has_properties' => false,
+        'properties_mode' => 'free',
+        'fixed_properties' => [],
+        'enabled_special_properties' => ['VL'],
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $index = $this->getJson('/api/admin/teaching/entry_definitions')->assertOk();
+    $byId = collect($index->json('data'))->keyBy('id');
+    expect($byId[$disabled->id]['enabled_special_properties'])->toBe(['NA', 'VL', 'F'])
+        ->and($byId[$disabled->id]['property_evaluations'])->toBe($mappings)
+        ->and($byId[$partial->id]['enabled_special_properties'])->toBe(['NA', 'VL', 'F'])
+        ->and($byId[$partial->id]['property_evaluations'])->toBe($specialMappings)
+        ->and($byId[$standard->id]['enabled_special_properties'])->toBe(['NA', 'VL', 'F'])
+        ->and($byId[$behaviour->id]['enabled_special_properties'])->toBe(['VL']);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$disabled->id}", validEntryPayload($this->area, [
+        'short_name' => 'M1',
+        'enabled_special_properties' => ['F'],
+        'property_evaluations' => $mappings,
+    ]))->assertOk()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.property_evaluations', $mappings)
+        ->assertJsonPath('data.teaching_entry_grading_part_id', $part->id);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$partial->id}", validEntryPayload($this->area, [
+        'short_name' => 'M2',
+        'properties_mode' => 'free',
+        'enabled_special_properties' => [],
+    ]))->assertOk()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.property_evaluations', $specialMappings);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$standard->id}", validEntryPayload($this->area, [
+        'short_name' => 'SG',
+        'fixed_properties' => ['1', '2', '3', '4', '5'],
+        'enabled_special_properties' => ['VL'],
+        'standard_grade_occurrences' => ['mode' => 'fixed', 'count' => 3],
+    ]))->assertOk()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.standard_grade_occurrences.count', 3);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$behaviour->id}", validEntryPayload($this->area, [
+        'short_name' => 'BV',
+        'category' => 'Benotung',
+        'properties_mode' => 'free',
+        'fixed_properties' => [],
+        'enabled_special_properties' => ['F'],
+        'property_evaluations' => $specialMappings,
+    ]))->assertOk()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.property_evaluations', $specialMappings);
+
+    expect($disabled->fresh()->getRawOriginal('enabled_special_properties'))->toBe('[]')
+        ->and($partial->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["F"]')
+        ->and($standard->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["F"]')
+        ->and($disabled->fresh()->teaching_entry_grading_part_id)->toBe($part->id)
+        ->and($standard->fresh()->standard_grade_occurrences)->toEqual(['mode' => 'fixed', 'count' => 3]);
+});
+
+test('inline grading mappings accept all special codes against the full list and reject other invalid codes', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $specialMappings = [
+        ['property' => 'NA', 'evaluation' => 2],
+        ['property' => 'VL', 'evaluation' => -1],
+        ['property' => 'F', 'evaluation' => 'ignored'],
+    ];
+    $payload = validEntryPayload($this->area, [
+        'fixed_properties' => ['+', '-'],
+        'enabled_special_properties' => ['NA'],
+        'property_evaluations' => $specialMappings,
+    ]);
+
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.property_evaluations', $specialMappings)
+        ->json('data.id');
+
+    $updatedMappings = [
+        ['property' => 'NA', 'evaluation' => 3],
+        ['property' => 'VL', 'evaluation' => 'ignored'],
+        ['property' => 'F', 'evaluation' => 0],
+    ];
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", [
+        ...$payload, 'enabled_special_properties' => [], 'property_evaluations' => $updatedMappings,
+    ])->assertOk()
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.property_evaluations', $updatedMappings);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", [
+        ...$payload, 'property_evaluations' => [['property' => 'NB', 'evaluation' => 1]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('property_evaluations.0.property');
+    $this->postJson('/api/admin/teaching/entry_definitions', [
+        ...$payload, 'short_name' => 'D', 'property_evaluations' => [['property' => 'NA', 'evaluation' => 'positive']],
+    ])->assertUnprocessable()->assertJsonValidationErrors('property_evaluations.0.evaluation');
+
+    $plusEntry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'P', 'properties_mode' => 'plus', 'fixed_properties' => [], 'enabled_special_properties' => ['F'],
+    ]);
+    $this->putJson("/api/admin/teaching/entry_definitions/{$plusEntry->id}/calculation-settings", [
+        'property_evaluations' => $specialMappings,
+    ])->assertOk()->assertJsonPath('data.property_evaluations', $specialMappings);
+    $this->putJson("/api/admin/teaching/entry_definitions/{$plusEntry->id}/calculation-settings", [
+        'property_evaluations' => [['property' => 'NA+', 'evaluation' => 1]],
+    ])->assertUnprocessable()->assertJsonValidationErrors('property_evaluations.0.property');
 });
 
 test('free grading saves two independent threshold sets and maps boundary totals', function (string $mode) {
@@ -1128,17 +1504,42 @@ test('existing maximum plus permission exposes standard percentage default witho
 });
 
 test('special properties use explicit evaluations without numeric defaults in every mode', function (string $mode, array $properties) {
-    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['properties_mode' => $mode, 'fixed_properties' => $properties]);
-    expect($entry->resolvePropertyEvaluation('NA'))->toBeNull();
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'properties_mode' => $mode, 'fixed_properties' => $properties, 'enabled_special_properties' => [],
+    ]);
+    expect($entry->enabled_special_properties)->toBe(['NA', 'VL', 'F'])
+        ->and($entry->resolvePropertyEvaluation('NA'))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('VL'))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('F'))->toBeNull();
+
     $this->actingAs($this->teacher, 'sanctum')->putJson("/api/admin/teaching/entry_definitions/{$entry->id}/calculation-settings", [
-        'property_evaluations' => [['property' => 'NA', 'evaluation' => 'ignored']],
+        'property_evaluations' => [
+            ['property' => 'NA', 'evaluation' => 'ignored'],
+            ['property' => 'VL', 'evaluation' => 0],
+            ['property' => 'F', 'evaluation' => 1],
+        ],
     ])->assertOk();
     expect($entry->fresh()->resolvePropertyEvaluation('NA'))->toBe('ignored');
-    $entry->update(['enabled_special_properties' => []]);
-    expect($entry->fresh()->resolvePropertyEvaluation('NA'))->toBeNull();
+
+    $entry->update(['enabled_special_properties' => ['VL']]);
+    $fresh = $entry->fresh();
+    expect($fresh->getRawOriginal('enabled_special_properties'))->toBe('["VL"]')
+        ->and($fresh->enabled_special_properties)->toBe(['NA', 'VL', 'F'])
+        ->and($fresh->resolvePropertyEvaluation('NA'))->toBe('ignored')
+        ->and($fresh->resolvePropertyEvaluation('VL'))->toBe(0)
+        ->and($fresh->resolvePropertyEvaluation('F'))->toBe(1);
+
     $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}/calculation-settings", [
-        'property_evaluations' => [['property' => 'NA', 'evaluation' => 5]],
-    ])->assertUnprocessable()->assertJsonValidationErrors('property_evaluations.0.property');
+        'property_evaluations' => [
+            ['property' => 'NA', 'evaluation' => 5],
+            ['property' => 'VL', 'evaluation' => 'ignored'],
+            ['property' => 'F', 'evaluation' => -2],
+        ],
+    ])->assertOk();
+    expect($entry->fresh()->resolvePropertyEvaluation('NA'))->toBe(5)
+        ->and($entry->fresh()->resolvePropertyEvaluation('VL'))->toBe('ignored')
+        ->and($entry->fresh()->resolvePropertyEvaluation('F'))->toBe(-2)
+        ->and($entry->fresh()->getRawOriginal('enabled_special_properties'))->toBe('["VL"]');
 })->with([['free', []], ['plus', []], ['plus_minus', []], ['fixed', ['1', '2', '3', '4', '5']]]);
 
 test('plus entries persist maximum-plus permission independently and reset it when changing type', function () {
@@ -1452,4 +1853,923 @@ test('standard grades resolve only exact grade strings automatically', function 
 })->with([
     ['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5],
     ['0', null], ['6', null], ['1.0', null], ['01', null], ['+', null], ['F', null],
+]);
+
+test('legacy plus minus and plus definitions expose null sign_scale and keep historical resolution', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $payload = validEntryPayload($this->area, ['properties_mode' => 'plus_minus', 'fixed_properties' => []]);
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.sign_scale', null)
+        ->assertJsonPath('data.fixed_properties', [])
+        ->json('data.id');
+
+    $entry = TeachingEntryDefinition::findOrFail($id);
+    expect($entry->signScale())->toBeNull()
+        ->and($entry->signValue('+'))->toBe(1)
+        ->and($entry->signValue('-'))->toBe(-1)
+        ->and($entry->signValue(' ++ '))->toBe(2)
+        ->and($entry->signValue('---'))->toBe(-3)
+        ->and($entry->signValue('−−'))->toBe(-2)
+        ->and($entry->signValue('0'))->toBe(0)
+        ->and($entry->signValue('~'))->toBe(0.5)
+        ->and($entry->signValue('+-'))->toBeNull()
+        ->and($entry->signValue('Gut'))->toBeNull()
+        ->and($entry->signValue(null))->toBeNull()
+        ->and($entry->signValue(''))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('++'))->toBe(2)
+        ->and($entry->resolvePropertyEvaluation('0'))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('~'))->toBeNull();
+
+    $plus = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'P', 'properties_mode' => 'plus', 'fixed_properties' => []]);
+    expect($plus->signScale())->toBeNull()
+        ->and($plus->resolvePropertyEvaluation('++'))->toBe(2)
+        ->and($plus->resolvePropertyEvaluation('-'))->toBeNull()
+        ->and($plus->resolvePropertyEvaluation('0'))->toBeNull();
+    $this->getJson('/api/admin/teaching/entry_definitions')->assertOk();
+});
+
+test('store configures fixed plus_minus scale with sorted anchors and intermediate steps in property_evaluations', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $scale = [
+        ['property' => '  halb  ', 'evaluation' => 0.5],
+        ['property' => 'viertel', 'evaluation' => '0.25'],
+        ['property' => '0', 'evaluation' => 0],
+        ['property' => '~', 'evaluation' => 0.5],
+    ];
+    $expectedScale = [
+        ['property' => 'halb', 'evaluation' => 0.5],
+        ['property' => 'viertel', 'evaluation' => 0.25],
+        ['property' => '0', 'evaluation' => 0],
+        ['property' => '~', 'evaluation' => 0.5],
+    ];
+
+    $response = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => [],
+        'sign_scale' => $scale,
+    ]))->assertCreated()
+        ->assertJsonPath('data.properties_mode', 'plus_minus')
+        ->assertJsonPath('data.calculation_mode', 'plus_minus')
+        ->assertJsonPath('data.enabled_special_properties', ['NA', 'VL', 'F'])
+        ->assertJsonPath('data.fixed_properties', ['+', '-', '0', 'halb', 'viertel', '~']);
+
+    expect($response->json('data.sign_scale'))->toEqual($expectedScale);
+
+    $entry = TeachingEntryDefinition::findOrFail($response->json('data.id'));
+    expect($entry->signScale())->toEqual($expectedScale)
+        ->and($entry->property_evaluations)->toEqual($expectedScale)
+        ->and($entry->signValue('+'))->toBe(1)
+        ->and($entry->signValue('-'))->toBe(-1)
+        ->and($entry->signValue('−'))->toBe(-1)
+        ->and($entry->signValue('halb'))->toBe(0.5)
+        ->and($entry->signValue('viertel'))->toBe(0.25)
+        ->and($entry->signValue('0'))->toBe(0)
+        ->and($entry->signValue('~'))->toBe(0.5)
+        ->and($entry->signValue('++'))->toBe(2)
+        ->and($entry->signValue('--'))->toBe(-2)
+        ->and($entry->signValue('−−'))->toBe(-2)
+        ->and($entry->signValue('unbekannt'))->toBeNull();
+
+    foreach (['+', '-', 'halb', 'viertel', '0', '~', '++', '--', '−−', 'unbekannt'] as $code) {
+        expect($entry->resolvePropertyEvaluation($code))->toBe($entry->signValue($code));
+    }
+});
+
+test('empty sign_scale configures anchors-only fixed selection distinct from legacy mode', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => [],
+        'sign_scale' => [],
+    ]))->assertCreated()
+        ->assertJsonPath('data.sign_scale', [])
+        ->assertJsonPath('data.fixed_properties', ['+', '-'])
+        ->json('data.id');
+
+    $entry = TeachingEntryDefinition::findOrFail($id);
+    expect($entry->signScale())->toBe([])
+        ->and($entry->signValue('++'))->toBe(2)
+        ->and($entry->resolvePropertyEvaluation('++'))->toBe(2)
+        ->and($entry->resolvePropertyEvaluation('0'))->toBe(0)
+        ->and($entry->resolvePropertyEvaluation('custom'))->toBeNull();
+});
+
+test('PUT without sign_scale preserves configured scale and PUT with sign_scale changes only list mappings', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'A',
+        'properties_mode' => 'plus_minus',
+        'fixed_properties' => [],
+    ]);
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_definitions/{$entry->id}";
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}/calculation-settings", [
+        'property_evaluations' => [
+            ['property' => 'NA', 'evaluation' => 'ignored'],
+            ['property' => 'VL', 'evaluation' => 2],
+            ['property' => '--', 'evaluation' => -2],
+        ],
+    ])->assertOk();
+
+    $scale = [['property' => 'X', 'evaluation' => 0.3]];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'sign_scale' => $scale,
+    ]))->assertOk()
+        ->assertJsonPath('data.fixed_properties', ['+', '-', 'X']);
+
+    $fresh = $entry->fresh();
+    expect($fresh->signScale())->toBe($scale)
+        ->and($fresh->resolvePropertyEvaluation('NA'))->toBe('ignored')
+        ->and($fresh->resolvePropertyEvaluation('VL'))->toBe(2)
+        ->and($fresh->resolvePropertyEvaluation('--'))->toBe(-2)
+        ->and(collect($fresh->property_evaluations)->pluck('property')->all())->toContain('NA', 'VL', '--', 'X');
+
+    $withoutScale = validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'name' => 'Neuer Name',
+    ]);
+    unset($withoutScale['sign_scale']);
+    $this->putJson($url, $withoutScale)->assertOk()
+        ->assertJsonPath('data.name', 'Neuer Name')
+        ->assertJsonPath('data.fixed_properties', ['+', '-', 'X']);
+    expect($entry->fresh()->signScale())->toBe($scale);
+
+    $nextScale = [['property' => 'Y', 'evaluation' => 0.4]];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'sign_scale' => $nextScale,
+    ]))->assertOk()
+        ->assertJsonPath('data.fixed_properties', ['+', '-', 'Y']);
+
+    $fresh = $entry->fresh();
+    expect($fresh->signScale())->toBe($nextScale)
+        ->and(collect($fresh->property_evaluations)->pluck('property')->all())->not->toContain('X')
+        ->and(collect($fresh->property_evaluations)->pluck('property')->all())->toContain('NA', 'VL', 'Y')
+        ->and($fresh->signValue('Y'))->toBe(0.4);
+});
+
+test('sign_scale is rejected outside Benotung plus_minus on store and update', function (string $category, string $mode, mixed $signScale) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $payload = validEntryPayload($this->area, [
+        'category' => $category,
+        'properties_mode' => $mode,
+        'maximum_points' => $mode === 'points' ? 10 : null,
+        'sign_scale' => $signScale,
+    ]);
+    $this->postJson('/api/admin/teaching/entry_definitions', $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'S']);
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    expect($entry->fresh()->properties_mode)->toBe('fixed');
+})->with([
+    'plus empty' => ['Benotung', 'plus', []],
+    'plus items' => ['Benotung', 'plus', [['property' => 'x', 'evaluation' => 0.5]]],
+    'fixed' => ['Benotung', 'fixed', []],
+    'free' => ['Benotung', 'free', []],
+    'points' => ['Benotung', 'points', []],
+    'Verhalten' => ['Verhalten', 'plus_minus', []],
+    'Weitere' => ['Weitere', 'plus_minus', [['property' => 'x', 'evaluation' => 0.5]]],
+]);
+
+test('sign_scale rejects reserved duplicate malformed or imprecise values with 422', function (mixed $signScale, string $errorKey) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+
+    $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'properties_mode' => 'plus_minus', 'fixed_properties' => [], 'sign_scale' => $signScale,
+    ]))->assertUnprocessable()->assertJsonValidationErrors($errorKey);
+
+    $before = $entry->fresh()->getAttributes();
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'sign_scale' => $signScale,
+    ]))->assertUnprocessable()->assertJsonValidationErrors($errorKey);
+    expect($entry->fresh()->getAttributes())->toBe($before);
+})->with([
+    'reserved NA' => [[['property' => 'NA', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'reserved VL' => [[['property' => 'VL', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'reserved F' => [[['property' => 'F', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'reserved lowercase na' => [[['property' => 'na', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'reserved plus' => [[['property' => '+', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'reserved minus' => [[['property' => '-', 'evaluation' => -0.2]], 'sign_scale.0.property'],
+    'reserved unicode minus' => [[['property' => '−', 'evaluation' => -0.2]], 'sign_scale.0.property'],
+    'reserved padded unicode minus' => [[['property' => ' − ', 'evaluation' => -0.2]], 'sign_scale.0.property'],
+    'duplicate trimmed later index' => [[['property' => ' X ', 'evaluation' => 0.2], ['property' => 'X', 'evaluation' => 0.3]], 'sign_scale.1.property'],
+    'duplicate case insensitive' => [[['property' => 'a', 'evaluation' => 0.2], ['property' => 'A', 'evaluation' => 0.3]], 'sign_scale.1.property'],
+    'duplicate double plus' => [[['property' => '++', 'evaluation' => 2], ['property' => '++', 'evaluation' => 1.5]], 'sign_scale.1.property'],
+    'duplicate unicode double minus' => [[['property' => '−−', 'evaluation' => -2], ['property' => '−−', 'evaluation' => -1]], 'sign_scale.1.property'],
+    'blank code' => [[['property' => '   ', 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'too long code' => [[['property' => str_repeat('ä', 51), 'evaluation' => 0.2]], 'sign_scale.0.property'],
+    'missing property' => [[['evaluation' => 0.2]], 'sign_scale.0.property'],
+    'value above 2' => [[['property' => 'x', 'evaluation' => 2.5]], 'sign_scale.0.evaluation'],
+    'value below -2' => [[['property' => 'x', 'evaluation' => -2.5]], 'sign_scale.0.evaluation'],
+    'value just above 2 string' => [[['property' => 'x', 'evaluation' => '2,000001']], 'sign_scale.0.evaluation'],
+    'value just below -2 string' => [[['property' => 'x', 'evaluation' => '-2,000001']], 'sign_scale.0.evaluation'],
+    'seven decimals' => [[['property' => 'x', 'evaluation' => 1.1234567]], 'sign_scale.0.evaluation'],
+    'seven decimals string' => [[['property' => 'x', 'evaluation' => '-1.1234567']], 'sign_scale.0.evaluation'],
+    'infinite' => [[['property' => 'x', 'evaluation' => '1e999']], 'sign_scale.0.evaluation'],
+    'boolean' => [[['property' => 'x', 'evaluation' => true]], 'sign_scale.0.evaluation'],
+    'text number' => [[['property' => 'x', 'evaluation' => 'abc']], 'sign_scale.0.evaluation'],
+    'null value' => [[['property' => 'x', 'evaluation' => null]], 'sign_scale.0.evaluation'],
+    'array value' => [[['property' => 'x', 'evaluation' => [0.2]]], 'sign_scale.0.evaluation'],
+    'missing value' => [[['property' => 'x']], 'sign_scale.0.evaluation'],
+    'unexpected item key' => [[['property' => 'x', 'evaluation' => 0.2, 'weight' => 1]], 'sign_scale.0'],
+    'null scale' => [null, 'sign_scale'],
+    'non-array scale' => ['abc', 'sign_scale'],
+    'assoc scale' => [['first' => ['property' => 'x', 'evaluation' => 0.2]], 'sign_scale'],
+    'more than twenty items' => [array_map(fn (int $i): array => ['property' => 'K'.$i, 'evaluation' => 0.1], range(1, 21)), 'sign_scale'],
+]);
+
+test('sign_scale accepts inclusive -2 to 2 six-decimal values tiny decimals and twenty trimmed codes', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $scale = [
+        ['property' => ' max ', 'evaluation' => '2'],
+        ['property' => 'min', 'evaluation' => '-2'],
+        ['property' => 'upper6', 'evaluation' => '1,999999'],
+        ['property' => 'lower6', 'evaluation' => -1.999999],
+        ['property' => 'tiny', 'evaluation' => 0.000001],
+        ...array_map(fn (int $i): array => ['property' => str_pad((string) $i, 2, '0', STR_PAD_LEFT).'k', 'evaluation' => 0.1], range(1, 15)),
+    ];
+    expect(count($scale))->toBe(20);
+
+    $response = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'properties_mode' => 'plus_minus', 'fixed_properties' => [], 'sign_scale' => $scale,
+    ]))->assertCreated();
+
+    $entry = TeachingEntryDefinition::findOrFail($response->json('data.id'));
+    expect(count($entry->fixed_properties))->toBe(22)
+        ->and($entry->fixed_properties)->toContain('+', '-')
+        ->and($entry->signValue('max'))->toBe(2)
+        ->and($entry->signValue('min'))->toBe(-2)
+        ->and($entry->signValue('upper6'))->toBe(1.999999)
+        ->and($entry->signValue('lower6'))->toBe(-1.999999)
+        ->and($entry->signValue('tiny'))->toBe(0.000001);
+
+    $fiftyChars = str_repeat('a', 50);
+    $entry->update(['property_evaluations' => []]);
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus',
+        'sign_scale' => [['property' => $fiftyChars, 'evaluation' => 0.5]],
+    ]))->assertOk()->assertJsonPath('data.sign_scale.0.property', $fiftyChars);
+});
+
+test('store and update persist arbitrary sign scale codes exactly without canonicalization or migration', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = '/api/admin/teaching/entry_definitions';
+    $scale = [
+        ['property' => ' ++ ', 'evaluation' => 2],
+        ['property' => '--', 'evaluation' => -1.5],
+        ['property' => '−−', 'evaluation' => '-1,25'],
+        ['property' => '2+', 'evaluation' => 1.25],
+        ['property' => '0', 'evaluation' => -0.5],
+        ['property' => '~', 'evaluation' => 1],
+        ['property' => '+++', 'evaluation' => 1.5],
+        ['property' => 'gut +', 'evaluation' => -2],
+    ];
+    $expectedScale = [
+        ['property' => '++', 'evaluation' => 2],
+        ['property' => '--', 'evaluation' => -1.5],
+        ['property' => '−−', 'evaluation' => -1.25],
+        ['property' => '2+', 'evaluation' => 1.25],
+        ['property' => '0', 'evaluation' => -0.5],
+        ['property' => '~', 'evaluation' => 1],
+        ['property' => '+++', 'evaluation' => 1.5],
+        ['property' => 'gut +', 'evaluation' => -2],
+    ];
+    $expectedFixed = ['+', '-', ...array_column($expectedScale, 'property')];
+    sort($expectedFixed, SORT_STRING);
+
+    $id = $this->postJson($url, validEntryPayload($this->area, [
+        'properties_mode' => 'plus_minus', 'fixed_properties' => [], 'sign_scale' => $scale,
+    ]))->assertCreated()
+        ->assertJsonPath('data.fixed_properties', $expectedFixed)
+        ->json('data.id');
+
+    $entry = TeachingEntryDefinition::query()->findOrFail($id);
+    expect($entry->fixed_properties)->toBe($expectedFixed)
+        ->and($entry->property_evaluations)->toEqual($expectedScale)
+        ->and($entry->signScale())->toEqual($expectedScale)
+        ->and($entry->signValue('+'))->toBe(1)
+        ->and($entry->signValue('-'))->toBe(-1)
+        ->and($entry->signValue('−'))->toBe(-1)
+        ->and($entry->signValue('++'))->toBe(2)
+        ->and($entry->signValue('--'))->toBe(-1.5)
+        ->and($entry->signValue('−−'))->toBe(-1.25)
+        ->and($entry->signValue('2+'))->toBe(1.25)
+        ->and($entry->signValue('0'))->toBe(-0.5)
+        ->and($entry->signValue('~'))->toBe(1)
+        ->and($entry->signValue('+++'))->toBe(1.5)
+        ->and($entry->signValue('gut +'))->toBe(-2)
+        ->and($entry->signValue('---'))->toBe(-3)
+        ->and($entry->signValue('++++'))->toBe(4);
+
+    foreach (['+', '-', '−', '++', '--', '−−', '0', '~', '---'] as $code) {
+        expect($entry->resolvePropertyEvaluation($code))->toBe($entry->signValue($code));
+    }
+
+    $nextScale = [
+        ['property' => '++', 'evaluation' => -2],
+        ['property' => '2+', 'evaluation' => 2],
+        ['property' => '0', 'evaluation' => '0,75'],
+    ];
+    $expectedNextScale = [
+        ['property' => '++', 'evaluation' => -2],
+        ['property' => '2+', 'evaluation' => 2],
+        ['property' => '0', 'evaluation' => 0.75],
+    ];
+    $expectedNextFixed = ['+', '-', '0', '2+', '++'];
+    sort($expectedNextFixed, SORT_STRING);
+
+    $this->putJson("$url/$id", validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'sign_scale' => $nextScale,
+    ]))->assertOk()
+        ->assertJsonPath('data.fixed_properties', $expectedNextFixed);
+
+    $fresh = TeachingEntryDefinition::query()->findOrFail($id);
+    expect($fresh->signScale())->toEqual($expectedNextScale)
+        ->and($fresh->property_evaluations)->toEqual($expectedNextScale)
+        ->and($fresh->signValue('+'))->toBe(1)
+        ->and($fresh->signValue('-'))->toBe(-1)
+        ->and($fresh->signValue('++'))->toBe(-2)
+        ->and($fresh->signValue('2+'))->toBe(2)
+        ->and($fresh->signValue('0'))->toBe(0.75)
+        ->and($fresh->signValue('--'))->toBe(-2)
+        ->and($fresh->signValue('−−'))->toBe(-2)
+        ->and($fresh->signValue('~'))->toBe(0.5);
+});
+
+test('first-time scale configuration protects recorded historical student grades by exact code and value', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $historicalGrades = ['++', '--', '0', '~', '---'];
+    $rowIds = [];
+    foreach ($historicalGrades as $grade) {
+        $rowIds[] = definitionStudentEntryFor($course, $student, 'PM', $grade)->id;
+    }
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_definitions/{$entry->id}";
+    $blockedScales = [
+        [['property' => '++', 'evaluation' => 1.5]],
+        [['property' => '--', 'evaluation' => -1]],
+        [['property' => '0', 'evaluation' => 0.25]],
+        [['property' => '~', 'evaluation' => 0]],
+        [['property' => '---', 'evaluation' => -2]],
+    ];
+
+    foreach ($blockedScales as $attempt) {
+        $this->putJson($url, validEntryPayload($this->area, [
+            'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()
+            ->assertJsonValidationErrors('sign_scale')
+            ->assertJsonPath('errors.sign_scale.0', 'Bereits verwendete Kürzel der festen Auswahlliste können nur dann entfernt oder neu belegt werden, wenn der bisherige oder historische Wert erhalten bleibt.');
+        expect($entry->fresh()->signScale())->toBeNull();
+    }
+
+    $allowedScale = [
+        ['property' => '++', 'evaluation' => 2],
+        ['property' => '--', 'evaluation' => -2],
+        ['property' => '0', 'evaluation' => 0],
+        ['property' => '~', 'evaluation' => 0.5],
+        ['property' => '−−', 'evaluation' => -0.5],
+        ['property' => '2+', 'evaluation' => 1.75],
+        ['property' => '+++', 'evaluation' => 2],
+    ];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $allowedScale,
+    ]))->assertOk();
+
+    $fresh = $entry->fresh();
+    expect($fresh->signScale())->toEqual($allowedScale)
+        ->and($fresh->signValue('++'))->toBe(2)
+        ->and($fresh->signValue('--'))->toBe(-2)
+        ->and($fresh->signValue('−−'))->toBe(-0.5)
+        ->and($fresh->signValue('2+'))->toBe(1.75)
+        ->and($fresh->signValue('+++'))->toBe(2)
+        ->and($fresh->signValue('---'))->toBe(-3)
+        ->and($fresh->resolvePropertyEvaluation('---'))->toBe(-3)
+        ->and(TeachingCourseStudentEntry::query()->whereKey($rowIds)->orderBy('id')->pluck('grade')->all())->toBe($historicalGrades);
+});
+
+test('later scale additions reweighting and removal respect historical fallback and configured protection', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = '/api/admin/teaching/entry_definitions';
+    $id = $this->postJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'A', 'evaluation' => 0.25]],
+    ]))->assertCreated()->json('data.id');
+    $entry = TeachingEntryDefinition::query()->findOrFail($id);
+    $updateUrl = "$url/$id";
+
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $baseGrades = ['++', '0', '~'];
+    $rowIds = [];
+    foreach ($baseGrades as $grade) {
+        $rowIds[] = definitionStudentEntryFor($course, $student, 'PM', $grade)->id;
+    }
+
+    foreach ([
+        [['property' => 'A', 'evaluation' => 0.25], ['property' => '++', 'evaluation' => 1.5]],
+        [['property' => 'A', 'evaluation' => 0.25], ['property' => '0', 'evaluation' => 0.5]],
+        [['property' => 'A', 'evaluation' => 0.25], ['property' => '~', 'evaluation' => -1]],
+    ] as $attempt) {
+        $this->putJson($updateUrl, validEntryPayload($this->area, [
+            'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    }
+
+    $withOptional = [
+        ['property' => 'A', 'evaluation' => 0.25],
+        ['property' => '++', 'evaluation' => 2],
+        ['property' => '0', 'evaluation' => 0],
+        ['property' => '~', 'evaluation' => 0.5],
+        ['property' => '--', 'evaluation' => -1],
+    ];
+    $this->putJson($updateUrl, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $withOptional,
+    ]))->assertOk()->assertJsonPath('data.sign_scale', $withOptional);
+    expect($entry->fresh()->signValue('--'))->toBe(-1);
+
+    $rowIds[] = definitionStudentEntryFor($course, $student, 'PM', '--')->id;
+    $rowIds[] = definitionStudentEntryFor($course, $student, 'PM', 'A')->id;
+    $allRecordedGrades = [...$baseGrades, '--', 'A'];
+
+    foreach ([
+        'reweight configured -- to fallback -2' => [['property' => 'A', 'evaluation' => 0.25], ['property' => '++', 'evaluation' => 2], ['property' => '0', 'evaluation' => 0], ['property' => '~', 'evaluation' => 0.5], ['property' => '--', 'evaluation' => -2]],
+        'remove configured -- despite different fallback' => [['property' => 'A', 'evaluation' => 0.25], ['property' => '++', 'evaluation' => 2], ['property' => '0', 'evaluation' => 0], ['property' => '~', 'evaluation' => 0.5]],
+        'remove used custom code A without fallback' => [['property' => '++', 'evaluation' => 2], ['property' => '0', 'evaluation' => 0], ['property' => '~', 'evaluation' => 0.5], ['property' => '--', 'evaluation' => -1]],
+    ] as $attempt) {
+        $this->putJson($updateUrl, validEntryPayload($this->area, [
+            'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    }
+    expect($entry->fresh()->signScale())->toEqual($withOptional);
+
+    $remainingScale = [
+        ['property' => 'A', 'evaluation' => 0.25],
+        ['property' => '--', 'evaluation' => -1],
+    ];
+    $this->putJson($updateUrl, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $remainingScale,
+    ]))->assertOk()->assertJsonPath('data.sign_scale', $remainingScale);
+
+    $fresh = $entry->fresh();
+    expect($fresh->signScale())->toEqual($remainingScale)
+        ->and($fresh->fixed_properties)->toBe(['+', '-', '--', 'A'])
+        ->and(collect($fresh->property_evaluations)->pluck('property')->all())->toBe(['A', '--'])
+        ->and($fresh->signValue('++'))->toBe(2)
+        ->and($fresh->signValue('0'))->toBe(0)
+        ->and($fresh->signValue('~'))->toBe(0.5)
+        ->and($fresh->resolvePropertyEvaluation('++'))->toBe(2)
+        ->and($fresh->resolvePropertyEvaluation('0'))->toBe(0)
+        ->and($fresh->resolvePropertyEvaluation('~'))->toBe(0.5)
+        ->and($fresh->signValue('--'))->toBe(-1)
+        ->and($fresh->signValue('A'))->toBe(0.25)
+        ->and(TeachingCourseStudentEntry::query()->whereKey($rowIds)->orderBy('id')->pluck('grade')->all())->toBe($allRecordedGrades);
+});
+
+test('historical work grades protect first and later scale assignments by exact code and value', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'PW', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $groups = [
+        ['student_ids' => [], 'grade' => '--'],
+        ['student_ids' => [123], 'grades' => [['student_id' => 123, 'grade' => '0'], ['student_id' => 124, 'grade' => '~']]],
+    ];
+    TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $course->id, 'type' => 'PW', 'groups' => $groups,
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_definitions/{$entry->id}";
+    foreach ([
+        [['property' => '--', 'evaluation' => -1]],
+        [['property' => '0', 'evaluation' => 0.25]],
+    ] as $attempt) {
+        $this->putJson($url, validEntryPayload($this->area, [
+            'short_name' => 'PW', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    }
+    expect($entry->fresh()->signScale())->toBeNull();
+
+    $initial = [['property' => '--', 'evaluation' => -2], ['property' => '0', 'evaluation' => 0]];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PW', 'properties_mode' => 'plus_minus', 'sign_scale' => $initial,
+    ]))->assertOk();
+
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PW', 'properties_mode' => 'plus_minus',
+        'sign_scale' => [...$initial, ['property' => '~', 'evaluation' => 0]],
+    ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+
+    $allowed = [...$initial, ['property' => '~', 'evaluation' => 0.5]];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PW', 'properties_mode' => 'plus_minus', 'sign_scale' => $allowed,
+    ]))->assertOk()->assertJsonPath('data.sign_scale', $allowed);
+
+    expect($entry->fresh()->signScale())->toEqual($allowed)
+        ->and(TeachingCourseWork::query()->where('type', 'PW')->sole()->groups)->toEqual($groups);
+});
+
+test('calculation settings cannot change or delete configured scale mappings but allow other settings', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/entry_definitions/{$entry->id}";
+    $scale = [['property' => 'halb', 'evaluation' => 0.5]];
+
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'A', 'properties_mode' => 'plus_minus', 'sign_scale' => $scale,
+    ]))->assertOk();
+
+    $storedMappings = $entry->fresh()->property_evaluations;
+    foreach ([$scale, [], null] as $attempt) {
+        $this->putJson("$url/calculation-settings", ['property_evaluations' => $attempt])
+            ->assertUnprocessable()->assertJsonValidationErrors('property_evaluations');
+        expect($entry->fresh()->property_evaluations)->toBe($storedMappings);
+    }
+
+    $part = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ]);
+    $entry->update(['teaching_entry_grading_part_id' => $part->id]);
+
+    $this->putJson("$url/calculation-settings", [
+        'calculation_mode' => 'plus_minus', 'grading_part_weight' => 2, 'grading_part_assessment_mode' => 'other',
+    ])->assertOk()->assertJsonPath('data.grading_part_weight', 2)->assertJsonPath('data.sign_scale', $scale);
+
+    $this->putJson("$url/calculation-settings", ['grading_part_other_assessment_mode' => 'balance_rounding'])
+        ->assertOk()->assertJsonPath('data.grading_part_other_assessment_mode', 'balance_rounding')
+        ->assertJsonPath('data.sign_scale', $scale);
+
+    expect($entry->fresh()->property_evaluations)->toBe($storedMappings)
+        ->and($entry->fresh()->signValue('halb'))->toBe(0.5);
+});
+
+test('historical grades keep their exact meaning after configuring scale and are never rewritten', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+    ]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $historicalGrades = ['++', '---', '−', '0', '~'];
+    $rows = [];
+    foreach ($historicalGrades as $grade) {
+        $rows[] = definitionStudentEntryFor($course, $student, 'PM', $grade)->id;
+    }
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus',
+        'sign_scale' => [['property' => 'A', 'evaluation' => 0.5]],
+    ]))->assertOk();
+
+    $fresh = $entry->fresh();
+    expect($fresh->signValue('++'))->toBe(2)
+        ->and($fresh->signValue('---'))->toBe(-3)
+        ->and($fresh->signValue('−'))->toBe(-1)
+        ->and($fresh->signValue('0'))->toBe(0)
+        ->and($fresh->signValue('~'))->toBe(0.5)
+        ->and($fresh->signValue('A'))->toBe(0.5)
+        ->and($fresh->resolvePropertyEvaluation('++'))->toBe(2)
+        ->and($fresh->resolvePropertyEvaluation('0'))->toBe(0)
+        ->and($fresh->resolvePropertyEvaluation('~'))->toBe(0.5)
+        ->and(TeachingCourseStudentEntry::query()->whereKey($rows)->orderBy('id')->pluck('grade')->all())->toBe($historicalGrades);
+});
+
+test('removing or reweighting used scale codes is refused without rewriting recorded entries', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'X', 'evaluation' => 0.25], ['property' => 'Y', 'evaluation' => -0.5], ['property' => '0', 'evaluation' => 0]],
+    ]))->assertCreated()->json('data.id');
+    $entry = TeachingEntryDefinition::findOrFail($id);
+
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $usedX = definitionStudentEntryFor($course, $student, 'PM', 'X');
+    $usedZero = definitionStudentEntryFor($course, $student, 'PM', '0');
+    $url = "/api/admin/teaching/entry_definitions/{$id}";
+
+    foreach ([
+        [['property' => 'Y', 'evaluation' => -0.5], ['property' => '0', 'evaluation' => 0]],
+        [['property' => 'X', 'evaluation' => 0.5], ['property' => 'Y', 'evaluation' => -0.5], ['property' => '0', 'evaluation' => 0]],
+    ] as $attempt) {
+        $this->putJson($url, validEntryPayload($this->area, [
+            'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+        expect($entry->fresh()->signValue('X'))->toBe(0.25)
+            ->and($usedX->fresh()->grade)->toBe('X');
+    }
+
+    $allowedScale = [['property' => 'X', 'evaluation' => 0.25], ['property' => 'Z', 'evaluation' => 0.1]];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $allowedScale,
+    ]))->assertOk()->assertJsonPath('data.sign_scale', $allowedScale);
+
+    expect($entry->fresh()->signValue('Z'))->toBe(0.1)
+        ->and($entry->fresh()->signValue('Y'))->toBeNull()
+        ->and($usedX->fresh()->grade)->toBe('X')
+        ->and($usedZero->fresh()->grade)->toBe('0');
+});
+
+test('identity changes on configured scale are refused when recorded grades exist in scope', function (string $scenario) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'X', 'evaluation' => 0.25]],
+    ]))->assertCreated()->json('data.id');
+
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $studentEntry = definitionStudentEntryFor($course, $student, 'PM', $scenario === 'anchor-only grade' ? '+' : 'X');
+    $entry = TeachingEntryDefinition::findOrFail($id);
+    $before = $entry->getAttributes();
+
+    $overrides = match ($scenario) {
+        'short name', 'anchor-only grade' => ['short_name' => 'PN'],
+        'area' => ['teaching_entry_area_id' => $this->otherArea->id],
+        'properties_mode' => ['properties_mode' => 'plus'],
+        'category' => ['category' => 'Weitere'],
+    };
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus',
+        ...$overrides,
+    ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+
+    expect($entry->fresh()->getAttributes())->toBe($before)
+        ->and($studentEntry->fresh()->grade)->toBe($scenario === 'anchor-only grade' ? '+' : 'X');
+})->with(['short name', 'area', 'properties_mode', 'category', 'anchor-only grade']);
+
+test('scale code protection only considers matching area school schoolyear teacher type and non-null grades', function (string $scenario) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'X', 'evaluation' => 0.25]],
+    ]))->assertCreated()->json('data.id');
+
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $otherSchool = School::factory()->create();
+    $otherYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    $courseAttributes = match ($scenario) {
+        'other area' => ['teaching_entry_area_id' => $this->otherArea->id],
+        'other schoolyear' => ['schoolyear_id' => $otherYear->id],
+        'other teacher' => ['user_id' => $this->otherTeacher->id],
+        'other school' => ['school_id' => $otherSchool->id, 'schoolyear_id' => Schoolyear::factory()->create(['school_id' => $otherSchool->id])->id],
+        default => [],
+    };
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area, $courseAttributes);
+    $grade = $scenario === 'null grade' ? null : 'X';
+    $type = $scenario === 'other type' ? 'OTHER' : 'PM';
+    $outsideEntry = definitionStudentEntryFor($course, $student, $type, $grade);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => [],
+    ]))->assertOk()->assertJsonPath('data.sign_scale', []);
+
+    expect($outsideEntry->fresh()->grade)->toBe($grade);
+})->with(['other area', 'other schoolyear', 'other teacher', 'other school', 'other type', 'null grade']);
+
+test('plus mode remains unchanged in sign resolution and never exposes a sign scale', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'properties_mode' => 'plus', 'fixed_properties' => [],
+    ]);
+    expect($entry->signScale())->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('+'))->toBe(1)
+        ->and($entry->resolvePropertyEvaluation('+++'))->toBe(3)
+        ->and($entry->resolvePropertyEvaluation('0'))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('~'))->toBeNull()
+        ->and($entry->resolvePropertyEvaluation('-'))->toBeNull();
+});
+
+test('scale codes used only in unsynced work groups or per student grade entries block removal and reweighting', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [
+            ['property' => 'X', 'evaluation' => 0.25],
+            ['property' => 'Y', 'evaluation' => -0.5],
+            ['property' => 'Z', 'evaluation' => 0.1],
+        ],
+    ]))->assertCreated()->json('data.id');
+
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $groups = [
+        ['student_ids' => [], 'grade' => 'X'],
+        ['student_ids' => [], 'grades' => [['student_id' => 999999, 'grade' => 'Y'], ['grade' => 'ZZ']]],
+        ['student_ids' => [999998], 'grade' => 'ZZ'],
+    ];
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $course->id, 'type' => 'PM', 'groups' => $groups,
+    ]);
+    expect(TeachingCourseStudentEntry::query()->count())->toBe(0);
+
+    $url = "/api/admin/teaching/entry_definitions/{$id}";
+    foreach ([
+        'remove group grade' => [['property' => 'Y', 'evaluation' => -0.5], ['property' => 'Z', 'evaluation' => 0.1]],
+        'reweight per-student grade' => [['property' => 'X', 'evaluation' => 0.25], ['property' => 'Y', 'evaluation' => -0.25], ['property' => 'Z', 'evaluation' => 0.1]],
+    ] as $attempt) {
+        $this->putJson($url, validEntryPayload($this->area, [
+            'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $attempt,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    }
+
+    $allowed = [
+        ['property' => 'X', 'evaluation' => 0.25],
+        ['property' => 'Y', 'evaluation' => -0.5],
+    ];
+    $this->putJson($url, validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => $allowed,
+    ]))->assertOk()->assertJsonPath('data.sign_scale', $allowed);
+
+    expect($work->fresh()->groups)->toEqual($groups);
+});
+
+test('work group grades outside scope or without exact code match do not block scale code changes', function (string $scenario) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'X', 'evaluation' => 0.25]],
+    ]))->assertCreated()->json('data.id');
+
+    $otherSchool = School::factory()->create();
+    $courseOverrides = match ($scenario) {
+        'other area' => ['teaching_entry_area_id' => $this->otherArea->id],
+        'other schoolyear' => ['schoolyear_id' => Schoolyear::factory()->create(['school_id' => $this->school->id])->id],
+        'other teacher' => ['user_id' => $this->otherTeacher->id],
+        'other school' => ['school_id' => $otherSchool->id, 'schoolyear_id' => Schoolyear::factory()->create(['school_id' => $otherSchool->id])->id],
+        default => [],
+    };
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area, $courseOverrides);
+    $groups = match ($scenario) {
+        'other type' => [['student_ids' => [], 'grade' => 'X']],
+        'non-exact codes' => [['student_ids' => [], 'grade' => 'XX'], ['student_ids' => [], 'grades' => [['student_id' => 1, 'grade' => 'x'], ['grade' => null]]]],
+        default => [['student_ids' => [], 'grade' => 'X']],
+    };
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $course->id,
+        'type' => $scenario === 'other type' ? 'OTHER' : 'PM',
+        'groups' => $groups,
+    ]);
+
+    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'sign_scale' => [],
+    ]))->assertOk()->assertJsonPath('data.sign_scale', []);
+
+    expect($work->fresh()->groups)->toEqual($groups);
+})->with(['other area', 'other schoolyear', 'other teacher', 'other school', 'other type', 'non-exact codes']);
+
+test('identity changes without student rows check raw work grades only for non-empty values in scope', function (string $groupsScenario, string $identityField, bool $blocked) {
+    $this->actingAs($this->teacher, 'sanctum');
+    $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+        'sign_scale' => [['property' => 'X', 'evaluation' => 0.25]],
+    ]))->assertCreated()->json('data.id');
+
+    $courseOverrides = $groupsScenario === 'out of scope area' ? ['teaching_entry_area_id' => $this->otherArea->id] : [];
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area, $courseOverrides);
+    $groups = match ($groupsScenario) {
+        'group grade' => [['student_ids' => [], 'grade' => '++']],
+        'per-student grade only' => [['student_ids' => [], 'grades' => [['student_id' => 999999, 'grade' => '+'], ['grade' => null]]]],
+        'empty or null grades only' => [['student_ids' => [], 'grade' => '', 'grades' => [['student_id' => 999999, 'grade' => null]]]],
+        default => [['student_ids' => [], 'grade' => 'X']],
+    };
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $course->id,
+        'type' => $groupsScenario === 'other type' ? 'OTHER' : 'PM',
+        'groups' => $groups,
+    ]);
+    expect(TeachingCourseStudentEntry::query()->count())->toBe(0);
+
+    $entry = TeachingEntryDefinition::findOrFail($id);
+    $before = $entry->getAttributes();
+    $overrides = [
+        'short_name' => ['short_name' => 'PN'],
+        'area' => ['teaching_entry_area_id' => $this->otherArea->id],
+        'properties_mode' => ['properties_mode' => 'plus'],
+        'category' => ['category' => 'Weitere'],
+    ][$identityField];
+
+    $request = $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+        'short_name' => 'PM', 'properties_mode' => 'plus_minus', ...$overrides,
+    ]));
+
+    if ($blocked) {
+        $request->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+        expect($entry->fresh()->getAttributes())->toBe($before);
+    } else {
+        $request->assertOk();
+    }
+    expect($work->fresh()->groups)->toEqual($groups);
+})->with([
+    'group grade short name' => ['group grade', 'short_name', true],
+    'group grade area' => ['group grade', 'area', true],
+    'group grade mode' => ['group grade', 'properties_mode', true],
+    'group grade category' => ['group grade', 'category', true],
+    'per-student grade only short name' => ['per-student grade only', 'short_name', true],
+    'per-student grade only mode' => ['per-student grade only', 'properties_mode', true],
+    'empty or null grades allowed' => ['empty or null grades only', 'short_name', false],
+    'out of scope work grade allowed' => ['out of scope area', 'short_name', false],
+    'other work type grade allowed' => ['other type', 'short_name', false],
+]);
+
+test('graded points entry is refused to switch into a fixed plus minus scale and keeps values', function () {
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
+        'short_name' => 'PK', 'properties_mode' => 'points', 'maximum_points' => 10, 'fixed_properties' => [],
+    ]);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $studentEntry = definitionStudentEntryFor($course, $student, 'PK', '2.5');
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", validEntryPayload($this->area, [
+        'short_name' => 'PK', 'properties_mode' => 'plus_minus', 'fixed_properties' => [], 'maximum_points' => null,
+        'sign_scale' => [['property' => 'gut', 'evaluation' => 0.5]],
+    ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+
+    $fresh = $entry->fresh();
+    expect($fresh->properties_mode)->toBe('points')
+        ->and((float) $fresh->maximum_points)->toBe(10.0)
+        ->and($fresh->signScale())->toBeNull()
+        ->and($fresh->resolvePropertyEvaluation('2.5'))->toBe(2.5)
+        ->and($studentEntry->fresh()->grade)->toBe('2.5');
+});
+
+test('identity guard activates when either current or next scale is configured', function (string $scenario, bool $allowed) {
+    $attributes = match (true) {
+        str_starts_with($scenario, 'points') => ['short_name' => 'T', 'properties_mode' => 'points', 'maximum_points' => 10, 'fixed_properties' => []],
+        default => ['short_name' => 'T', 'properties_mode' => 'plus_minus', 'fixed_properties' => []],
+    };
+    $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, $attributes);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+
+    if ($scenario !== 'points unused into scale') {
+        $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        if ($scenario === 'points with work-only grade into scale') {
+            TeachingCourseWork::factory()->create([
+                'teaching_course_id' => $course->id, 'type' => 'T',
+                'groups' => [['student_ids' => [], 'grade' => '2.5']],
+            ]);
+        } else {
+            definitionStudentEntryFor($course, $student, 'T', str_starts_with($scenario, 'points') ? '2.5' : '++');
+        }
+    }
+
+    $payload = match ($scenario) {
+        'points unused into scale', 'points with work-only grade into scale' => validEntryPayload($this->area, [
+            'short_name' => 'T', 'properties_mode' => 'plus_minus', 'maximum_points' => null, 'fixed_properties' => [],
+            'sign_scale' => [['property' => 'gut', 'evaluation' => 0.5]],
+        ]),
+        'points without scale to legacy plus_minus' => validEntryPayload($this->area, [
+            'short_name' => 'T', 'properties_mode' => 'plus_minus', 'maximum_points' => null, 'fixed_properties' => [],
+        ]),
+        'legacy plus_minus activates scale same identity' => validEntryPayload($this->area, [
+            'short_name' => 'T', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+            'sign_scale' => [['property' => 'gut', 'evaluation' => 0.5]],
+        ]),
+        default => validEntryPayload($this->area, [
+            'short_name' => 'TN', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
+            'sign_scale' => [['property' => 'gut', 'evaluation' => 0.5]],
+        ]),
+    };
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $response = $this->putJson("/api/admin/teaching/entry_definitions/{$entry->id}", $payload);
+
+    if ($allowed) {
+        $response->assertOk();
+    } else {
+        $response->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    }
+
+    $fresh = $entry->fresh();
+    if (! $allowed) {
+        expect($fresh->properties_mode)->toBe($attributes['properties_mode'])
+            ->and($fresh->short_name)->toBe('T')
+            ->and($fresh->signScale())->toBeNull();
+    } elseif ($scenario === 'legacy plus_minus activates scale same identity') {
+        expect($fresh->signScale())->not->toBeNull()
+            ->and($fresh->signValue('++'))->toBe(2)
+            ->and($fresh->signValue('gut'))->toBe(0.5);
+    } elseif ($scenario === 'points without scale to legacy plus_minus') {
+        expect($fresh->properties_mode)->toBe('plus_minus')->and($fresh->signScale())->toBeNull();
+    } else {
+        expect($fresh->signScale())->not->toBeNull();
+    }
+})->with([
+    'points unused into scale' => ['points unused into scale', true],
+    'points with work-only grade into scale' => ['points with work-only grade into scale', false],
+    'points without scale to legacy plus_minus' => ['points without scale to legacy plus_minus', true],
+    'legacy plus_minus activates scale same identity' => ['legacy plus_minus activates scale same identity', true],
+    'legacy plus_minus activates scale with short name change' => ['legacy plus_minus activates scale with short name change', false],
 ]);

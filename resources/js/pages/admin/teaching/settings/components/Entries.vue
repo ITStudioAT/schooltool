@@ -114,7 +114,7 @@
                 <div>
                     <div class="text-h6 font-weight-bold">{{ activeAreaName }}</div>
                 </div>
-                <div v-if="activeCategory !== 'Berechnung'" class="entry-section-actions">
+                <div v-if="showsEntryList" class="entry-section-actions">
                     <v-btn
                         v-if="entryCountForArea(activeAreaId) === 0"
                         color="primary"
@@ -129,7 +129,9 @@
             </div>
 
             <v-tabs v-if="!assignGradingPartId" v-model="activeCategory" class="entry-tabs mt-3" color="primary" show-arrows>
-                <v-tab v-for="category in categoryOptions" :key="category" :value="category" :disabled="isEditing">{{ category }}</v-tab>
+                <v-tab v-for="category in categoryOptions" :key="category" :value="category" :disabled="isEditing">
+                    {{ category === 'Benotung' ? 'Leistungsarten' : category }}
+                </v-tab>
             </v-tabs>
 
             <template v-if="activeCategory === 'Berechnung'">
@@ -182,6 +184,9 @@
                     </v-btn>
                     <v-btn v-if="activeEdit === 'semesters'" class="ml-2" variant="text" :disabled="isSavingSemesters" @click="delete semesterDrafts[activeAreaId]">Abbrechen</v-btn>
                 </section>
+            </template>
+
+            <template v-if="activeCategory === 'Berechnung'">
                 <section v-if="assignGradingPartId" class="calculation-area-card mt-3">
                     <div class="text-subtitle-2 mb-2">Zulässige Eintragstypen</div>
                     <v-btn-toggle v-model="assignmentEntryTypeGroups" class="maximum-plus-grading-options mb-4"
@@ -278,7 +283,51 @@
                         </v-btn>
                     </div>
                 </section>
+            </template>
 
+            <template v-if="activeCategory === 'Berechnung neu' && assignGradingPartId">
+                <section class="calculation-area-card entry-assignment-panel mt-3" aria-labelledby="entry-assignment-panel-title">
+                    <div id="entry-assignment-panel-title" class="calculation-area-name">Zuordnung: {{ gradingPartPendingAssignment?.name }}</div>
+                    <p class="entry-assignment-type-line">{{ neuAssignmentSummaryText }}</p>
+                    <p v-if="neuAssignmentIsMixedLegacy" class="entry-assignment-legacy-hint">
+                        Bestehende Leistungsarten können nur abgewählt werden. Hinzufügen ist erst möglich, wenn der gespeicherte Bestand einheitlich oder leer ist.
+                    </p>
+
+                    <div v-if="neuAssignmentVisibleEntries.length" class="entry-assignment-rows">
+                        <label v-for="entry in neuAssignmentVisibleEntries" :key="entry.id" class="entry-assignment-row">
+                            <input
+                                type="checkbox"
+                                class="entry-assignment-checkbox"
+                                :checked="selectedGradingEntryIds.includes(entry.id)"
+                                :disabled="isAssigningGradingEntry"
+                                @change="toggleNeuGradingEntrySelection(entry)">
+                            <span class="entry-assignment-row-name">{{ entry.name }}</span>
+                            <span v-if="neuAssignmentIsMixedLegacy || neuAssignmentNewGroups.length > 1" class="entry-assignment-row-type">{{ entryAssignmentTypeLabel(entry) }}</span>
+                            <span
+                                v-if="entry.teaching_entry_grading_part_id && entry.teaching_entry_grading_part_id !== assignGradingPartId"
+                                class="entry-assignment-row-current">
+                                Aktuell: {{ gradingPartName(entry.teaching_entry_grading_part_id) }}
+                            </span>
+                        </label>
+                    </div>
+                    <p v-else class="entry-assignment-empty">Keine passenden Leistungsarten verfügbar.</p>
+
+                    <div class="calculation-assignment-actions">
+                        <v-btn variant="text" :disabled="isAssigningGradingEntry" @click="cancelGradingEntryAssignment">Abbrechen</v-btn>
+                        <v-btn
+                            color="primary"
+                            variant="flat"
+                            prepend-icon="mdi-content-save-outline"
+                            :disabled="!hasGradingEntryAssignmentChanges"
+                            :loading="isAssigningGradingEntry"
+                            @click="saveGradingEntryAssignments">
+                            Zuordnung speichern
+                        </v-btn>
+                    </div>
+                </section>
+            </template>
+
+            <template v-if="activeCategory === 'Berechnung'">
                 <div v-if="!assignGradingPartId" class="calculation-overviews mt-4">
                 <section v-for="simulation in [false, true]" :key="String(simulation)"
                     class="calculation-overview" :class="{ 'calculation-simulation': simulation }"
@@ -462,6 +511,119 @@
                 </div>
             </template>
 
+            <template v-if="activeCategory === 'Berechnung neu' && !assignGradingPartId">
+                <section class="grading-overview mt-4" aria-labelledby="grading-overview-title">
+                    <header class="grading-overview-header">
+                        <div class="grading-overview-header-text">
+                            <h3 id="grading-overview-title" class="grading-overview-title">Berechnung</h3>
+                            <p class="grading-overview-hint">Leistungsarten können direkt zählen. Gruppen sind optional.</p>
+                        </div>
+                        <div class="grading-overview-header-actions">
+                            <v-btn
+                                v-if="calculationBlocks.length >= 3"
+                                color="primary"
+                                variant="tonal"
+                                min-height="36"
+                                :disabled="isEditing || isLoading"
+                                @click="openGradingGroupDialog()">
+                                Gruppen bündeln
+                            </v-btn>
+                            <v-btn
+                                color="primary"
+                                variant="tonal"
+                                min-height="36"
+                                :disabled="isEditing || isLoading"
+                                @click="openCreateGradingPartDialog">
+                                Gruppe anlegen
+                            </v-btn>
+                        </div>
+                    </header>
+
+                    <div class="grading-overview-layout">
+                        <div class="grading-overview-main">
+                            <GradingOverallSummary
+                                :message="neuOverallSummary.message"
+                                :contributors="neuOverallSummary.contributors"
+                                :action-label="neuOverallSummary.actionLabel"
+                                :disabled="isEditing || isLoading"
+                                @edit-weights="openGradingLevelWeightDialog" />
+                            <GradingOverviewList
+                                v-if="neuOverviewBlocks.length"
+                                :blocks="neuOverviewBlocks"
+                                :adjustment-states="gradingAdjustmentStates">
+                                <template #group-actions="{ group }">
+                                    <v-btn
+                                        variant="text"
+                                        color="primary"
+                                        min-height="36"
+                                        :disabled="isEditing || isLoading"
+                                        :aria-label="`Details: ${group.name}`"
+                                        @click="openGradingGroupDialog(group)">Details</v-btn>
+                                    <v-btn
+                                        variant="text"
+                                        color="error"
+                                        class="grading-danger-action"
+                                        min-height="36"
+                                        :disabled="isEditing || isLoading"
+                                        :aria-label="`Auflösen: ${group.name}`"
+                                        @click="openDissolveGradingGroupDialog(group)">Auflösen</v-btn>
+                                </template>
+                                <template #part-actions="{ part }">
+                                    <v-btn
+                                        v-if="!isDirectGradingPart(part)"
+                                        variant="text"
+                                        color="primary"
+                                        min-height="36"
+                                        :disabled="isEditing || isLoading"
+                                        :aria-label="`Leistungsarten zuordnen: ${part.name}`"
+                                        @click="toggleGradingEntryAssignment(part)">Zuordnung</v-btn>
+                                    <v-btn
+                                        variant="text"
+                                        color="primary"
+                                        min-height="36"
+                                        :disabled="isEditing || isLoading"
+                                        :aria-label="`Details: ${partOverviewName(part)}`"
+                                        @click="openEditGradingPartDialog(part, 'settings')">Details</v-btn>
+                                    <v-btn
+                                        variant="text"
+                                        color="error"
+                                        class="grading-danger-action"
+                                        min-height="36"
+                                        :disabled="isEditing || isLoading"
+                                        :aria-label="`Entfernen: ${partOverviewName(part)}`"
+                                        @click="openDeleteGradingPartDialog(part)">Entfernen</v-btn>
+                                </template>
+                            </GradingOverviewList>
+                        </div>
+
+                        <aside class="grading-available-panel" aria-labelledby="grading-available-title">
+                            <h4 id="grading-available-title" class="grading-available-title">Verfügbare Leistungsarten</h4>
+                            <p class="grading-available-hint">{{ neuAvailableHint }}</p>
+                            <ul v-if="unassignedCalculationEntries.length" class="grading-available-list">
+                                <li v-for="entry in unassignedCalculationEntries" :key="entry.id">
+                                    <span class="grading-available-name">{{ entry.name }}</span>
+                                    <v-btn
+                                        variant="text"
+                                        color="primary"
+                                        size="small"
+                                        class="grading-available-add"
+                                        min-height="36"
+                                        :loading="isAddingDirectGrading && addingDirectGradingEntryId === entry.id"
+                                        :disabled="isAddingDirectGrading || isEditing || isLoading"
+                                        :aria-label="`Zur Gesamtnote hinzufügen: ${entry.name}`"
+                                        @click="addDirectGradingEntry(entry)">
+                                        Zur Gesamtnote hinzufügen
+                                    </v-btn>
+                                </li>
+                            </ul>
+                            <p v-else-if="!isLoading" class="grading-available-empty">
+                                {{ calculationEntries.length ? 'Alle Leistungsarten sind zugeordnet.' : 'Für diesen Bereich gibt es noch keine Leistungsarten.' }}
+                            </p>
+                        </aside>
+                    </div>
+                </section>
+            </template>
+
             <v-dialog v-model="gradingGroupDialogOpen" persistent max-width="660">
                 <v-card rounded="xl">
                     <v-card-title>{{ gradingGroupDissolving ? 'Gruppe auflösen' : editingGradingGroupId ? 'Gruppe bearbeiten' : 'Gruppe bilden' }}</v-card-title>
@@ -483,10 +645,11 @@
                 </v-card>
             </v-dialog>
 
-            <template v-if="activeCategory !== 'Berechnung'">
-                <v-list class="bg-transparent pa-0 mt-2">
+            <template v-if="showsEntryList">
+                <v-list class="bg-transparent pa-0 mt-2" :class="{ 'entries-with-color': activeCategory === 'Benotung' }">
                     <div v-if="filteredEntries.length" class="entry-columns" aria-hidden="true">
                         <span>Kürzel</span>
+                        <span v-if="activeCategory === 'Benotung'" class="entry-color-heading">Farbe</span>
                         <span>Eintrag</span>
                         <span>{{ activeCategory === 'Benotung' ? 'Eigenschaften' : '' }}</span>
                         <span>Aktionen</span>
@@ -495,11 +658,16 @@
                         <div class="entry-row-content">
                             <div class="entry-main-row">
                                 <span class="entry-short">{{ entry.short_name }}</span>
+                                <span v-if="entry.category === 'Benotung'" class="entry-color">
+                                    <span v-if="entry.has_table_marking && tableMarkings[entry.table_marking_color]"
+                                        class="entry-color-swatch"
+                                        :style="{ backgroundColor: tableMarkings[entry.table_marking_color].swatch }"
+                                        role="img"
+                                        :aria-label="`Farbmarkierung: ${tableMarkings[entry.table_marking_color].label}`"
+                                        :title="`Farbmarkierung: ${tableMarkings[entry.table_marking_color].label}`" />
+                                </span>
                                 <div class="entry-title">
-                                    <span class="entry-name" :title="entry.name">{{ entry.name }}<span
-                                        v-if="entry.category === 'Benotung' && entry.has_table_marking && entry.table_marking_color"
-                                        class="entry-marking-dot" :style="{ backgroundColor: tableMarkingColors.find((option) => option.value === entry.table_marking_color)?.swatch }"
-                                        role="img" aria-label="Markierung in der Tabelle" title="Markierung in der Tabelle" /></span>
+                                    <span class="entry-name" :title="entry.name">{{ entry.name }}</span>
                                     <span
                                         v-if="entry.description"
                                         class="entry-description"
@@ -508,16 +676,23 @@
                                     </span>
                                 </div>
                                 <div class="entry-actions">
-                                    <v-btn :icon="['Benotung', 'Verhalten', 'Weitere'].includes(entry.category) ? 'mdi-cog-outline' : 'mdi-pencil-outline'" variant="tonal" color="primary" size="small" title="Einstellungen" :aria-label="`${entry.name} bearbeiten`" :disabled="isEditing" @click="openEditDialog(entry)" />
-                                    <v-btn icon="mdi-delete-outline" variant="tonal" color="error" size="small" title="Eintrag löschen" :aria-label="`${entry.name} löschen`" :disabled="isEditing" @click="openDeleteDialog(entry)" />
+                                    <v-btn icon="mdi-pencil-outline" variant="tonal" color="primary" size="small"
+                                        title="Eintrag bearbeiten" :aria-label="`${entry.name} bearbeiten`" :disabled="isEditing" @click="openEditDialog(entry)" />
+                                    <span class="d-inline-flex" :tabindex="entry.is_in_use ? 0 : undefined">
+                                        <v-btn icon="mdi-delete-outline" variant="tonal" color="error" size="small"
+                                            :title="entry.is_in_use ? undefined : 'Eintrag löschen'" :aria-label="`${entry.name} löschen`"
+                                            :disabled="isEditing || entry.is_in_use === true" @click="openDeleteDialog(entry)" />
+                                        <v-tooltip v-if="entry.is_in_use" activator="parent" location="top" open-on-focus
+                                            text="Diese Leistungsart wird in diesem Schuljahr bereits verwendet." />
+                                    </span>
                                 </div>
                             </div>
                             <div v-if="entry.category === 'Benotung' && entry.has_properties" class="entry-properties">
                                 <div class="entry-property-type"><span>Eigenschaftstyp</span><strong>{{ entryPropertyTypeLabel(entry) }}</strong></div>
-                                <div v-if="['fixed', 'free'].includes(entry.properties_mode) && entry.fixed_properties?.length" class="entry-property-values">
+                                <div v-if="entryOverviewValues(entry).length" class="entry-property-values">
                                     <span class="entry-property-caption">Werte</span>
                                     <v-chip
-                                        v-for="property in entry.fixed_properties"
+                                        v-for="property in entryOverviewValues(entry)"
                                         :key="property"
                                         class="entry-property-chip"
                                         color="primary"
@@ -525,10 +700,6 @@
                                         size="x-small">
                                         {{ property }}
                                     </v-chip>
-                                </div>
-                                <div v-if="enabledSpecialPropertyOptions(entry).length" class="entry-property-values">
-                                    <span class="entry-property-caption">Zusatzoptionen</span>
-                                    <v-chip v-for="option in enabledSpecialPropertyOptions(entry)" :key="option.value" variant="outlined" size="x-small">{{ option.label }}</v-chip>
                                 </div>
                             </div>
                         </div>
@@ -553,8 +724,11 @@
                     <p class="mb-3">{{ simulationEntryDefinition?.name }}</p>
                     <div v-if="simulationEntryOptions.length" class="d-flex flex-wrap ga-1">
                         <v-btn v-for="value in simulationEntryOptions" :key="value" size="small" color="primary"
+                            :class="{ 'sign-scale-option': simulationEntryMode === 'plus_minus' }"
                             :variant="simulationEntryValue === value ? 'flat' : 'tonal'"
-                            :aria-pressed="simulationEntryValue === value" @click="simulationEntryValue = value">{{ value }}</v-btn>
+                            :aria-pressed="simulationEntryValue === value" @click="simulationEntryValue = value">
+                            {{ value === '-' && simulationEntryMode === 'plus_minus' ? '−' : value }}
+                        </v-btn>
                     </div>
                     <v-text-field v-else-if="simulationEntryMode !== 'none'" v-model="simulationEntryValue"
                         label="Wert" maxlength="50" :inputmode="simulationEntryMode === 'points' ? 'decimal' : undefined"
@@ -580,7 +754,7 @@
                         <span class="text-body-2">{{ calculationDialogPropertyLabel }}</span>
                     </div>
                     <section v-if="calculationDialogUsesStandardGrades" class="plus-grade-editor mb-3" aria-label="Standardnoten und Zusatzoptionen">
-                        <header class="plus-grade-editor-heading"><div><h3>Standardnoten</h3><p>Unter Benotung festgelegte Noten und Zusatzoptionen.</p></div></header>
+                        <header class="plus-grade-editor-heading"><div><h3>Standardnoten</h3><p>Notenwerte und Beurteilungen für Sonderfälle.</p></div></header>
                         <div class="plus-grade-rows">
                             <div v-for="band in standardPercentageGrades" :key="band.grade" class="plus-grade-name">
                                 <span class="plus-grade-badge">{{ band.grade }}</span><strong>{{ band.label }}</strong>
@@ -747,7 +921,7 @@
                                 <span class="plus-grade-editor-icon" aria-hidden="true">{{ calculationDialogFreeGradingMode === 'deficit_points' ? 'Δ' : 'Σ' }}</span>
                                 <div>
                                     <h3>{{ calculationDialogFreeGradingMode === 'deficit_points' ? 'Vom möglichen Maximum ausgehend' : 'Noten nach Punktesumme' }}</h3>
-                                    <p>{{ calculationDialogFreeGradingMode === 'deficit_points' ? 'Wie viele Punkte dürfen zur maximal möglichen Summe fehlen?' : 'Die unter Benotung zugeordneten Werte werden addiert.' }}</p>
+                                    <p>{{ calculationDialogFreeGradingMode === 'deficit_points' ? 'Wie viele Punkte dürfen zur maximal möglichen Summe fehlen?' : 'Die unter „Leistungsarten“ zugeordneten Werte werden addiert.' }}</p>
                                 </div>
                             </header>
                             <div class="plus-grade-rows">
@@ -896,9 +1070,10 @@
 
         <v-dialog v-model="gradingWeightDialogOpen" persistent max-width="520" aria-labelledby="grading-weight-dialog-title">
             <v-card rounded="xl">
-                <v-card-title id="grading-weight-dialog-title" class="grading-weight-title">{{ gradingWeightLevel ? 'Gewichtung der äußeren Ebene' : 'Gewichtung innerhalb der Gruppe' }}</v-card-title>
+                <v-card-title id="grading-weight-dialog-title" class="grading-weight-title">{{ gradingWeightLevel ? (activeCategory === 'Berechnung neu' ? 'Gewichtung der Gesamtnote' : 'Gewichtung der äußeren Ebene') : 'Gewichtung innerhalb der Gruppe' }}</v-card-title>
                 <v-card-text>
                     <div class="font-weight-bold mb-4">{{ gradingWeightGroup?.name }}</div>
+                    <p v-if="neuWeightDialogFixedPercentageHint" class="text-caption text-medium-emphasis mb-4">{{ neuWeightDialogFixedPercentageHint }}</p>
                     <div class="grading-weight-fields">
                         <div v-for="(row, index) in gradingGroupWeightRows" :key="row.group_id || row.part_id">
                             <label :for="`grading-weight-${index}`" class="text-body-2">{{ row.name }}</label>
@@ -927,7 +1102,7 @@
                         </span>
                         <div>
                             <div class="dialog-eyebrow">Berechnung</div>
-                            <div>{{ gradingPartDialogMode === 'name' ? 'Bezeichnung ändern' : editingGradingPartId ? 'Einstellungen des Benotungsteils' : 'Benotungsteil hinzufügen' }}</div>
+                            <div>{{ gradingPartDialogMode === 'name' ? 'Bezeichnung ändern' : editingGradingPartId ? 'Einstellungen des Benotungsteils' : (activeCategory === 'Berechnung neu' ? 'Gruppe anlegen' : 'Benotungsteil hinzufügen') }}</div>
                         </div>
                     </div>
                     <v-btn icon="mdi-close" variant="text" :disabled="isSavingGradingPart" @click="closeGradingPartDialog" />
@@ -936,7 +1111,7 @@
                     <v-text-field
                         v-if="gradingPartDialogMode === 'name' || !editingGradingPartId"
                         v-model="gradingPartForm.name"
-                        label="Name des Benotungsteils"
+                        :label="activeCategory === 'Berechnung neu' ? 'Gruppenname' : 'Name des Benotungsteils'"
                         placeholder="z. B. Mündlich"
                         variant="outlined"
                         color="primary"
@@ -966,7 +1141,7 @@
                                 </div>
                                 <p v-for="error in Object.values(gradingPartFormErrors).flat()" :key="error" class="text-caption text-error" role="alert">{{ error }}</p>
                             </section>
-                            <p v-if="gradingPartOnlyPlusMinus" class="text-caption mb-3">Plus und Minus werden gegengerechnet. Jedes Plus zählt +1, jedes Minus −1, eine 0 ist neutral. ~ zählt +0,5.</p>
+                            <p v-if="gradingPartOnlyPlusMinus" class="text-caption mb-3">Plus und Minus werden gegengerechnet. Jedes Plus zählt +1, jedes Minus −1, eine 0 ist neutral. ~ zählt +0,5. Eigene Zwischenstufen zählen mit ihrem hinterlegten Wert.</p>
                             <h3 id="grading-part-calculation-title" class="text-subtitle-2 mb-2">{{ gradingPartOnlyPlusMinus ? 'Zweck' : 'Notenberechnung' }}</h3>
                             <p v-if="gradingPartSingleStandardNote" class="text-caption mt-2">Für diesen Benotungsteil ist eine Standardnote vorgesehen. Die erfasste Note wird direkt übernommen. {{ gradingPartForm.is_required ? 'Bei fehlender Bewertung bleibt die Berechnung offen.' : 'Ohne Bewertung wird dieser optionale Benotungsteil ausgelassen.' }} Mehrere Bewertungen bleiben nicht auswertbar.</p>
                             <v-btn-toggle v-if="gradingPartOnlyPlusMinus" v-model="gradingPartSignPurpose" class="maximum-plus-grading-options sign-purpose-options" aria-label="Verwendung des Plus-Minus-Saldos"
@@ -1036,7 +1211,7 @@
                             <template v-else-if="gradingPartOnlyPlusMinus">
                                 <p v-if="!['sign_adjust', 'sign_points'].includes(gradingPartSignPurpose)" class="text-caption mt-2">Regel wird noch festgelegt. Bis dahin wird ausschließlich der Saldo angezeigt; keine Note wird berechnet oder angepasst.</p>
                             </template>
-                            <p v-else-if="gradingPartCalculationMethod === 'plus_minus'" class="text-caption mt-2">Jedes Plus zählt +1, jedes Minus −1; 0 zählt neutral. Die Umrechnung des Saldos in eine Note wird noch festgelegt.</p>
+                            <p v-else-if="gradingPartCalculationMethod === 'plus_minus'" class="text-caption mt-2">Plus, Minus und die hinterlegten Zwischenwerte ergeben den Saldo. Die Umrechnung des Saldos in eine Note wird noch festgelegt.</p>
                             <template v-else-if="!gradingPartSingleStandardNote && !gradingPartOnlyStandardGrades">
                             <p class="text-caption mt-2">Erreichte und mögliche Punkte aller erfassten Punktebewertungen werden jeweils addiert. Andere Eintragstypen fließen in diese Methode nicht ein. Ab 50 % ist die Beurteilung positiv; 50 bis 100 % verteilen sich gleichmäßig auf die vier positiven Noten.</p>
                             <dl class="point-sum-grade-scale text-caption mt-3">
@@ -1203,9 +1378,121 @@
                                     hint="Die Punktzahl muss größer als 0 sein. Kommazahlen sind möglich."
                                     persistent-hint
                                     :error-messages="formErrors.maximum_points || entryMaximumPointsError" />
-                                <p v-if="entryForm.properties_mode === 'plus_minus'" class="text-body-2 mt-3 mb-0">
-                                    Mehrere Pluszeichen (+, ++, +++, …), Minuszeichen (-, --, ---, …), 0 (neutral) oder ~ (+0,5) eingeben.
-                                </p>
+                                <fieldset v-if="entryForm.properties_mode === 'plus_minus'" class="sign-scale" :disabled="isSaving">
+                                    <legend class="text-subtitle-2">Bewertungsskala</legend>
+                                    <p class="text-body-2 text-medium-emphasis mb-3">
+                                        Plus (+1) und Minus (−1) sind fest vorgegeben. Ergänzen Sie beliebige Kürzel mit einem frei wählbaren Wert von −2 bis +2 einschließlich der Grenzwerte (bis zu 6 Nachkommastellen).
+                                    </p>
+                                    <p v-if="signScaleWasLegacy" class="text-body-2 mb-3">
+                                        Die feste Auswahl gilt ab dem Speichern für neue Beurteilungen. Bereits erfasste Beurteilungen behalten ihren Wert.
+                                    </p>
+
+                                    <ul class="sign-scale-list" aria-label="Bewertungsskala Stufen">
+                                        <li
+                                            v-for="item in signScaleDisplayRows"
+                                            :key="item.key"
+                                            class="sign-scale-entry"
+                                            :class="{ 'sign-scale-entry--editing': item.type === 'row' && item.isEditing }">
+                                            <div v-if="item.type === 'anchor'" class="sign-scale-anchor">
+                                                <span class="sign-scale-mark">{{ item.mark }}</span>
+                                                <span class="sign-scale-anchor-value">{{ item.valueLabel }} <span>· vorgegeben</span></span>
+                                            </div>
+
+                                            <div v-else-if="!item.isEditing" class="sign-scale-row sign-scale-row--compact">
+                                                <div class="sign-scale-row-summary">
+                                                    <span class="sign-scale-row-property">{{ item.row.property }}</span>
+                                                    <span class="sign-scale-row-value">{{ signScaleValueLabel(item.row.value) }}</span>
+                                                </div>
+                                                <v-btn
+                                                    :id="`sign-scale-edit-${item.row.id}`"
+                                                    class="sign-scale-edit"
+                                                    icon="mdi-pencil-outline"
+                                                    color="primary"
+                                                    variant="text"
+                                                    type="button"
+                                                    min-height="44"
+                                                    min-width="44"
+                                                    :aria-label="`Stufe ${item.row.property} bearbeiten`"
+                                                    title="Stufe bearbeiten"
+                                                    :disabled="isSaving || signScaleEditingId !== null"
+                                                    @click="editSignScaleRow(item.row.id)"
+                                                    @keydown.up.prevent="focusAdjacentSignScaleRow(item.row.id, -1)"
+                                                    @keydown.down.prevent="focusAdjacentSignScaleRow(item.row.id, 1)" />
+                                                <div v-if="item.serverErrors.length" class="sign-scale-row-server-errors">
+                                                    <p v-for="(message, messageIndex) in item.serverErrors" :key="messageIndex" class="form-error" role="alert">{{ message }}</p>
+                                                </div>
+                                            </div>
+
+                                            <div v-else class="sign-scale-row sign-scale-row--editing" @keydown.esc.stop.prevent="cancelSignScaleRowEdit(item.row.id)">
+                                                <div class="sign-scale-editor-fields">
+                                                    <v-text-field
+                                                        :id="`sign-scale-property-${item.row.id}`"
+                                                        v-model="item.row.property"
+                                                        label="Kürzel"
+                                                        :aria-label="`Kürzel der Stufe ${item.position}`"
+                                                        maxlength="50"
+                                                        density="compact"
+                                                        variant="outlined"
+                                                        hide-details="auto"
+                                                        :disabled="isSaving"
+                                                        :error-messages="item.propertyErrors" />
+                                                    <v-text-field
+                                                        :id="`sign-scale-value-${item.row.id}`"
+                                                        v-model="item.row.value"
+                                                        label="Wert"
+                                                        :aria-label="`Wert der Stufe ${item.position}`"
+                                                        inputmode="decimal"
+                                                        maxlength="12"
+                                                        density="compact"
+                                                        variant="outlined"
+                                                        hide-details="auto"
+                                                        :disabled="isSaving"
+                                                        :error-messages="item.valueErrors" />
+                                                </div>
+                                                <div class="sign-scale-editor-actions">
+                                                    <v-btn
+                                                        class="sign-scale-remove"
+                                                        color="error"
+                                                        variant="text"
+                                                        type="button"
+                                                        prepend-icon="mdi-delete-outline"
+                                                        min-height="44"
+                                                        :disabled="isSaving"
+                                                        @click="removeSignScaleRow(item.row.id)">Entfernen</v-btn>
+                                                    <div class="sign-scale-editor-confirm-actions">
+                                                        <v-btn
+                                                            class="sign-scale-cancel"
+                                                            variant="text"
+                                                            type="button"
+                                                            min-height="44"
+                                                            :disabled="isSaving"
+                                                            @click="cancelSignScaleRowEdit(item.row.id)">Abbrechen</v-btn>
+                                                        <v-btn
+                                                            class="sign-scale-confirm"
+                                                            color="primary"
+                                                            variant="flat"
+                                                            rounded="lg"
+                                                            type="button"
+                                                            min-height="44"
+                                                            :disabled="isSaving || item.hasErrors"
+                                                            @click="confirmSignScaleRow(item.row.id)">Bestätigen</v-btn>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </li>
+                                    </ul>
+                                    <v-btn
+                                        id="sign-scale-add-button"
+                                        ref="addSignScaleRowButton"
+                                        class="sign-scale-add mt-3"
+                                        color="primary"
+                                        variant="tonal"
+                                        prepend-icon="mdi-plus"
+                                        type="button"
+                                        min-height="44"
+                                        :disabled="isSaving || signScaleEditingId !== null || signScaleRows.length >= maximumSignScaleRows"
+                                        @click="addSignScaleRow">Stufe hinzufügen</v-btn>
+                                </fieldset>
                                 <p v-else-if="entryForm.properties_mode === 'plus'" class="text-body-2 mt-3 mb-0">
                                     Bestehender Typ „Nur Plus“: Nur Pluszeichen (+, ++, +++, …) eingeben. Der gespeicherte Typ bleibt erhalten, solange keine andere Eigenschaft ausgewählt wird.
                                 </p>
@@ -1215,6 +1502,7 @@
                                 <p v-else-if="selectedPropertyMode === 'grades'" class="text-body-2 mt-3 mb-0">
                                     Noten 1, 2, 3, 4 und 5 auswählen.
                                 </p>
+                                <p v-for="error in formErrors.sign_scale" :key="error" class="form-error" role="alert">{{ error }}</p>
                                 <v-combobox
                                     v-if="['fixed', 'free'].includes(entryForm.properties_mode) && selectedPropertyMode !== 'grades'"
                                     v-model="entryForm.fixed_properties"
@@ -1256,19 +1544,6 @@
                                 </div>
                                 <p v-if="entryPropertyValuesError" class="text-error text-body-2 mt-2" role="status">{{ entryPropertyValuesError }}</p>
                                 <p v-for="error in entryPropertyServerErrors" :key="error" class="text-error text-body-2 mt-2" role="status">{{ error }}</p>
-                                <fieldset class="mt-4 pa-3 rounded-lg">
-                                    <legend>Zusatzoptionen</legend>
-                                    <v-checkbox
-                                        v-for="option in specialPropertyOptions"
-                                        :key="option.value"
-                                        v-model="entryForm.enabled_special_properties"
-                                        :value="option.value"
-                                        :label="option.label"
-                                        :disabled="isSaving"
-                                        color="primary"
-                                        hide-details />
-                                    <p v-for="error in formErrors.enabled_special_properties" :key="error" class="text-error text-body-2" role="status">{{ error }}</p>
-                                </fieldset>
                             </div>
                         </v-expand-transition>
                     </section>
@@ -1338,7 +1613,7 @@
                 </v-card-text>
                 <v-card-actions class="dialog-actions">
                     <v-btn variant="text" @click="closeDeleteDialog">Abbrechen</v-btn>
-                    <v-btn color="error" variant="flat" :loading="isDeleting" @click="confirmDelete">Löschen</v-btn>
+                    <v-btn color="error" variant="flat" :loading="isDeleting" :disabled="entryPendingDeletion?.is_in_use === true" @click="confirmDelete">Löschen</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -1347,17 +1622,29 @@
 
 <script>
 import {
+    destroy as destroyEntryDefinition,
+    index as indexEntryDefinitions,
+    store as storeEntryDefinition,
+    update as updateEntryDefinition,
+} from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryDefinitionController'
+import {
     destroy as removeGradingEntryAssignment,
     store as storeGradingEntryAssignment,
 } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryGradingPartEntryController'
-import { update as updateGradingPart } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryGradingPartController'
+import {
+    store as storeGradingPart,
+    update as updateGradingPart,
+} from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryGradingPartController'
 import { update as updateEntryArea } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryAreaController'
 import { update as updateCalculationSettings } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryCalculationSettingsController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import GradingGroupFrame from './GradingGroupFrame.vue'
+import GradingOverviewList from './GradingOverviewList.vue'
+import GradingOverallSummary from './GradingOverallSummary.vue'
 import { standardPercentageGrades } from '@/helpers/gradeCalculation'
 import { isStoredSimulationValue, simulationEntryGrade, simulationPartGrade, simulationPartSummary, simulationPartExplanation, simulationStructure } from '@/helpers/gradingSimulation'
 import { gradingAdjustmentState, gradingAdjustmentChangeError } from '@/helpers/gradingAdjustmentStructure'
+import { teachingSignScaleItems } from '@/helpers/teachingSignScale'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -1373,6 +1660,35 @@ const specialPropertyOptions = [
     { value: 'VL', label: 'VL – Vorgetäuschte Leistung' },
     { value: 'F', label: 'F – Gefehlt' },
 ]
+const maximumSignScaleRows = 20
+
+function signScaleNumber(value) {
+    const text = String(value ?? '').trim().replace('−', '-').replace(',', '.')
+    return /^[+-]?(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(text) ? Number(text) : null
+}
+
+function orderedSignScale(levels) {
+    return [...levels].sort((first, second) => second.evaluation - first.evaluation)
+}
+
+function signScaleRowErrors(rows) {
+    const keys = rows.map((row) => String(row.property ?? '').trim().toUpperCase())
+    return rows.map((row, index) => {
+        const label = String(row.property ?? '').trim()
+        const key = keys[index]
+        const value = signScaleNumber(row.value)
+        const errors = { property: '', value: '' }
+        if (!label) errors.property = 'Bitte ein Kürzel eingeben.'
+        else if (label === '+' || label === '-' || label === '−') errors.property = 'Plus (+) und Minus (−) sind fest vorgegeben.'
+        else if (['NA', 'VL', 'F'].includes(key)) errors.property = 'NA, VL und F sind reserviert und immer zusätzlich gültig.'
+        else if (label.length > 50) errors.property = 'Ein Kürzel darf höchstens 50 Zeichen lang sein.'
+        else if (keys.filter((candidate) => candidate === key).length > 1) errors.property = 'Dieses Kürzel gibt es schon.'
+
+        if (value === null || value < -2 || value > 2) errors.value = 'Bitte einen Wert von −2 bis +2 eingeben (bis zu 6 Nachkommastellen).'
+
+        return errors
+    })
+}
 
 function gradingPartAllowsEntry(gradingPart, entry) {
     const mode = gradingPart?.allowed_entry_types ?? 'all'
@@ -1389,6 +1705,23 @@ function entryTypeGroup(entry) {
 
 function entryTypeGroups(mode) {
     return { non_points: ['signs', 'grades'], signs_note: ['signs', 'grades'], signs_pts: ['signs', 'points'], pts_notes: ['points', 'grades'], none: [], all: [] }[mode] || [mode]
+}
+
+const entryTypeGroupOrder = ['signs', 'points', 'grades']
+const entryTypeGroupAssignmentLabels = {
+    points: 'Punktetypen',
+    signs: 'Plus-Minus-Typen',
+    grades: 'Notentypen',
+}
+const entryTypeGroupShortLabels = {
+    points: 'Punkte',
+    signs: 'Plus-Minus',
+    grades: 'Noten',
+}
+
+function allowedEntryTypeGroupList(mode) {
+    if (!mode || mode === 'all') return [...entryTypeGroupOrder]
+    return entryTypeGroups(mode)
 }
 
 function entryPartWeightError(value) {
@@ -1441,11 +1774,6 @@ function entryAdjustmentError(plus, minus) {
         ? 'Bitte für Plus und Minus jeweils eine Zahl ab 0 eingeben. Kommazahlen sind erlaubt.' : ''
 }
 
-function entrySpecialProperties(entry) {
-    const codes = specialPropertyOptions.map((option) => option.value)
-    return codes.filter((code) => (entry.enabled_special_properties ?? codes).includes(code))
-}
-
 function parseGradingNumber(value) {
     if (value === null || value === undefined || typeof value === 'boolean' || String(value).trim() === '') return NaN
     return Number(String(value).trim().replace(',', '.'))
@@ -1483,7 +1811,7 @@ function pointThresholdError(thresholds, maximum) {
     const error = freeGradeThresholdError('points', thresholds)
     if (error) return error
     const maximumPoints = parseGradingNumber(maximum)
-    if (!Number.isFinite(maximumPoints) || maximumPoints <= 0) return 'Bitte unter Benotung eine gültige maximale Punktzahl festlegen.'
+    if (!Number.isFinite(maximumPoints) || maximumPoints <= 0) return 'Bitte unter „Leistungsarten“ eine gültige maximale Punktzahl festlegen.'
     return Object.values(thresholds).some((value) => parseGradingNumber(value) < 0 || parseGradingNumber(value) > maximumPoints)
         ? `Die Notengrenzen müssen zwischen 0 und ${maximumPoints.toLocaleString('de-AT')} Punkten liegen.` : ''
 }
@@ -1511,6 +1839,7 @@ const tableMarkingColors = [
     { value: 'purple', label: 'Violett', swatch: '#8b5cf6' },
     { value: 'red', label: 'Rot', swatch: '#ef4444' },
 ]
+const tableMarkings = Object.fromEntries(tableMarkingColors.map((option) => [option.value, option]))
 
 function entryPropertyMode(entry) {
     if (entry.properties_mode !== 'fixed') return entry.properties_mode
@@ -1578,7 +1907,7 @@ function calculationIssueForEntry(entry, gradingParts, entries) {
     if (pointSumPart) {
         if (entry.properties_mode !== 'points') return ''
         const maximum = parseGradingNumber(entry.maximum_points)
-        return Number.isFinite(maximum) && maximum > 0 ? '' : 'Bitte unter Benotung eine gültige maximale Punktzahl festlegen.'
+        return Number.isFinite(maximum) && maximum > 0 ? '' : 'Bitte unter „Leistungsarten“ eine gültige maximale Punktzahl festlegen.'
     }
     const inheritedWeighting = individualPointWeighting(entry, gradingParts)
     if (inheritedWeighting === 'weighted') {
@@ -1608,7 +1937,7 @@ function calculationIssueForEntry(entry, gradingParts, entries) {
     if (usesFreeGrading(entry)) {
         const properties = entryCalculationProperties(entry).filter((property) => !specialPropertyOptions.some((option) => option.value === property))
         if (properties.some((property) => normalizePropertyEvaluation(entry.property_evaluations?.find((item) => item.property === property)?.evaluation) === null)) {
-            return 'Für eine Eigenschaft fehlt die Wertezuordnung unter Benotung.'
+            return 'Für eine Eigenschaft fehlt die Wertezuordnung unter „Leistungsarten“.'
         }
         const mode = entry.free_grading_mode === 'points' ? 'points' : 'deficit_points'
         return freeGradeThresholdError(mode, mode === 'points' ? entry.free_points_grade_thresholds : entry.free_deficit_grade_thresholds)
@@ -1617,7 +1946,7 @@ function calculationIssueForEntry(entry, gradingParts, entries) {
 }
 
 export default {
-    components: { ItsGridBox, GradingGroupFrame },
+    components: { ItsGridBox, GradingGroupFrame, GradingOverviewList, GradingOverallSummary },
 
     data() {
         return {
@@ -1666,7 +1995,7 @@ export default {
             activeAreaId: null,
             activeCategory: 'Benotung',
             tableMarkingColors,
-            specialPropertyOptions,
+            tableMarkings,
             standardPercentageGrades,
             editDialogOpen: false,
             deleteDialogOpen: false,
@@ -1698,9 +2027,17 @@ export default {
             isSavingGradingPart: false,
             isDeletingGradingPart: false,
             isAssigningGradingEntry: false,
+            isAddingDirectGrading: false,
+            addingDirectGradingEntryId: null,
             isCopyingEntries: false,
             isImportingPreviousYear: false,
             selectedEntryId: null,
+            signScaleRows: [],
+            signScaleRowSequence: 0,
+            signScaleWasLegacy: false,
+            signScaleEditingId: null,
+            signScaleEditingBackup: null,
+            maximumSignScaleRows,
             deleteEntryId: null,
             editingAreaId: null,
             editingGradingPartId: null,
@@ -1727,7 +2064,6 @@ export default {
                 maximum_points: null,
                 fixed_properties: ['1', '2', '3', '4', '5'],
                 property_evaluations: [],
-                enabled_special_properties: specialPropertyOptions.map((option) => option.value),
                 has_notifications: false,
                 notification_recipients: [],
                 eduflow_info: false,
@@ -1743,8 +2079,11 @@ export default {
         },
         categoryOptions() {
             const categories = ['Benotung', 'Verhalten', 'Weitere']
-            if (this.calculationsEnabled) categories.splice(1, 0, 'Berechnung')
+            if (this.calculationsEnabled) categories.splice(1, 0, 'Berechnung', 'Berechnung neu')
             return categories
+        },
+        showsEntryList() {
+            return this.activeCategory !== 'Berechnung' && this.activeCategory !== 'Berechnung neu'
         },
         simulationStorageKey() {
             const config = this.simulationAdminStore?.config
@@ -1763,6 +2102,9 @@ export default {
         },
         simulationEntryOptions() {
             if (this.simulationEntryMode === 'grades') return ['1', '2', '3', '4', '5']
+            if (this.simulationEntryMode === 'plus_minus' && Array.isArray(this.simulationEntryDefinition?.sign_scale)) {
+                return teachingSignScaleItems(this.simulationEntryDefinition.sign_scale).map(({ value }) => value)
+            }
             return this.simulationEntryDefinition && ['fixed', 'free'].includes(this.simulationEntryMode)
                 ? entryCalculationProperties(this.simulationEntryDefinition).map(String) : []
         },
@@ -1871,10 +2213,9 @@ export default {
         calculationDialogAdditionalProperties() {
             const entry = this.calculationDialogEntry
             if (!entry) return []
-            const specials = entrySpecialProperties(entry)
+            const specials = specialPropertyOptions.map((option) => option.value)
             const properties = [...new Set([...specials, ...(entry.fixed_properties || []), ...(entry.property_evaluations || []).map((item) => item.property)])]
                 .filter((property) => !['1', '2', '3', '4', '5'].includes(property))
-                .filter((property) => !specialPropertyOptions.some((option) => option.value === property) || specials.includes(property))
             return properties.map((property) => ({ value: property,
                 label: specialPropertyOptions.find((option) => option.value === property)?.label ?? property,
                 evaluation: normalizePropertyEvaluation(entry.property_evaluations?.find((item) => item.property === property)?.evaluation) === 'ignored'
@@ -1966,7 +2307,7 @@ export default {
                 || this.entryCopyDialogOpen || this.previousYearImportDialogOpen
                 || this.isSaving || this.isDeleting || this.isSavingArea
                 || this.isDeletingArea || this.isSavingGradingPart || this.isDeletingGradingPart
-                || this.isCopyingEntries || this.isImportingPreviousYear) return 'dialog'
+                || this.isAddingDirectGrading || this.isCopyingEntries || this.isImportingPreviousYear) return 'dialog'
             if (this.semesterDrafts[this.activeAreaId] || this.isSavingSemesters) return 'semesters'
             if (this.assignGradingPartId || this.isAssigningGradingEntry) return 'assignment'
 
@@ -2013,6 +2354,49 @@ export default {
                     : ordered[0] || 'none'
             },
         },
+        neuAssignmentSavedEntries() {
+            if (!this.assignGradingPartId) return []
+            return this.calculationEntries.filter((entry) => entry.teaching_entry_grading_part_id === this.assignGradingPartId)
+        },
+        neuAssignmentSavedGroups() {
+            return [...new Set(this.neuAssignmentSavedEntries.map((entry) => entryTypeGroup(entry)))]
+        },
+        neuAssignmentIsMixedLegacy() {
+            return this.neuAssignmentSavedGroups.length > 1
+        },
+        neuAssignmentAllowedMode() {
+            return this.gradingPartPendingAssignment?.allowed_entry_types ?? 'all'
+        },
+        neuAssignmentDraftLockGroup() {
+            if (this.neuAssignmentSavedEntries.length) return null
+            const selectedIds = new Set(this.selectedGradingEntryIds)
+            const firstSelected = this.calculationEntries.find((entry) => selectedIds.has(entry.id))
+            return firstSelected ? entryTypeGroup(firstSelected) : null
+        },
+        neuAssignmentNewGroups() {
+            if (this.neuAssignmentIsMixedLegacy) return []
+            let groups = allowedEntryTypeGroupList(this.neuAssignmentAllowedMode)
+            if (this.neuAssignmentSavedGroups.length === 1) {
+                groups = groups.filter((group) => group === this.neuAssignmentSavedGroups[0])
+            } else if (this.neuAssignmentDraftLockGroup) {
+                groups = groups.filter((group) => group === this.neuAssignmentDraftLockGroup)
+            }
+            return groups
+        },
+        neuAssignmentSummaryText() {
+            if (this.neuAssignmentIsMixedLegacy) return 'Gemischte Typgruppen im Bestand'
+            const groups = this.neuAssignmentNewGroups
+            if (!groups.length) return 'Keine weiteren Typgruppen zulässig'
+            if (groups.length > 1) return 'Die erste Auswahl legt den Typ fest.'
+            return `Nur ${groups.map((group) => entryTypeGroupAssignmentLabels[group]).filter(Boolean).join(' und ')}`
+        },
+        neuAssignmentVisibleEntries() {
+            return this.calculationEntries.filter((entry) => {
+                if (entry.teaching_entry_grading_part_id === this.assignGradingPartId) return true
+                if (this.neuAssignmentIsMixedLegacy) return false
+                return this.neuAssignmentNewGroups.includes(entryTypeGroup(entry))
+            })
+        },
         calculationAreas() {
             return this.gradingParts
                 .filter((gradingPart) => gradingPart.teaching_entry_area_id === this.activeAreaId)
@@ -2029,6 +2413,10 @@ export default {
                     entries: this.calculationEntries.filter((entry) => entry.teaching_entry_grading_part_id === gradingPart.id),
                 }))
         },
+        unassignedCalculationEntries() {
+            const areaPartIds = new Set(this.calculationAreas.map((part) => part.gradingPartId))
+            return this.calculationEntries.filter((entry) => !areaPartIds.has(entry.teaching_entry_grading_part_id))
+        },
         gradingGroups() {
             return this.areas.find((area) => area.id === this.activeAreaId)?.grading_part_groups || []
         },
@@ -2037,6 +2425,108 @@ export default {
         },
         gradingAdjustmentStates() {
             return gradingAdjustmentState(this.gradingGroups, this.gradingParts.filter((part) => part.teaching_entry_area_id === this.activeAreaId))
+        },
+        neuWeightDialogFixedPercentageHint() {
+            if (this.activeCategory !== 'Berechnung neu' || !this.gradingWeightLevel) return ''
+            const hasFixedPercentages = (this.gradingParts || []).some((part) => part.teaching_entry_area_id === this.activeAreaId
+                && part.fixed_percentage !== null && part.fixed_percentage !== undefined)
+            return hasFixedPercentages
+                ? 'Beim Speichern ersetzen diese Gewichte die bisherigen festen Prozentanteile der Gesamtnote. Ohne Speichern bleibt die bisherige Gewichtung erhalten.'
+                : ''
+        },
+        neuAvailableHint() {
+            const area = this.areas.find((area) => area.id === this.activeAreaId)
+            return area?.exclude_unassigned_from_grade === true
+                ? 'Nicht ausgewählte Leistungsarten zählen nicht mit.'
+                : 'Noch keiner Bewertung zugeordnet.'
+        },
+        neuOverviewBlocks() {
+            const isDirectBlock = (block) => !block.group && this.isDirectGradingPart(block.parts?.[0])
+            return [
+                ...this.calculationBlocks.filter(isDirectBlock),
+                ...this.calculationBlocks.filter((block) => !isDirectBlock(block)),
+            ]
+        },
+        neuOverallSummary() {
+            const rootWeights = this.areas.find((area) => area.id === this.activeAreaId)?.grading_level_weights ?? null
+            const independentBlocks = this.calculationBlocks.filter((block) => block.group
+                || !['sign_adjust', 'sign_points'].includes(block.parts[0]?.points_assessment_mode))
+            const blockWeight = (block) => {
+                if (!Array.isArray(rootWeights)) return null
+                const row = block.group
+                    ? rootWeights.find((item) => item.group_id === block.group.id)
+                    : rootWeights.find((item) => item.part_id === block.parts[0]?.gradingPartId)
+                const weight = parseGradingNumber(row?.weight)
+                return Number.isFinite(weight) && weight > 0 ? weight : null
+            }
+            const hasExplicitWeights = Array.isArray(rootWeights)
+                && rootWeights.length === independentBlocks.length
+                && independentBlocks.every((block) => blockWeight(block) !== null)
+            const contributors = independentBlocks.map((block) => ({
+                key: block.id,
+                name: this.gradingBlockContributorName(block),
+                ...(hasExplicitWeights ? { weightLabel: `Gewicht ${blockWeight(block).toLocaleString('de-AT')}` } : {}),
+            }))
+            const directContributorCount = independentBlocks
+                .filter((block) => !block.group && this.isDirectGradingPart(block.parts[0])).length
+            const hasDirectContributors = directContributorCount > 0
+            const hasOtherContributors = directContributorCount < independentBlocks.length
+
+            if (this.isGradingAdjustmentContext()) {
+                const rootAdjustments = Object.values(this.gradingAdjustmentStates || {}).filter((state) => state.context === 'root')
+                const validAdjustment = rootAdjustments.length > 0 && rootAdjustments.every((state) => !state.message)
+                return {
+                    message: validAdjustment
+                        ? 'Die Basisnote wird durch eine andere Gruppe angepasst.'
+                        : 'Die Gesamtnote wird über die bestehende Anpassungsstruktur gebildet.',
+                    contributors,
+                    actionLabel: '',
+                }
+            }
+
+            if (!this.calculationBlocks.length) {
+                return {
+                    message: 'Noch keine Leistungsarten ausgewählt.',
+                    contributors: [],
+                    actionLabel: '',
+                }
+            }
+
+            if (contributors.length === 1) {
+                return {
+                    message: hasDirectContributors
+                        ? 'Aus dieser Leistungsart entsteht die Gesamtnote.'
+                        : 'Aus der Gruppennote entsteht die Gesamtnote.',
+                    contributors,
+                    actionLabel: '',
+                }
+            }
+
+            const hasStructure = this.gradingGroups.length > 0 || rootWeights !== null
+            if (!hasStructure) {
+                const message = hasDirectContributors
+                    ? (hasOtherContributors
+                        ? 'Direkte Leistungsarten und Gruppennoten werden nach ihrer bisherigen Gewichtung zusammengeführt.'
+                        : 'Direkte Leistungsarten werden nach ihrer bisherigen Gewichtung zusammengeführt.')
+                    : 'Die Gruppennoten werden nach ihrer bisherigen Gewichtung zusammengeführt.'
+                return { message, contributors, actionLabel: 'Gewichtung bearbeiten' }
+            }
+
+            if (hasExplicitWeights) {
+                const message = hasDirectContributors
+                    ? (hasOtherContributors
+                        ? 'Leistungsarten und Gruppennoten fließen in die Gesamtnote ein.'
+                        : 'Diese Leistungsarten zählen direkt in die Gesamtnote ein.')
+                    : 'Diese Gruppennoten fließen in die Gesamtnote ein.'
+                return { message, contributors, actionLabel: 'Gewichtung bearbeiten' }
+            }
+
+            const message = hasDirectContributors
+                ? (hasOtherContributors
+                    ? 'Lege fest, wie stark Leistungsarten und Gruppennoten zählen.'
+                    : 'Lege fest, wie stark die einzelnen Leistungsarten zählen.')
+                : 'Lege fest, wie stark die Gruppennoten zählen.'
+            return { message, contributors, actionLabel: 'Gewichtung festlegen' }
         },
         calculationBlocks() {
             const makeBlock = (group, visited = []) => ({ id: group.id, group,
@@ -2110,9 +2600,59 @@ export default {
         entryUsesSokrates() {
             return this.entryForm.category === 'Weitere' && ['FW', 'LA', 'NB'].includes(String(this.entryForm.short_name).trim().toUpperCase())
         },
+        signScaleErrors() {
+            return signScaleRowErrors(this.signScaleRows)
+        },
+        signScaleDisplayRows() {
+            const rows = this.signScaleRows || []
+            const rowErrors = this.signScaleErrors || signScaleRowErrors(rows)
+            const formErrors = this.formErrors || {}
+            const editingId = this.signScaleEditingId
+            const backup = this.signScaleEditingBackup
+            const toMessages = (value) => Array.isArray(value) ? value.filter(Boolean) : (value ? [String(value)] : [])
+            const serverMessages = (payloadIndex, field) => toMessages(formErrors[`sign_scale.${payloadIndex}.${field}`])
+
+            const anchors = [
+                { key: 'sign-scale-anchor-plus', type: 'anchor', mark: '+', valueLabel: '+1', sortValue: 1, isNew: false },
+                { key: 'sign-scale-anchor-minus', type: 'anchor', mark: '−', valueLabel: '−1', sortValue: -1, isNew: false },
+            ]
+            const rowItems = rows.map((row, payloadIndex) => {
+                const isEditing = row.id === editingId
+                const isNew = isEditing && Boolean(backup?.isNew)
+                const error = rowErrors[payloadIndex] || { property: '', value: '' }
+                const propertyServerErrors = serverMessages(payloadIndex, 'property')
+                const valueServerErrors = serverMessages(payloadIndex, 'evaluation')
+                const sortValue = isEditing
+                    ? (backup?.sortValue ?? signScaleNumber(row.value) ?? 0)
+                    : (signScaleNumber(row.value) ?? 0)
+                const showLocalErrors = Boolean(row.property || row.value)
+
+                return {
+                    key: `sign-scale-row-${row.id}`,
+                    type: 'row',
+                    row,
+                    payloadIndex,
+                    isEditing,
+                    isNew,
+                    sortValue,
+                    propertyErrors: propertyServerErrors.length ? propertyServerErrors : (showLocalErrors ? error.property : ''),
+                    valueErrors: valueServerErrors.length ? valueServerErrors : (showLocalErrors ? error.value : ''),
+                    serverErrors: [...propertyServerErrors, ...valueServerErrors],
+                    hasErrors: Boolean(error.property || error.value),
+                }
+            })
+
+            const sortable = [...anchors, ...rowItems.filter((item) => !item.isNew)]
+            sortable.sort((left, right) => right.sortValue - left.sortValue)
+            const bottom = rowItems.filter((item) => item.isNew)
+
+            return [...sortable, ...bottom].map((item, index) => ({ ...item, position: index + 1 }))
+        },
         canSaveEntry() {
             if (this.entryMaximumPointsError) return false
             if (this.entryPropertyValuesError) return false
+            if (this.entryForm.category === 'Benotung' && this.entryForm.properties_mode === 'plus_minus'
+                && this.signScaleErrors?.some((error) => error.property || error.value)) return false
             return Boolean(
                 String(this.entryForm.short_name).trim() &&
                 String(this.entryForm.name).trim() &&
@@ -2273,10 +2813,26 @@ export default {
             const label = /note$/i.test(name.trim()) ? name : `${name}-Note`
             return hasOnlyStandardGradeEntries(block.parts[0]?.entries || []) && block.parts[0]?.is_required === false && !/\(optional\)/i.test(name) ? `${label} (optional)` : label
         },
+        directGradingEntry(part) {
+            const partId = part?.gradingPartId ?? part?.id
+            if (!partId || part?.is_direct_grading !== true) return null
+            const entries = this.calculationEntries.filter((entry) => entry.teaching_entry_grading_part_id === partId)
+            return entries.length === 1 ? entries[0] : null
+        },
+        isDirectGradingPart(part) {
+            return Boolean(this.directGradingEntry(part))
+        },
+        partOverviewName(part) {
+            return this.directGradingEntry(part)?.name || part?.name || ''
+        },
+        gradingBlockContributorName(block) {
+            const directEntry = block?.group ? null : this.directGradingEntry(block?.parts?.[0])
+            return directEntry ? (directEntry.name || block.parts[0].name) : this.gradingLevelBlockName(block)
+        },
         openGradingLevelWeightDialog() {
             if (isAdjustmentContext(this)) return
             this.gradingWeightLevel = true
-            this.gradingWeightGroup = { name: 'Semesternote' }
+            this.gradingWeightGroup = { name: this.activeCategory === 'Berechnung neu' ? 'Gesamtnote' : 'Semesternote' }
             this.gradingGroupWeightRows = this.calculationBlocks.map((block) => ({
                 ...(block.group ? { group_id: block.group.id } : { part_id: block.parts[0].gradingPartId }),
                 name: this.gradingLevelBlockName(block), weight: this.gradingLevelBlockWeight(block) ?? 1,
@@ -2661,10 +3217,14 @@ export default {
             if (entry.properties_mode === 'points') return pointsMaximumLabel(entry)
             return this.propertyModeLabel(entryPropertyMode(entry))
         },
-        enabledSpecialPropertyOptions(entry) {
-            return specialPropertyOptions.filter((option) => entrySpecialProperties(entry).includes(option.value))
+        entryOverviewValues(entry) {
+            if (!['fixed', 'free'].includes(entryPropertyMode(entry))) return []
+
+            return (entry.fixed_properties ?? []).filter((property) => !specialPropertyOptions.some((option) => option.value === property))
         },
         selectPropertyMode(mode) {
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
             if (mode === 'grades') {
                 this.entryForm.properties_mode = 'fixed'
                 this.entryForm.fixed_properties = ['1', '2', '3', '4', '5']
@@ -2762,7 +3322,7 @@ export default {
             try {
                 const [areaResponse, entryResponse, gradingPartResponse] = await Promise.all([
                     axios.get('/api/admin/teaching/entry_areas'),
-                    axios.get('/api/admin/teaching/entry_definitions'),
+                    axios.get(indexEntryDefinitions.url()),
                     axios.get('/api/admin/teaching/entry_grading_parts'),
                 ])
                 this.areas = areaResponse.data?.data || []
@@ -2798,7 +3358,6 @@ export default {
                 maximum_points: null,
                 fixed_properties: this.activeCategory === 'Benotung' ? ['1', '2', '3', '4', '5'] : [],
                 property_evaluations: [],
-                enabled_special_properties: specialPropertyOptions.map((option) => option.value),
                 has_notifications: false,
                 notification_recipients: [],
                 eduflow_info: false,
@@ -2809,14 +3368,28 @@ export default {
         openCreateDialog() {
             this.selectedEntryId = null
             this.entryForm = this.createEmptyEntry()
+            this.signScaleRows = []
+            this.signScaleRowSequence = 0
+            this.signScaleWasLegacy = false
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
             this.formErrors = {}
             this.editDialogOpen = true
         },
         openEditDialog(entry) {
+            const { enabled_special_properties: _legacyOptions, sign_scale: signScale, ...entryData } = entry
             this.selectedEntryId = entry.id
+            this.signScaleRows = orderedSignScale(signScale ?? []).map((level, index) => ({
+                id: index + 1,
+                property: level.property,
+                value: String(level.evaluation).replace('.', ','),
+            }))
+            this.signScaleRowSequence = this.signScaleRows.length
+            this.signScaleWasLegacy = entry.properties_mode === 'plus_minus' && !Array.isArray(signScale)
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
             this.entryForm = {
-                ...entry,
-                enabled_special_properties: entrySpecialProperties(entry),
+                ...entryData,
                 maximum_points: entry.maximum_points ?? null,
                 has_properties: entry.category === 'Benotung',
                 properties_mode: entryPropertyMode(entry) === 'grades' ? 'fixed' : entryPropertyMode(entry),
@@ -2834,7 +3407,111 @@ export default {
         closeEditDialog() {
             this.editDialogOpen = false
             this.selectedEntryId = null
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
             this.formErrors = {}
+        },
+        signScaleValueLabel(value) {
+            const number = signScaleNumber(value)
+            if (number === null) return String(value ?? '')
+            if (number === 0) return '0'
+            const formatted = String(Math.abs(number)).replace('.', ',')
+            return number > 0 ? `+${formatted}` : `−${formatted}`
+        },
+        focusSignScaleTarget(targetId = null) {
+            this.$nextTick(() => {
+                const element = (targetId ? document.getElementById(targetId) : null) || document.getElementById('sign-scale-add-button')
+                if (!element) return
+                const focusable = element.matches?.('input, button') ? element : (element.querySelector?.('input, button') || element)
+                focusable?.focus?.()
+            })
+        },
+        editSignScaleRow(id) {
+            if (this.isSaving || this.signScaleEditingId !== null) return
+            const row = this.signScaleRows.find((item) => item.id === id)
+            if (!row) return
+
+            this.signScaleEditingId = id
+            this.signScaleEditingBackup = {
+                property: row.property,
+                value: row.value,
+                sortValue: signScaleNumber(row.value),
+                isNew: false,
+            }
+            this.focusSignScaleTarget(`sign-scale-property-${id}`)
+        },
+        addSignScaleRow() {
+            if (this.isSaving || this.signScaleEditingId !== null || this.signScaleRows.length >= maximumSignScaleRows) return
+
+            const id = ++this.signScaleRowSequence
+            this.signScaleRows.push({ id, property: '', value: '' })
+            this.signScaleEditingId = id
+            this.signScaleEditingBackup = { property: '', value: '', sortValue: null, isNew: true }
+            this.focusSignScaleTarget(`sign-scale-property-${id}`)
+        },
+        confirmSignScaleRow(id) {
+            if (this.isSaving || this.signScaleEditingId !== id) return
+            const index = this.signScaleRows.findIndex((row) => row.id === id)
+            if (index === -1) return
+
+            const errors = signScaleRowErrors(this.signScaleRows)[index]
+            if (errors.property || errors.value) return
+
+            this.signScaleRows[index].property = String(this.signScaleRows[index].property ?? '').trim()
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
+            this.formErrors = Object.fromEntries(Object.entries(this.formErrors || {}).filter(([field]) =>
+                field !== `sign_scale.${index}.property` && field !== `sign_scale.${index}.evaluation`))
+            this.focusSignScaleTarget(`sign-scale-edit-${id}`)
+        },
+        cancelSignScaleRowEdit(id) {
+            if (this.isSaving || this.signScaleEditingId !== id) return
+
+            const backup = this.signScaleEditingBackup
+            const index = this.signScaleRows.findIndex((row) => row.id === id)
+            if (backup?.isNew) {
+                this.signScaleRows = this.signScaleRows.filter((row) => row.id !== id)
+            } else {
+                const row = this.signScaleRows.find((item) => item.id === id)
+                if (row) {
+                    row.property = backup?.property ?? row.property
+                    row.value = backup?.value ?? row.value
+                }
+            }
+            this.signScaleEditingId = null
+            this.signScaleEditingBackup = null
+            this.formErrors = Object.fromEntries(Object.entries(this.formErrors || {}).filter(([field]) =>
+                field !== `sign_scale.${index}.property` && field !== `sign_scale.${index}.evaluation`))
+
+            this.focusSignScaleTarget(backup?.isNew ? null : `sign-scale-edit-${id}`)
+        },
+        removeSignScaleRow(id) {
+            if (this.isSaving) return
+
+            const index = this.signScaleRows.findIndex((row) => row.id === id)
+            if (index === -1) return
+
+            this.signScaleRows = this.signScaleRows.filter((row) => row.id !== id)
+            if (this.signScaleEditingId === id) {
+                this.signScaleEditingId = null
+                this.signScaleEditingBackup = null
+            }
+            this.formErrors = Object.fromEntries(Object.entries(this.formErrors || {}).filter(([field]) => !field.startsWith('sign_scale.')))
+            this.$nextTick(() => {
+                const neighbor = this.signScaleRows[index] || this.signScaleRows[index - 1]
+                const target = document.getElementById(neighbor ? `sign-scale-edit-${neighbor.id}` : 'sign-scale-add-button')
+                target?.focus?.()
+            })
+        },
+        focusAdjacentSignScaleRow(id, direction) {
+            const compactIds = this.signScaleDisplayRows
+                .filter((item) => item.type === 'row')
+                .map((item) => item.row.id)
+            const index = compactIds.indexOf(id)
+            const nextId = index === -1 ? undefined : compactIds[index + direction]
+            if (nextId === undefined) return
+
+            document.getElementById(`sign-scale-edit-${nextId}`)?.focus?.()
         },
         async saveEntry() {
             if (!this.canSaveEntry) return
@@ -2849,13 +3526,16 @@ export default {
             const hasTableMarking = this.entryForm.category === 'Benotung' && this.entryForm.has_table_marking
             const allowedTableMarkingColors = tableMarkingColors.map((colorOption) => colorOption.value)
             const allowedNotificationRecipients = ['class_teacher', 'parents', 'student']
+            const usesSignScale = hasProperties && this.entryForm.properties_mode === 'plus_minus'
+            const signScaleRows = this.signScaleRows ?? []
+            if (usesSignScale && signScaleRowErrors(signScaleRows).some((error) => error.property || error.value)) return
+
             const payload = {
                 ...this.entryForm,
                 name: this.entryForm.name.trim(),
                 description: String(this.entryForm.description || '').trim() || null,
                 has_properties: hasProperties,
                 maximum_points: hasProperties && this.entryForm.properties_mode === 'points' ? parseGradingNumber(this.entryForm.maximum_points) : null,
-                enabled_special_properties: hasProperties ? entrySpecialProperties(this.entryForm) : [],
                 fixed_properties:
                     hasProperties && ['fixed', 'free'].includes(this.entryForm.properties_mode)
                         ? [...new Set(this.entryForm.fixed_properties.map((value) => String(value).trim()).filter(Boolean))]
@@ -2872,10 +3552,14 @@ export default {
                         ? this.entryForm.table_marking_color
                         : null,
             }
+            if (usesSignScale) {
+                payload.sign_scale = signScaleRows
+                    .map((row) => ({ property: row.property.trim(), evaluation: signScaleNumber(row.value) }))
+            }
             if (hasProperties && entryPropertyMode(this.entryForm) === 'free') {
                 payload.property_evaluations = (this.entryForm.property_evaluations || [])
-                    .filter((item) => payload.fixed_properties.includes(item.property) && item.evaluation !== null)
-                    .filter((item) => !specialPropertyOptions.some((option) => option.value === item.property) || payload.enabled_special_properties.includes(item.property))
+                    .filter((item) => item.evaluation !== null && (payload.fixed_properties.includes(item.property)
+                        || specialPropertyOptions.some((option) => option.value === item.property)))
                     .map((item) => ({ property: item.property, evaluation: item.evaluation === 'ignored' ? 'ignored' : parseGradingNumber(item.evaluation) }))
             } else {
                 delete payload.property_evaluations
@@ -2885,8 +3569,8 @@ export default {
             delete payload.standard_grade_occurrences
             try {
                 const response = this.selectedEntryId
-                    ? await axios.put(`/api/admin/teaching/entry_definitions/${this.selectedEntryId}`, payload)
-                    : await axios.post('/api/admin/teaching/entry_definitions', payload)
+                    ? await axios.put(updateEntryDefinition.url(this.selectedEntryId), payload)
+                    : await axios.post(storeEntryDefinition.url(), payload)
                 const saved = response.data.data
                 const index = this.entries.findIndex((entry) => entry.id === saved.id)
                 if (index === -1) this.entries.push(saved)
@@ -2903,6 +3587,8 @@ export default {
             }
         },
         openDeleteDialog(entry) {
+            if (entry.is_in_use === true) return
+
             this.deleteEntryId = entry.id
             this.deleteDialogOpen = true
         },
@@ -2911,14 +3597,20 @@ export default {
             this.deleteEntryId = null
         },
         async confirmDelete() {
-            if (!this.deleteEntryId) return
+            const entry = this.entryPendingDeletion
+            if (!entry || entry.is_in_use === true || this.isDeleting) return
+
             this.isDeleting = true
             try {
-                await axios.delete(`/api/admin/teaching/entry_definitions/${this.deleteEntryId}`)
-                this.entries = this.entries.filter((entry) => entry.id !== this.deleteEntryId)
+                await axios.delete(destroyEntryDefinition.url(entry.id))
+                this.entries = this.entries.filter((item) => item.id !== entry.id)
                 this.closeDeleteDialog()
             } catch (error) {
                 this.notifyError(error)
+                if (error?.response?.status === 409) {
+                    this.closeDeleteDialog()
+                    await this.loadData()
+                }
             } finally {
                 this.isDeleting = false
             }
@@ -3146,12 +3838,44 @@ export default {
             this.gradingPartDeleteDialogOpen = false
             this.deleteGradingPartId = null
         },
+        async addDirectGradingEntry(entry) {
+            if (!entry?.id || this.isAddingDirectGrading || this.isLoading || this.isEditing) return
+            const areaId = this.activeAreaId
+            if (!areaId || entry.teaching_entry_area_id !== areaId || entry.category !== 'Benotung') return
+
+            this.isAddingDirectGrading = true
+            this.addingDirectGradingEntryId = entry.id
+            try {
+                const response = await axios.post(storeGradingPart.url(), {
+                    teaching_entry_area_id: areaId,
+                    direct_entry_definition_id: entry.id,
+                })
+                const savedPart = response.data?.data
+                if (savedPart) {
+                    const partIndex = this.gradingParts.findIndex((part) => part.id === savedPart.id)
+                    if (partIndex === -1) this.gradingParts.push(savedPart)
+                    else this.gradingParts.splice(partIndex, 1, savedPart)
+                }
+                if (response.data?.entry_area) {
+                    const areaIndex = this.areas.findIndex((area) => area.id === response.data.entry_area.id)
+                    if (areaIndex !== -1) this.areas.splice(areaIndex, 1, response.data.entry_area)
+                }
+                for (const updatedEntry of response.data?.entry_definitions || []) this.replaceGradingEntry(updatedEntry)
+            } catch (error) {
+                this.notifyError(error)
+            } finally {
+                this.isAddingDirectGrading = false
+                this.addingDirectGradingEntryId = null
+            }
+        },
         async confirmGradingPartDelete() {
             if (!this.deleteGradingPartId) return
 
             this.isDeletingGradingPart = true
             try {
                 const deletedGradingPartId = this.deleteGradingPartId
+                const deletedPart = this.gradingParts.find((part) => part.id === deletedGradingPartId)
+                const isDirectPart = deletedPart?.is_direct_grading === true
                 await axios.delete(`/api/admin/teaching/entry_grading_parts/${deletedGradingPartId}`)
                 this.gradingParts = this.gradingParts.filter((gradingPart) => gradingPart.id !== deletedGradingPartId)
                 for (const area of this.areas || []) {
@@ -3159,7 +3883,12 @@ export default {
                         group.part_ids = group.part_ids.filter((partId) => partId !== deletedGradingPartId)
                         if (group.weights?.some((row) => row.part_id === deletedGradingPartId)) delete group.weights
                     }
-                    if (area.grading_level_weights?.some((row) => row.part_id === deletedGradingPartId)) area.grading_level_weights = null
+                    if (isDirectPart && Array.isArray(area.grading_level_weights)) {
+                        const remainingWeights = area.grading_level_weights.filter((row) => row.part_id !== deletedGradingPartId)
+                        area.grading_level_weights = remainingWeights.length ? remainingWeights : null
+                    } else if (area.grading_level_weights?.some((row) => row.part_id === deletedGradingPartId)) {
+                        area.grading_level_weights = null
+                    }
                 }
                 this.entries = this.entries.map((entry) => entry.teaching_entry_grading_part_id === deletedGradingPartId
                     ? { ...entry, teaching_entry_grading_part_id: null }
@@ -3204,12 +3933,31 @@ export default {
             const part = this.gradingPartPendingAssignment
             return gradingPartAllowsEntry(part ? { ...part, allowed_entry_types: this.assignmentAllowedEntryTypes ?? part.allowed_entry_types } : null, entry)
         },
+        entryAssignmentTypeLabel(entry) {
+            return entryTypeGroupShortLabels[entryTypeGroup(entry)] || ''
+        },
+        canSelectNeuGradingEntry(entry) {
+            if (!entry?.id || !this.assignGradingPartId) return false
+            return this.neuAssignmentVisibleEntries.some((candidate) => candidate.id === entry.id)
+        },
+        toggleNeuGradingEntrySelection(entry) {
+            if (!entry?.id || this.isAssigningGradingEntry) return
+            if (this.selectedGradingEntryIds.includes(entry.id)) {
+                this.selectedGradingEntryIds = this.selectedGradingEntryIds.filter((entryId) => entryId !== entry.id)
+                return
+            }
+            if (!this.canSelectNeuGradingEntry(entry)) return
+            this.selectedGradingEntryIds = [...this.selectedGradingEntryIds, entry.id]
+        },
         gradingPartName(gradingPartId) {
             const gradingPart = this.gradingParts.find((part) => part.id === gradingPartId)
 
             return gradingPart?.name || 'anderer Benotungsteil'
         },
         async saveGradingEntryAssignments() {
+            if (this.activeCategory === 'Berechnung neu') {
+                return this.saveNeuGradingEntryAssignments()
+            }
             if (this.assignmentAllowedEntryTypes === 'none') return
             if (!this.assignGradingPartId || this.isAssigningGradingEntry) return
 
@@ -3265,9 +4013,71 @@ export default {
                 this.isAssigningGradingEntry = false
             }
         },
+        async saveNeuGradingEntryAssignments() {
+            if (!this.assignGradingPartId || this.isAssigningGradingEntry) return
+
+            const gradingPartId = this.assignGradingPartId
+            const gradingPart = this.gradingPartPendingAssignment
+            if (!gradingPart) return
+
+            const selectedEntryIds = new Set(this.selectedGradingEntryIds)
+            const savedEntries = this.neuAssignmentSavedEntries
+            const savedGroups = new Set(savedEntries.map((entry) => entryTypeGroup(entry)))
+            const additions = this.calculationEntries.filter(
+                (entry) => selectedEntryIds.has(entry.id) && entry.teaching_entry_grading_part_id !== gradingPartId,
+            )
+
+            if (additions.length) {
+                const additionGroups = new Set(additions.map((entry) => entryTypeGroup(entry)))
+                const violatesSetting = additions.some((entry) => !gradingPartAllowsEntry(gradingPart, entry))
+                const violatesSavedGroup = savedGroups.size === 1 && [...additionGroups].some((group) => !savedGroups.has(group))
+                const violatesEmptyDraftLock = savedEntries.length === 0 && additionGroups.size > 1
+                const violatesMixedLegacy = savedGroups.size > 1
+
+                if (violatesSetting || violatesSavedGroup || violatesEmptyDraftLock || violatesMixedLegacy) {
+                    this.notifyError(new Error('Ausgewählte Leistungsarten passen nicht zu den zulässigen Typgruppen. Es wurden keine Änderungen gespeichert.'))
+                    return
+                }
+            }
+
+            const changedEntries = this.calculationEntries.filter(
+                (entry) => selectedEntryIds.has(entry.id)
+                    ? entry.teaching_entry_grading_part_id !== gradingPartId
+                    : entry.teaching_entry_grading_part_id === gradingPartId,
+            )
+            if (!changedEntries.length) return
+
+            this.isAssigningGradingEntry = true
+            try {
+                for (const entry of changedEntries) {
+                    if (!entry.teaching_entry_grading_part_id) continue
+                    await axios.delete(removeGradingEntryAssignment.url({
+                        entryGradingPart: entry.teaching_entry_grading_part_id,
+                        entryDefinition: entry.id,
+                    }))
+                    this.replaceGradingEntry({ ...entry, teaching_entry_grading_part_id: null })
+                }
+                for (const entry of changedEntries) {
+                    if (!selectedEntryIds.has(entry.id)) continue
+                    const response = await axios.post(storeGradingEntryAssignment.url(gradingPartId), {
+                        teaching_entry_definition_id: entry.id,
+                    })
+                    this.replaceGradingEntry(response.data.data)
+                }
+
+                this.cancelGradingEntryAssignment()
+            } catch (error) {
+                this.notifyError(error)
+            } finally {
+                this.isAssigningGradingEntry = false
+            }
+        },
         replaceGradingEntry(entry) {
             const entryIndex = this.entries.findIndex((existingEntry) => existingEntry.id === entry.id)
-            if (entryIndex !== -1) this.entries.splice(entryIndex, 1, entry)
+            if (entryIndex !== -1) {
+                const isInUse = entry.is_in_use ?? this.entries[entryIndex].is_in_use
+                this.entries.splice(entryIndex, 1, { ...entry, is_in_use: isInUse })
+            }
         },
         openEditAreaDialog(area) {
             this.editingAreaId = area.id
@@ -4001,14 +4811,11 @@ export default {
     box-shadow: none;
     transform: none;
 }
-.entry-marking-dot {
+.entry-color-swatch {
     display: inline-block;
-    width: 12px;
-    height: 12px;
-    margin-left: 8px;
+    width: 16px;
+    height: 16px;
     border: 1px solid rgba(var(--v-theme-on-surface), 0.25);
-    border-radius: 50%;
-    vertical-align: middle;
 }
 .calculation-entry-selection-card:disabled * {
     color: inherit !important;
@@ -4185,8 +4992,23 @@ export default {
     font-size: 0.76rem;
     font-weight: 700;
 }
-.entry-columns > :last-child {
+.entry-columns > :last-child,
+.entry-color-heading {
     text-align: center;
+}
+.entries-with-color :is(.entry-columns, .entry-row-content) {
+    grid-template-columns: minmax(3.2rem, 0.25fr) 3rem minmax(0, 1fr) minmax(0, 1.15fr) 88px;
+}
+.entries-with-color .entry-row-content {
+    grid-template-areas: 'short color title properties actions';
+}
+.entry-color {
+    grid-area: color;
+    justify-self: center;
+    align-self: start;
+    display: flex;
+    align-items: center;
+    block-size: 1lh;
 }
 .entry-row {
     padding: 8px 12px;
@@ -4551,6 +5373,129 @@ export default {
     color: rgb(var(--v-theme-primary));
     background: rgba(var(--v-theme-primary), 0.1) !important;
 }
+.sign-scale {
+    min-width: 0;
+    margin: 20px 0 0;
+    padding: 0;
+    border: 0;
+}
+.sign-scale > legend {
+    padding: 0;
+    margin-bottom: 4px;
+    font-weight: 700;
+}
+.sign-scale-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid rgba(var(--v-border-color), 0.14);
+}
+.sign-scale-entry {
+    margin: 0;
+    padding: 0;
+    border-bottom: 1px solid rgba(var(--v-border-color), 0.12);
+}
+.sign-scale-anchor {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 4px 10px;
+    background: rgba(var(--v-theme-on-surface), 0.035);
+}
+.sign-scale-mark {
+    min-width: 2rem;
+    font-size: 1.125rem;
+    font-weight: 700;
+    text-align: center;
+}
+.sign-scale-anchor-value {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+.sign-scale-anchor-value > span {
+    font-weight: 400;
+}
+.sign-scale-row {
+    min-width: 0;
+}
+.sign-scale-row--compact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+    min-height: 44px;
+    padding: 2px 6px 2px 10px;
+}
+.sign-scale-row-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    min-width: 0;
+}
+.sign-scale-row-property {
+    min-width: 2rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+.sign-scale-row-value {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.sign-scale-edit {
+    min-width: 44px !important;
+    min-height: 44px !important;
+}
+.sign-scale-row-server-errors {
+    grid-column: 1 / -1;
+    padding-bottom: 6px;
+}
+.sign-scale-row-server-errors .form-error {
+    margin-top: 2px;
+}
+.sign-scale-row--editing {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    background: rgba(var(--v-theme-primary), 0.04);
+}
+.sign-scale-editor-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 0.55fr);
+    align-items: start;
+    gap: 8px;
+}
+.sign-scale-editor-fields > * {
+    min-width: 0;
+}
+.sign-scale-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.sign-scale-editor-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+.sign-scale-option {
+    max-width: 100%;
+    min-height: 28px;
+    height: auto;
+}
+.sign-scale-option :deep(.v-btn__content) {
+    display: block;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .table-marking-colors {
     display: grid !important;
     grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
@@ -4610,10 +5555,19 @@ export default {
             '. properties properties';
         row-gap: 4px;
     }
+    .entries-with-color .entry-row-content {
+        grid-template-columns: minmax(2.25rem, 0.24fr) 1rem minmax(0, 1fr) auto;
+        grid-template-areas:
+            'short color title actions'
+            '. . properties properties';
+    }
     .choice-grid,
     .notification-options,
     .entry-copy-area-grid {
         grid-template-columns: 1fr;
+    }
+    .sign-scale-editor-fields {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -4625,5 +5579,242 @@ export default {
     font-size: 0.875rem;
     height: 0.875rem;
     width: 0.875rem;
+}
+
+.grading-overview {
+    max-width: 1180px;
+    width: 100%;
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    container-type: inline-size;
+    container-name: grading-overview;
+}
+
+.grading-overview-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    min-width: 0;
+}
+
+.grading-overview-main {
+    min-width: 0;
+    max-width: 100%;
+}
+
+@container grading-overview (min-width: 720px) {
+    .grading-overview-layout {
+        grid-template-columns: minmax(0, 2fr) minmax(220px, 280px);
+        gap: 20px;
+    }
+}
+
+.grading-overview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    padding-bottom: 16px;
+}
+
+.grading-overview-header-text {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.grading-overview-title {
+    margin: 0 0 6px;
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.grading-overview-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: 100%;
+}
+
+.grading-overview-header-actions :deep(.v-btn) {
+    height: auto;
+    min-height: 36px;
+    white-space: normal;
+}
+
+.grading-overview-hint {
+    margin: 0;
+    font-size: 0.875rem;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.grading-available-panel {
+    min-width: 0;
+    max-width: 100%;
+    padding: 14px 16px;
+    border: 1px solid rgba(var(--v-border-color), 0.24);
+    border-radius: 12px;
+    background: rgb(var(--v-theme-surface));
+    overflow-wrap: anywhere;
+}
+
+.grading-available-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.grading-available-hint {
+    margin: 4px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.grading-available-list {
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.grading-available-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    min-width: 0;
+    padding: 6px 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.grading-available-list li + li {
+    border-top: 1px solid rgba(var(--v-border-color), 0.14);
+}
+
+.grading-available-name {
+    flex: 1 1 8rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.grading-available-add {
+    max-width: 100%;
+}
+
+.grading-available-panel :deep(.grading-available-add.v-btn) {
+    height: auto;
+    white-space: normal;
+    text-align: left;
+}
+
+.grading-available-panel :deep(.grading-available-add .v-btn__content) {
+    white-space: normal;
+    text-align: left;
+}
+
+.grading-available-empty {
+    margin: 10px 0 0;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+@media (max-width: 600px) {
+    .grading-overview-header {
+        align-items: flex-start;
+    }
+
+    .grading-overview-header-actions {
+        justify-content: flex-start;
+        width: 100%;
+    }
+}
+
+.entry-assignment-panel {
+    max-width: 760px;
+}
+
+.entry-assignment-type-line {
+    margin: 6px 0 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.entry-assignment-legacy-hint {
+    margin: 6px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.entry-assignment-rows {
+    margin-top: 10px;
+    border-top: 1px solid rgba(var(--v-border-color), 0.16);
+}
+
+.entry-assignment-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+    padding: 7px 4px;
+    border-bottom: 1px solid rgba(var(--v-border-color), 0.14);
+    font-size: 0.875rem;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.entry-assignment-checkbox {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: rgb(var(--v-theme-primary));
+    cursor: pointer;
+}
+
+.entry-assignment-checkbox:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.entry-assignment-row:has(.entry-assignment-checkbox:focus-visible) {
+    background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.entry-assignment-checkbox:disabled {
+    cursor: default;
+}
+
+.entry-assignment-row-name {
+    min-width: 0;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.entry-assignment-row-type,
+.entry-assignment-row-current,
+.entry-assignment-empty {
+    font-size: 0.8125rem;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.entry-assignment-empty {
+    margin: 10px 0 0;
+}
+
+.grading-danger-action {
+    color: color-mix(in srgb, rgb(var(--v-theme-error)) 85%, rgb(var(--v-theme-on-surface))) !important;
 }
 </style>
