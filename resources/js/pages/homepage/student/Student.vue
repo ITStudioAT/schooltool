@@ -1,7 +1,6 @@
 <template>
-    <div v-if="studentEntryReady" :class="showStudentEntryDesign ? 'school-entry student-entry' : 'lernportal-page student-workspace'"
-        :data-user-preview-layout="userPreviewLayout">
-        <SchoolEntryHeader v-if="showStudentEntryDesign">
+    <div v-if="studentEntryReady" :class="studentEntryRootClass" :data-user-preview-layout="userPreviewLayout">
+        <SchoolEntryHeader v-if="showStudentLightSurface">
             <button type="button" class="school-entry-back" @click="$router.push(userEntryHome)">
                 <v-icon icon="mdi-arrow-left" size="19" aria-hidden="true" />
                 Zur Startseite
@@ -10,10 +9,11 @@
 
         <div :class="studentEntryContentClass">
             <component
-                :is="showStudentEntryDesign ? 'SchoolEntryLichtglas' : 'div'"
-                :layout="showStudentEntryDesign ? userPreviewLayout ?? 'lichtglas' : undefined"
-                :aria-labelledby="showStudentEntryDesign ? 'student-entry-title' : undefined">
-                <template v-if="showStudentEntryDesign" #copy>
+                :is="showStudentLichtglas ? 'SchoolEntryLichtglas' : 'div'"
+                :class="{ 'student-entry-flow': !showStudentLichtglas }"
+                :layout="showStudentLichtglas ? userPreviewLayout ?? 'lichtglas' : undefined"
+                :aria-labelledby="showStudentLightSurface ? 'student-entry-title' : undefined">
+                <template v-if="showStudentLichtglas" #copy>
                     <h1 id="student-entry-title">Unterricht</h1>
                     <p>Überblick bewahren. Inhalte kennen. Noten erfahren.</p>
                     <p v-if="school"><strong>{{ school.long_name }}</strong></p>
@@ -21,7 +21,20 @@
                 </template>
 
                 <template #[studentEntryPanelSlot]>
-                    <section v-if="!showStudentEntryDesign" class="hero">
+                    <section
+                        v-if="!showStudentLichtglas && showStudentEntryDesign"
+                        class="school-entry-hero school-entry-hero--compact student-entry-hero"
+                        aria-labelledby="student-entry-title">
+                        <h1 id="student-entry-title">Unterricht</h1>
+                        <p>Überblick bewahren. Inhalte kennen. Noten erfahren.</p>
+                        <div v-if="school" class="student-entry-school">
+                            <v-icon icon="mdi-school-outline" size="20" aria-hidden="true" />
+                            <strong>{{ school.long_name }}</strong>
+                        </div>
+                        <p class="student-entry-date">{{ weekdayLabel }}, {{ dateLabel }}</p>
+                    </section>
+
+                    <section v-if="!showStudentLightSurface" class="hero">
                         <div class="hero-card">
                             <div class="hero-topline">
                                 <v-btn class="back-btn" variant="text" prepend-icon="mdi-arrow-left" @click="$router.push('/')">Zur Startseite</v-btn>
@@ -38,7 +51,7 @@
                         </div>
                     </section>
 
-                    <section v-if="!school && showStudentEntryDesign" class="school-entry-selection student-entry-selection" aria-labelledby="student-schools-title">
+                    <section v-if="!school && showStudentLightSurface" class="school-entry-selection student-entry-selection" aria-labelledby="student-schools-title">
                         <div class="student-entry-schools-head">
                             <h2 id="student-schools-title">Verfügbare Schulen</h2>
                             <span class="student-entry-school-count">{{ schools?.length || 0 }}</span>
@@ -166,7 +179,7 @@
                     <!-- Email Eingabe -->
                     <section v-if="school && login_step === 'email'" class="login-cover" aria-labelledby="student-entry-email-title">
                         <div class="login-card">
-                            <div v-if="showStudentEntryDesign" class="login-head student-entry-login-head">
+                            <div v-if="showStudentLightSurface" class="login-head student-entry-login-head">
                                 <v-icon icon="mdi-account-school-outline" size="26" aria-hidden="true" />
                                 <h2 id="student-entry-email-title">Login-Bereich</h2>
                                 <button type="button" class="school-entry-back student-entry-change-school" @click="changeSchool">
@@ -217,8 +230,8 @@
                                         data-testid="student-login-continue-password"
                                         type="button"
                                         class="student-entry-primary"
-                                        :color="showStudentEntryDesign ? undefined : 'warning'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'warning'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="flat"
                                         :disabled="!canContinueWithEmail"
                                         @click="continueWithPassword">
@@ -228,8 +241,8 @@
                                         data-testid="student-login-continue-code"
                                         type="button"
                                         class="student-entry-secondary"
-                                        :color="showStudentEntryDesign ? undefined : 'primary'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'primary'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="outlined"
                                         :disabled="!canContinueWithEmail || !isCodeLoginAvailable"
                                         @click="continueWithoutPassword">
@@ -262,15 +275,15 @@
                                     <v-btn
                                         type="button"
                                         class="student-entry-secondary"
-                                        :color="showStudentEntryDesign ? undefined : 'warning'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'warning'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="text"
                                         @click="backToEmail">Zurück</v-btn>
                                     <v-btn
                                         type="submit"
                                         class="student-entry-primary"
-                                        :color="showStudentEntryDesign ? undefined : 'success'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'success'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="flat"
                                         :disabled="!canSubmitCode || !isCodeLoginAvailable">
                                         Code bestätigen
@@ -369,16 +382,16 @@
                                     <v-btn
                                         type="button"
                                         class="student-entry-secondary"
-                                        :color="showStudentEntryDesign ? undefined : 'warning'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'warning'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="text"
                                         @click="backToEmail">Zurück</v-btn>
                                     <v-btn
                                         data-testid="student-login-submit-password"
                                         type="submit"
                                         class="student-entry-primary"
-                                        :color="showStudentEntryDesign ? undefined : 'success'"
-                                        :rounded="showStudentEntryDesign ? undefined : 'pill'"
+                                        :color="showStudentLightSurface ? undefined : 'success'"
+                                        :rounded="showStudentLightSurface ? undefined : 'pill'"
                                         variant="flat"
                                         :disabled="!canSubmitPassword">
                                         Anmelden
@@ -396,7 +409,7 @@
 
         <!-- Error Dialog -->
         <v-dialog v-model="show_error_dialog" max-width="500">
-            <v-card :class="{ 'student-entry-error': showStudentEntryDesign }">
+            <v-card :class="{ 'student-entry-error': showStudentLightSurface }">
                 <v-card-title class="d-flex align-center ga-2">
                     <v-icon color="error" icon="mdi-alert-circle" />
                     <span>Anmeldefehler</span>
@@ -471,29 +484,60 @@ export default {
         ...mapWritableState(useStudentStore, ['config', 'schools', 'selected_school_id', 'school', 'data', 'user', 'viewer_type']),
 
         userPreviewLayout() {
-            if (!this.showUserLayoutPreview || this.user || this.login_step === 'select_student') return null
+            if (
+                !this.showUserLayoutPreview
+                || !this.$route.query.layout
+                || this.user
+                || this.login_step === 'select_student'
+            ) {
+                return null
+            }
             return resolveAdminLoginLayout(this.$route.query.layout)
         },
         userEntryHome() {
             return this.userPreviewLayout ? { path: '/', query: { layout: this.userPreviewLayout } } : '/'
         },
         showStudentEntryDesign() {
-            return Boolean(this.userPreviewLayout)
-                || (this.config?.homepage_design_enabled === true && this.login_step !== 'select_student')
+            return this.config?.homepage_design_enabled === true && this.login_step !== 'select_student'
+        },
+        studentMajorVersion() {
+            const version = this.config?.config?.schooltool?.version
+            if (typeof version !== 'string') {
+                return null
+            }
+            const match = /^(\d+)(?:\.|$)/.exec(version.trim())
+            return match ? Number.parseInt(match[1], 10) : null
+        },
+        hasVersionFourOrHigher() {
+            return this.studentMajorVersion !== null && this.studentMajorVersion >= 4
+        },
+        showStudentLichtglas() {
+            return (this.hasVersionFourOrHigher && this.showStudentEntryDesign) || this.userPreviewLayout !== null
+        },
+        showStudentLightSurface() {
+            return this.showStudentEntryDesign || this.showStudentLichtglas
+        },
+
+        studentEntryRootClass() {
+            return [
+                this.showStudentLightSurface ? 'school-entry student-entry' : 'lernportal-page student-workspace',
+                { 'student-entry--lichtglas': this.showStudentLichtglas },
+            ]
         },
 
         studentEntryContentClass() {
-            if (!this.showStudentEntryDesign) return undefined
+            if (!this.showStudentLightSurface) return undefined
 
             return [
                 'school-entry-shell',
                 'school-entry-content',
                 'student-entry-content',
+                { 'student-entry-content--login': !this.showStudentLichtglas && this.school },
             ]
         },
 
         studentEntryPanelSlot() {
-            return this.showStudentEntryDesign ? 'panel' : 'default'
+            return this.showStudentLichtglas ? 'panel' : 'default'
         },
 
         isChangingParentStudent() {
@@ -745,6 +789,45 @@ export default {
     text-align: start;
 }
 
+.student-entry-flow {
+    display: contents;
+}
+
+.student-entry-content--login {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+    gap: clamp(16px, 3vw, 32px);
+}
+
+.student-entry-content--login .student-entry-hero {
+    min-height: 322px;
+}
+
+.student-entry-content--login .student-entry-hero::after {
+    inset-inline-end: -40%;
+}
+
+.student-entry-hero .student-entry-date {
+    margin-top: 22px;
+    color: #61330f;
+    font-size: 0.875rem;
+}
+
+.student-entry-school {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-self: start;
+    margin-top: 20px;
+    padding: 8px 10px;
+    border: 1px solid #10263a33;
+    border-radius: 8px;
+    background: #fff3ddbf;
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+}
+
 .student-entry-schools-head {
     display: flex;
     align-items: center;
@@ -764,7 +847,7 @@ export default {
     font-weight: 650;
 }
 
-.student-entry .student-entry-selection {
+.student-entry--lichtglas .student-entry-selection {
     margin-block-start: 0;
     padding: clamp(16px, 2.4vw, 28px);
     border: 1px solid var(--entry-border);
@@ -773,15 +856,15 @@ export default {
     color: var(--entry-ink);
 }
 
-.student-entry .student-entry-selection h2 {
+.student-entry--lichtglas .student-entry-selection h2 {
     color: var(--entry-ink);
 }
 
-.student-entry .student-entry-selection .school-entry-list {
+.student-entry--lichtglas .student-entry-selection .school-entry-list {
     grid-template-columns: minmax(0, 1fr);
 }
 
-.student-entry .student-entry-selection .school-entry-card {
+.student-entry--lichtglas .student-entry-selection .school-entry-card {
     color: var(--entry-ink);
 }
 
@@ -1009,6 +1092,20 @@ export default {
 @media (max-width: 750px) {
     .student-entry[data-user-preview-layout='2027'] :deep(.lichtglas--2027::after) {
         background: linear-gradient(180deg, #171613 10%, rgb(23 22 19 / 68%) 36%, transparent);
+    }
+}
+
+@media (max-width: 819px) {
+    .student-entry-content--login {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .student-entry-content--login .student-entry-hero {
+        min-height: 0;
+    }
+
+    .student-entry-content--login .student-entry-hero::after {
+        inset-inline-end: -49%;
     }
 }
 

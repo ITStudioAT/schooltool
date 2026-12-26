@@ -194,7 +194,8 @@ test('config returns only selectable schools with valid Lehrertool licence', fun
             'schools',
             'config' => ['schooltool' => ['teaching_max_schools_shown']],
             'health' => ['queue_working'],
-        ]);
+        ])
+        ->assertJsonPath('config.schooltool.version', config('schooltool.version'));
 
     $schools = $response->json('schools');
     expect($schools)->toHaveCount(1)

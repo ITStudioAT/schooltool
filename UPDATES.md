@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.59.5
+
+- Stellt die bisherige Schulauswahl und die bisherige Darstellung der Unterrichts-Anmeldung wieder her. Das neue Lichtglas-Design wird erst mit Version 4 öffentlich freigegeben.
+
 ## 3.59.4
 
 - Unter „Berechnung neu“ lassen sich Punkte- und Plus/Minus-Leistungsarten zu getrennt gespeicherten Teilnoten-Entwürfen zusammenstellen. Die Teilnoten und ihre Leistungsarten erscheinen unter „Gesamtnote“; die bisherige Notenberechnung bleibt unverändert.

@@ -37,6 +37,7 @@ class StudentController extends Controller
             'homepage_design_enabled' => $moduleStatuses->versionFourFeatures()['homepage'],
             'config' => [
                 'schooltool' => [
+                    'version' => config('schooltool.version', 'x.x.x'),
                     'teaching_max_schools_shown' => (int) config('schooltool.teaching_max_schools_shown', 20),
                 ],
             ],

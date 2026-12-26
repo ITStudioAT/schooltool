@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import RegisterPage from '@/pages/homepage/register/Register.vue'
 import StudentPage from '@/pages/homepage/student/Student.vue'
 import ParentAccessPanel from '@/pages/homepage/student/components/ParentAccessPanel.vue'
@@ -207,5 +210,293 @@ describe('code login availability guards', () => {
         expect(source).toContain("path: '/homepage/register'")
         expect(source).toContain("path: '/student'")
         expect(source).toContain("path: '/students-timetables'")
+    })
+})
+
+describe('student login entry presentation', () => {
+    const school = { id: 7, long_name: 'Beispielschule Süd', short_name: 'BSA' }
+    const mountedWrappers: Array<ReturnType<typeof mount>> = []
+
+    afterEach(() => {
+        mountedWrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+        document.querySelector('meta[name="schooltool-local-admin-login-v4"]')?.remove()
+        vi.unstubAllGlobals()
+    })
+
+    async function renderStudentLogin({
+        version,
+        homepageDesignEnabled,
+        query = {},
+        withPreviewMeta = false,
+        schools = [school],
+    }: {
+        version?: string
+        homepageDesignEnabled: boolean
+        query?: Record<string, string>
+        withPreviewMeta?: boolean
+        schools?: Array<typeof school>
+    }) {
+        if (withPreviewMeta) {
+            const marker = document.createElement('meta')
+            marker.name = 'schooltool-local-admin-login-v4'
+            marker.content = 'enabled'
+            document.head.append(marker)
+        }
+
+        const axiosMock = {
+            get: vi.fn((url: string) => {
+                if (url === '/api/homepage/student/user') {
+                    return Promise.reject({ response: { status: 401, data: {} } })
+                }
+                if (url === '/api/homepage/student/config') {
+                    return Promise.resolve({
+                        data: {
+                            schools,
+                            homepage_design_enabled: homepageDesignEnabled,
+                            config: {
+                                schooltool: {
+                                    version,
+                                    teaching_max_schools_shown: 20,
+                                },
+                            },
+                            health: { queue_working: true },
+                        },
+                    })
+                }
+                return Promise.reject(new Error(`Unexpected student request: ${url}`))
+            }),
+            post: vi.fn(),
+        }
+        vi.stubGlobal('axios', axiosMock)
+
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [
+                { path: '/homepage/student', component: StudentPage },
+                { path: '/', component: { template: '<div />' } },
+            ],
+        })
+        await router.push({ path: '/homepage/student', query })
+        await router.isReady()
+
+        const wrapper = mount(StudentPage, {
+            global: {
+                plugins: [createPinia(), router],
+                stubs: { 'v-otp-input': true },
+            },
+        })
+        mountedWrappers.push(wrapper)
+        await flushPromises()
+
+        return { wrapper, router, axiosMock }
+    }
+
+    function expectNoAuthRequest(axiosMock: { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> }) {
+        expect(axiosMock.get.mock.calls.map(([url]) => url).sort()).toEqual([
+            '/api/homepage/student/config',
+            '/api/homepage/student/user',
+        ])
+        expect(axiosMock.post).not.toHaveBeenCalled()
+    }
+
+    function expectSingleEmailForm(wrapper: ReturnType<typeof mount>) {
+        expect(wrapper.findAll('[data-testid="student-login-email"]')).toHaveLength(1)
+        expect(wrapper.findAll('[data-testid="student-login-continue-password"]')).toHaveLength(1)
+        expect(wrapper.findAll('[data-testid="student-login-continue-code"]')).toHaveLength(1)
+    }
+
+    function expectHistoricalLightEntry(wrapper: ReturnType<typeof mount>) {
+        expect(wrapper.classes()).toEqual(expect.arrayContaining(['school-entry', 'student-entry']))
+        expect(wrapper.classes()).not.toContain('student-entry--lichtglas')
+        expect(wrapper.attributes('data-user-preview-layout')).toBeUndefined()
+        expect(wrapper.find('.school-entry-header').exists()).toBe(true)
+        expect(wrapper.find('.lichtglas').exists()).toBe(false)
+        expect(wrapper.find('.hero').exists()).toBe(false)
+        expect(wrapper.find('.student-entry-login-head').exists()).toBe(true)
+        expect(wrapper.find('.school-selected').exists()).toBe(false)
+
+        const hero = wrapper.get('.student-entry-hero.school-entry-hero--compact')
+        expect(hero.get('h1').text()).toBe('Unterricht')
+        expectSingleEmailForm(wrapper)
+
+        const emailInput = wrapper.get('[data-testid="student-login-email"]')
+        expect(hero.element.compareDocumentPosition(emailInput.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+
+    it.each([
+        ['3.59.4', true, 'historical'],
+        ['3.59.4', false, 'stock'],
+        ['4.0.0', true, 'lichtglas'],
+        ['4.2.1', true, 'lichtglas'],
+        ['4.0.0', false, 'stock'],
+        [undefined, true, 'historical'],
+        [undefined, false, 'stock'],
+        ['x.x.x', true, 'historical'],
+    ])(
+        'renders pre-login student entry for version %s with design flag %s as %s',
+        async (version, homepageDesignEnabled, variant) => {
+            const { wrapper, router, axiosMock } = await renderStudentLogin({
+                version,
+                homepageDesignEnabled,
+                query: { school: 'BSA' },
+            })
+
+            expectSingleEmailForm(wrapper)
+            expectNoAuthRequest(axiosMock)
+
+            if (variant === 'lichtglas') {
+                expect(wrapper.classes()).toContain('school-entry')
+                expect(wrapper.find('.lichtglas--lichtglas').exists()).toBe(true)
+                expect(wrapper.find('.lichtglas--2027').exists()).toBe(false)
+                expect(wrapper.get('.lichtglas-panel').find('[data-testid="student-login-email"]').exists()).toBe(true)
+                expect(wrapper.find('.student-entry-hero').exists()).toBe(false)
+                expect(wrapper.find('.hero').exists()).toBe(false)
+
+                await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
+                await flushPromises()
+                expect(router.currentRoute.value.path).toBe('/')
+                expect(router.currentRoute.value.query).toEqual({})
+                return
+            }
+
+            if (variant === 'historical') {
+                expectHistoricalLightEntry(wrapper)
+                expect(wrapper.get('.student-entry-content').classes()).toContain('student-entry-content--login')
+                expect(wrapper.get('.student-entry-hero .student-entry-school').text()).toContain('Beispielschule Süd')
+
+                await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
+                await flushPromises()
+                expect(router.currentRoute.value.path).toBe('/')
+                expect(router.currentRoute.value.query).toEqual({})
+                return
+            }
+
+            expect(wrapper.classes()).toEqual(expect.arrayContaining(['lernportal-page', 'student-workspace']))
+            expect(wrapper.find('.school-entry-header').exists()).toBe(false)
+            expect(wrapper.find('.lichtglas').exists()).toBe(false)
+            expect(wrapper.find('.student-entry-hero').exists()).toBe(false)
+            expect(wrapper.get('.hero-card .hero-title').text()).toBe('Unterricht')
+            expect(wrapper.get('.school-selected-name').text()).toBe('Beispielschule Süd')
+            expect(wrapper.find('.student-entry-login-head').exists()).toBe(false)
+            expect(wrapper.get('[data-testid="student-login-continue-password"]').attributes('color')).toBe('warning')
+            expect(wrapper.get('[data-testid="student-login-continue-password"]').attributes('rounded')).toBe('pill')
+
+            await wrapper.get('.hero-card .back-btn').trigger('click')
+            await flushPromises()
+            expect(router.currentRoute.value.path).toBe('/')
+        },
+    )
+
+    it.each([
+        [
+            'loopback meta without layout query keeps 3.x historical light',
+            true, {}, '3.59.4', true, 'historical',
+        ],
+        [
+            'layout query without loopback meta is ignored on 3.x with flag',
+            false, { layout: '2027' }, '3.59.4', true, 'historical',
+        ],
+        [
+            'layout query without loopback meta is ignored on 4.x flag off',
+            false, { layout: '2027' }, '4.0.0', false, 'stock',
+        ],
+        ['meta without layout query keeps 4.x flag off stock', true, {}, '4.0.0', false, 'stock'],
+    ])(
+        'gates local previews for %s',
+        async (_label, withPreviewMeta, query, version, homepageDesignEnabled, expected) => {
+            const { wrapper, router, axiosMock } = await renderStudentLogin({
+                version,
+                homepageDesignEnabled,
+                query,
+                withPreviewMeta,
+            })
+
+            expectNoAuthRequest(axiosMock)
+            if (expected === 'historical') {
+                expectHistoricalLightEntry(wrapper)
+                await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
+            } else {
+                expect(wrapper.find('.lichtglas').exists()).toBe(false)
+                expect(wrapper.find('.hero-card').exists()).toBe(true)
+                expect(wrapper.attributes('data-user-preview-layout')).toBeUndefined()
+                await wrapper.get('.hero-card .back-btn').trigger('click')
+            }
+
+            await flushPromises()
+            expect(router.currentRoute.value.path).toBe('/')
+            expect(router.currentRoute.value.query).toEqual({})
+        },
+    )
+
+    it('renders explicit 2027 Lichtglas only behind loopback meta and layout query and keeps preview on back link', async () => {
+        const { wrapper, router, axiosMock } = await renderStudentLogin({
+            version: '3.59.4',
+            homepageDesignEnabled: false,
+            query: { layout: '2027' },
+            withPreviewMeta: true,
+        })
+
+        expect(wrapper.attributes('data-user-preview-layout')).toBe('2027')
+        expect(wrapper.find('.lichtglas--2027').exists()).toBe(true)
+        expect(wrapper.find('.login-2027-art').exists()).toBe(true)
+        expect(wrapper.get('.lichtglas-panel').find('[data-testid="student-login-email"]').exists()).toBe(true)
+        expect(wrapper.find('.student-entry-hero').exists()).toBe(false)
+        expect(wrapper.find('.hero').exists()).toBe(false)
+        expectSingleEmailForm(wrapper)
+        expectNoAuthRequest(axiosMock)
+
+        await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
+        await flushPromises()
+
+        expect(router.currentRoute.value.path).toBe('/')
+        expect(router.currentRoute.value.query).toEqual({ layout: '2027' })
+    })
+
+    it('keeps historical school selection above the single login form without duplicating auth markup', async () => {
+        const schools = [
+            school,
+            { id: 8, long_name: 'Zweite Beispielschule', short_name: 'ZBS' },
+        ]
+        const { wrapper, axiosMock } = await renderStudentLogin({
+            version: '3.59.4',
+            homepageDesignEnabled: true,
+            schools,
+        })
+
+        const hero = wrapper.get('.student-entry-hero.school-entry-hero--compact')
+        const selection = wrapper.get('.school-entry-selection')
+        expect(selection.find('.school-entry-card').exists()).toBe(true)
+        expect(wrapper.find('.schools-cover').exists()).toBe(false)
+        expect(wrapper.find('.lichtglas').exists()).toBe(false)
+        expect(hero.element.compareDocumentPosition(selection.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(wrapper.find('[data-testid="student-login-email"]').exists()).toBe(false)
+        expect(wrapper.get('.student-entry-content').classes()).not.toContain('student-entry-content--login')
+
+        await wrapper.findAll('.school-entry-card')[1].trigger('click')
+        await flushPromises()
+
+        expect(wrapper.find('.school-entry-selection').exists()).toBe(false)
+        expectSingleEmailForm(wrapper)
+        expectNoAuthRequest(axiosMock)
+    })
+
+    it('keeps stock school selection cards when the design flag is off on version 4', async () => {
+        const schools = [
+            school,
+            { id: 8, long_name: 'Zweite Beispielschule', short_name: 'ZBS' },
+        ]
+        const { wrapper, axiosMock } = await renderStudentLogin({
+            version: '4.0.0',
+            homepageDesignEnabled: false,
+            schools,
+        })
+
+        expect(wrapper.classes()).toContain('lernportal-page')
+        expect(wrapper.find('.hero-card').exists()).toBe(true)
+        expect(wrapper.find('.schools-cover').exists()).toBe(true)
+        expect(wrapper.find('.school-entry-selection').exists()).toBe(false)
+        expect(wrapper.find('.lichtglas').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="student-login-email"]').exists()).toBe(false)
+        expectNoAuthRequest(axiosMock)
     })
 })
