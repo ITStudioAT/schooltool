@@ -3,7 +3,7 @@
         <div class="grading-overall-header">
             <div class="grading-overall-copy">
                 <h4 id="grading-overall-title">Gesamtnote</h4>
-                <p>{{ message }}</p>
+                <p v-if="message">{{ message }}</p>
             </div>
             <v-btn v-if="actionLabel" variant="tonal" color="primary" min-height="36" :disabled="disabled"
                 @click="$emit('edit-weights')">
@@ -12,8 +12,21 @@
         </div>
         <ul v-if="contributors.length" class="grading-overall-contributors">
             <li v-for="contributor in contributors" :key="contributor.key">
-                <span>{{ contributor.name }}</span>
-                <span v-if="contributor.weightLabel" class="grading-overall-weight">{{ contributor.weightLabel }}</span>
+                <v-btn
+                    class="grading-overall-contributor"
+                    type="button"
+                    variant="flat"
+                    size="large"
+                    min-height="44"
+                    aria-haspopup="dialog"
+                    :disabled="disabled || contributor.disabled"
+                    @click="$emit('open-contributor', contributor.key)">
+                    <span>{{ contributor.name }}</span>
+                    <span v-if="contributor.weightLabel" class="grading-overall-weight">{{ contributor.weightLabel }}</span>
+                </v-btn>
+                <p v-if="contributor.entryNames?.length" class="grading-overall-contributor-entries">
+                    {{ contributor.entryNames.join(' · ') }}
+                </p>
             </li>
         </ul>
     </section>
@@ -28,7 +41,7 @@ export default {
         actionLabel: { type: String, default: '' },
         disabled: { type: Boolean, default: false },
     },
-    emits: ['edit-weights'],
+    emits: ['edit-weights', 'open-contributor'],
 }
 </script>
 
@@ -75,10 +88,59 @@ export default {
 
 .grading-overall-contributors {
     display: grid;
-    gap: 5px;
-    margin: 10px 0 0;
-    padding-inline-start: 1.15rem;
-    font-size: 0.875rem;
+    gap: 8px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 1rem;
+}
+
+.grading-overall-contributors > li {
+    min-width: 0;
+}
+
+.grading-overall-contributor-entries {
+    margin: 4px 0 0;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.grading-overall-contributors .grading-overall-contributor {
+    width: auto;
+    min-width: 7rem;
+    max-width: 100%;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 20px;
+    border: 1px solid rgba(var(--v-border-color), 0.24);
+    border-radius: 0;
+    background: rgb(var(--v-theme-surface));
+    box-shadow: none;
+    font-size: 1rem;
+    line-height: 1.4;
+    letter-spacing: normal;
+    text-align: left;
+    text-indent: 0;
+    text-transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.grading-overall-contributors .grading-overall-contributor:hover,
+.grading-overall-contributors .grading-overall-contributor:focus {
+    box-shadow: none;
+}
+
+.grading-overall-contributors .grading-overall-contributor :deep(.v-btn__content) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: baseline;
+    max-width: 100%;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    row-gap: 2px;
 }
 
 .grading-overall-weight {

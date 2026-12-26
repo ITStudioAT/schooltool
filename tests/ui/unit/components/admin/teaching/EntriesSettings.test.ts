@@ -847,7 +847,7 @@ describe('Teaching entries settings', () => {
 
             const overview = wrapper.get('.grading-overview')
             expect(overview.get('#grading-overview-title').text()).toBe('Berechnung')
-            expect(overview.get('.grading-overview-hint').text()).toBe('Leistungsarten können direkt zählen. Gruppen sind optional.')
+            expect(overview.text()).not.toContain('Leistungsarten können direkt zählen. Gruppen sind optional.')
             expect(overview.find('.grading-overview-empty').exists()).toBe(false)
             expect(overview.get('.grading-overall-copy p').text()).toBe('Noch keine Leistungsarten ausgewählt.')
             const available = overview.get('.grading-available-panel')
@@ -856,9 +856,7 @@ describe('Teaching entries settings', () => {
             expect(available.get('.grading-available-empty').text()).toBe('Für diesen Bereich gibt es noch keine Leistungsarten.')
             expect(available.find('button').exists()).toBe(false)
             expect(overview.find('input, select, textarea').exists()).toBe(false)
-            const createGroupButton = buttonWithText(overview, 'Gruppe anlegen')
-            expect(createGroupButton.attributes('min-height')).toBe('36')
-            expect(createGroupButton.attributes('variant')).toBe('tonal')
+            expect(overview.findAll('button').map((button) => button.text())).not.toContain('Gruppe anlegen')
             expect(overview.get('.grading-overall').find('button').exists()).toBe(false)
             expect(overview.findAll('button').map((button) => button.text())).not.toContain('Gruppen bündeln')
             expect(overview.findAll('button').map((button) => button.text())).not.toContain('Gruppe bilden')
@@ -979,7 +977,7 @@ describe('Teaching entries settings', () => {
 
             expect(groupOptionNames(dialog)).not.toContain('Mündliche Prüfung')
             expect(dialog.get('.grading-group-lf-type-value').text()).toBe('Punkte')
-            expect(dialog.get('[aria-live="polite"]').text()).toBe('Nur Punktetypen können hinzugefügt werden.')
+            expect(dialog.get('[aria-live="polite"]').text()).toBe('Punkte werden addiert!')
             expect(dialog.get('.grading-group-items-heading').text()).toContain('1 ausgewählt')
             expect(groupOptionByName(dialog, longNeutralName).get('.grading-group-option-type').text()).toBe('Ohne Leistungsart')
 
@@ -991,6 +989,7 @@ describe('Teaching entries settings', () => {
             await overview().get('[aria-label="Details: LF-Punkte"]').trigger('click')
             dialog = openDialog(wrapper)
             expect(dialog.text()).toContain('Gruppe bearbeiten')
+            expect(dialog.get('[aria-live="polite"]').text()).toBe('Punkte werden addiert!')
             expect(groupOptionByName(dialog, 'Kurzauftrag').attributes('aria-pressed')).toBe('true')
             expect(groupOptionByName(dialog, 'Kurzauftrag').get('.grading-group-option-icon').attributes('icon')).toBe('mdi-check')
             expect(groupOptionByName(dialog, 'Unterpunkte').get('.grading-group-option-type').text()).toBe('Punkte')
@@ -1434,6 +1433,10 @@ describe('Teaching entries settings', () => {
             expect(overviewBlockByTitle(outline(), 'Noten mit Anpassung').get('.grading-overview-kind').text())
                 .toBe('Gruppennote · LF-Typ: Standardnoten')
 
+            await wrapper.get('[aria-label="Details: Punkte mit Anpassung"]').trigger('click')
+            expect(openDialog(wrapper).get('[aria-live="polite"]').text()).not.toContain('Punkte werden addiert!')
+            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
+
             await wrapper.get('[aria-label="Details: Noten mit Anpassung"]').trigger('click')
             const dialog = openDialog(wrapper)
             expect(groupOptionByName(dialog, 'Punkteanpassung').get('.grading-group-option-type').text()).toBe('Notenanpassung')
@@ -1522,7 +1525,7 @@ describe('Teaching entries settings', () => {
             const vm = wrapper.vm as any
             expect(vm.unassignedCalculationEntries.map((entry) => entry.id)).toEqual([201, 202, 203])
             const availableNamesBefore = () => wrapper.findAll('.grading-available-name').map((node) => node.text())
-            expect(availableNamesBefore()).toEqual(['Projektmappe Punkte', 'Mündliches Referat', 'Verwaister Auftrag'])
+            expect(availableNamesBefore()).toEqual(['Projektmappe Punkte', 'Verwaister Auftrag', 'Mündliches Referat'])
 
             await buttonWithText(wrapper.get('.grading-overview'), 'Gruppen bündeln').trigger('click')
             let dialog = openDialog(wrapper)
@@ -1573,7 +1576,7 @@ describe('Teaching entries settings', () => {
             expect(http.put).not.toHaveBeenCalled()
             expect(http.post).not.toHaveBeenCalled()
             expect(http.delete).not.toHaveBeenCalled()
-            expect(availableNamesBefore()).toEqual(['Projektmappe Punkte', 'Mündliches Referat', 'Verwaister Auftrag'])
+            expect(availableNamesBefore()).toEqual(['Projektmappe Punkte', 'Verwaister Auftrag', 'Mündliches Referat'])
 
             // Explicit save performs one atomic PUT with direct_entry_definition_ids only on the target group.
             await buttonWithText(wrapper.get('.grading-overview'), 'Gruppen bündeln').trigger('click')
@@ -1599,12 +1602,16 @@ describe('Teaching entries settings', () => {
             expect(vm.entries.find((entry) => entry.id === 201).teaching_entry_grading_part_id).toBe(50)
             expect(vm.entries.find((entry) => entry.id === 203).teaching_entry_grading_part_id).toBe(999)
             expect(vm.unassignedCalculationEntries.map((entry) => entry.id)).toEqual([202, 203])
-            expect(availableNamesBefore()).toEqual(['Mündliches Referat', 'Verwaister Auftrag'])
+            expect(availableNamesBefore()).toEqual(['Verwaister Auftrag', 'Mündliches Referat'])
 
             const createdGroup = overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Basisgruppe')
             expect(createdGroup.get('.grading-overview-kind').text()).toBe('Gruppennote · LF-Typ: Punkte')
             const nestedDirect = createdGroup.get('.grading-overview-nested')
-            expect(overviewBlockByTitle(nestedDirect, 'Projektmappe Punkte').get('.grading-overview-kind').text()).toBe('Einzel-Leistungsart')
+            const nestedDirectRow = overviewBlockByTitle(nestedDirect, 'Projektmappe Punkte')
+            expect(nestedDirectRow.find('.grading-overview-kind').exists()).toBe(false)
+            expect(nestedDirectRow.text()).not.toContain('Einzel-Leistungsart')
+            expect(nestedDirectRow.text()).not.toContain('Zählt direkt')
+            expect(nestedDirectRow.get('.grading-overview-part-title').text()).toBe('Projektmappe Punkte')
             expect(overviewEntryNames(overviewBlockByTitle(nestedDirect, 'Punkte Bestandteil'))).toEqual(['Kurztest'])
         } finally {
             wrapper.unmount()
@@ -1615,7 +1622,8 @@ describe('Teaching entries settings', () => {
     it('renders Berechnung neu group blocks, nested rows, adjustments, empty and unassigned entries and area switches', async () => {
         setActivePinia(createPinia())
         const axiosGet = vi.fn()
-        vi.stubGlobal('axios', { get: axiosGet })
+        const axiosPost = vi.fn()
+        vi.stubGlobal('axios', { get: axiosGet, post: axiosPost })
         const replace = vi.fn().mockResolvedValue(undefined)
         const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
             data: () => ({
@@ -1652,13 +1660,14 @@ describe('Teaching entries settings', () => {
                     entryFixture({ id: 102, name: 'Praktischer Auftrag mit schriftlicher Begründung', teaching_entry_grading_part_id: 20 }),
                     entryFixture({ id: 103, name: 'Mündliche Mitarbeit', teaching_entry_grading_part_id: 21 }),
                     entryFixture({ id: 104, name: 'Zusatzpunkte', teaching_entry_grading_part_id: 22 }),
-                    entryFixture({ id: 105, name: 'Projektpräsentation', teaching_entry_grading_part_id: null }),
+                    entryFixture({ id: 105, name: 'Projektpräsentation', teaching_entry_grading_part_id: null, properties_mode: 'points', fixed_properties: [] }),
                     entryFixture({ id: 106, name: 'Verwaiste Abgabe', teaching_entry_grading_part_id: 999 }),
-                    entryFixture({ id: 107, name: 'Fremder Teil Bezug', teaching_entry_grading_part_id: 30 }),
+                    entryFixture({ id: 107, name: 'Fremder Teil Bezug', teaching_entry_grading_part_id: 30, properties_mode: 'points', fixed_properties: [] }),
                     entryFixture({ id: 108, name: 'Ruhezeiten einhalten', category: 'Verhalten', teaching_entry_grading_part_id: null }),
                     entryFixture({ id: 109, name: 'Sokrates-Freitext', category: 'Weitere', teaching_entry_grading_part_id: null }),
                     entryFixture({ id: 110, name: 'Maturaaufgabe', teaching_entry_area_id: 11, teaching_entry_grading_part_id: 30 }),
                     entryFixture({ id: 111, name: 'Offene Frage Oberstufe', teaching_entry_area_id: 11, teaching_entry_grading_part_id: null }),
+                    entryFixture({ id: 112, name: 'Offene Prüfung', fixed_properties: ['1', '2', '3', '4', '5'] }),
                 ],
             }),
             ...overviewMountOptions(replace, 'Berechnung neu'),
@@ -1666,16 +1675,15 @@ describe('Teaching entries settings', () => {
 
         try {
             const overview = wrapper.get('.grading-overview')
-            expect(overview.get('.grading-overview-hint').text()).toBe('Leistungsarten können direkt zählen. Gruppen sind optional.')
             expect(overview.find('.grading-overview-empty').exists()).toBe(false)
-            expect(overview.find('input, select, textarea').exists()).toBe(false)
+            expect(overview.find('input:not([type="checkbox"]), select, textarea').exists()).toBe(false)
             expect(overview.text()).not.toContain('%')
             expect(overview.text()).not.toContain('Simulation')
 
-            // Header buttons: secondary tonal Gruppe anlegen plus Gruppen bündeln because calculationBlocks.length === 3.
+            // Gruppen bündeln remains the only header action when enough blocks exist.
             const headerButtons = overview.get('.grading-overview-header-actions').findAll('button')
-            expect(headerButtons.map((button) => button.text())).toEqual(['Gruppen bündeln', 'Gruppe anlegen'])
-            for (const button of overview.findAll('button')) {
+            expect(headerButtons.map((button) => button.text())).toEqual(['Gruppen bündeln'])
+            for (const button of headerButtons) {
                 expect(button.attributes('min-height')).toBe('36')
             }
 
@@ -1732,14 +1740,55 @@ describe('Teaching entries settings', () => {
             expect(available.get('.grading-available-hint').text()).toBe('Noch keiner Bewertung zugeordnet.')
             const availableRows = available.findAll('ul.grading-available-list li')
             expect(availableRows.map((item) => item.get('.grading-available-name').text())).toEqual([
-                'Projektpräsentation', 'Verwaiste Abgabe', 'Fremder Teil Bezug',
+                'Projektpräsentation', 'Fremder Teil Bezug', 'Verwaiste Abgabe', 'Offene Prüfung',
             ])
+            expect(available.findAll('.grading-available-type').map((item) => item.text())).toEqual(['Punkte', 'Plus/Minus', 'Noten'])
             for (const row of availableRows) {
-                const name = row.get('.grading-available-name').text()
-                const addButton = buttonWithText(row, 'Zur Gesamtnote hinzufügen')
-                expect(addButton.attributes('aria-label')).toBe(`Zur Gesamtnote hinzufügen: ${name}`)
-                expect(addButton.attributes('min-height')).toBe('36')
+                expect(row.get('label').text()).toContain(row.get('.grading-available-name').text())
+                expect(row.get<HTMLInputElement>('label input[type="checkbox"]').element.checked).toBe(false)
             }
+            expect(available.find('button, a').exists()).toBe(false)
+            const firstCheckbox = availableRows[0].get<HTMLInputElement>('input[type="checkbox"]')
+            const secondCheckbox = availableRows[1].get<HTMLInputElement>('input[type="checkbox"]')
+            const signsCheckbox = availableRows[2].get<HTMLInputElement>('input[type="checkbox"]')
+            const gradesCheckbox = availableRows[3].get<HTMLInputElement>('input[type="checkbox"]')
+
+            await firstCheckbox.setValue(true)
+            expect(buttonWithText(available, '(Teil-)Note erstellen')).toBeTruthy()
+            expect(secondCheckbox.element.disabled).toBe(false)
+            expect(signsCheckbox.element.disabled).toBe(true)
+            expect(gradesCheckbox.element.disabled).toBe(true)
+
+            signsCheckbox.element.checked = true
+            signsCheckbox.element.dispatchEvent(new Event('change', { bubbles: true }))
+            await wrapper.vm.$nextTick()
+            expect(signsCheckbox.element.checked).toBe(false)
+
+            firstCheckbox.element.dispatchEvent(new Event('change', { bubbles: true }))
+            await wrapper.vm.$nextTick()
+            expect(firstCheckbox.element.checked).toBe(true)
+
+            await secondCheckbox.setValue(true)
+            expect(firstCheckbox.element.checked).toBe(true)
+            expect(secondCheckbox.element.checked).toBe(true)
+            await secondCheckbox.setValue(false)
+            expect(secondCheckbox.element.checked).toBe(false)
+            expect(signsCheckbox.element.disabled).toBe(true)
+            await firstCheckbox.setValue(false)
+            expect(signsCheckbox.element.disabled).toBe(false)
+            expect(gradesCheckbox.element.disabled).toBe(false)
+            expect(available.findAll('button').map((button) => button.text())).not.toContain('(Teil-)Note erstellen')
+
+            await signsCheckbox.setValue(true)
+            expect(signsCheckbox.element.checked).toBe(true)
+            expect(firstCheckbox.element.disabled).toBe(true)
+            expect(gradesCheckbox.element.disabled).toBe(true)
+            expect(buttonWithText(available, '(Teil-)Note erstellen').element.disabled).toBe(false)
+            await signsCheckbox.setValue(false)
+            await gradesCheckbox.setValue(true)
+            expect(buttonWithText(available, '(Teil-)Note erstellen').element.disabled).toBe(true)
+            expect(outline.text()).not.toContain('Projektpräsentation')
+            expect(axiosPost).not.toHaveBeenCalled()
             for (const assignedText of ['Kurztest', 'Mündliche Mitarbeit', 'Zusatzpunkte']) {
                 expect(available.text()).not.toContain(assignedText)
             }
@@ -1757,7 +1806,7 @@ describe('Teaching entries settings', () => {
 
             const switchedOverview = wrapper.get('.grading-overview')
             expect(switchedOverview.findAll('button').map((button) => button.text())).not.toContain('Gruppen bündeln')
-            expect(switchedOverview.get('.grading-overall').find('button').exists()).toBe(false)
+            expect(switchedOverview.find('.grading-overall-header button').exists()).toBe(false)
             const switchedOutline = switchedOverview.get('.grading-overview-blocks')
             expect(overviewDirectBlocks(switchedOutline).map(overviewBlockTitle)).toEqual(['Oberstufengruppe'])
             const oberstufengruppe = overviewBlockByTitle(switchedOutline, 'Oberstufengruppe')
@@ -1776,6 +1825,10 @@ describe('Teaching entries settings', () => {
             // GradingOverallSummary has a permanent Gesamtnote heading; area 10's group named Gesamtnote stays out of area 11 blocks.
             expect(switchedOutline.text()).not.toContain('Gesamtnote')
 
+            await wrapper.findAll('.entry-area-select')[0].trigger('click')
+            const restoredCheckboxes = wrapper.findAll<HTMLInputElement>('.grading-available-list input[type="checkbox"]')
+            expect(restoredCheckboxes).toHaveLength(4)
+            expect(restoredCheckboxes.every((checkbox) => !checkbox.element.checked && !checkbox.element.disabled)).toBe(true)
             expect(axiosGet).not.toHaveBeenCalled()
         } finally {
             wrapper.unmount()
@@ -1803,7 +1856,6 @@ describe('Teaching entries settings', () => {
             expect(overview.get('#grading-overview-title').text()).toBe('Berechnung')
             expect(overview.find('.grading-overview-empty').exists()).toBe(false)
             expect(overview.find('.grading-overview-blocks').exists()).toBe(false)
-            expect(buttonWithText(overview, 'Gruppe anlegen').attributes('disabled')).toBeDefined()
 
             const loadingPanel = overview.get('.grading-available-panel')
             expect(loadingPanel.get('.grading-available-title').text()).toBe('Verfügbare Leistungsarten')
@@ -1815,7 +1867,6 @@ describe('Teaching entries settings', () => {
             await wrapper.setData({ isLoading: false })
             expect(wrapper.find('.grading-overview-empty').exists()).toBe(false)
             expect(wrapper.get('.grading-overall-copy p').text()).toBe('Noch keine Leistungsarten ausgewählt.')
-            expect(buttonWithText(wrapper.get('.grading-overview'), 'Gruppe anlegen').attributes('disabled')).toBeUndefined()
             expect(wrapper.get('.grading-available-empty').text()).toBe('Für diesen Bereich gibt es noch keine Leistungsarten.')
 
             // Only non-Benotung entries exist while all Benotung entries are assigned -> all assigned, ignoring Verhalten.
@@ -1846,6 +1897,510 @@ describe('Teaching entries settings', () => {
             expect(overviewEntryNames(overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Teil A'))).toEqual(['Zugeordnete Prüfung'])
         } finally {
             wrapper.unmount()
+        }
+    })
+
+    it('saves a separate partial note on the server and opens its settings from the new overall grade', async () => {
+        const pinia = createPinia()
+        setActivePinia(pinia)
+        const adminStore = useAdminStore(pinia)
+        adminStore.config = { user: { id: 7 }, selected_school: { id: 8 }, selected_schoolyear: { id: 9 } } as any
+        let browserDraft: string | null = null
+        let serverDrafts: any[] = []
+        const draftId = 'c48c7783-151b-4f4c-ab07-d9f851a86746'
+        const setItem = vi.fn()
+        const post = vi.fn()
+        const put = vi.fn(async (_url, payload) => {
+            serverDrafts = [{ ...payload, id: draftId, entry_definition_ids: [...payload.entry_definition_ids].sort() }]
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts } } }
+        })
+        vi.stubGlobal('localStorage', { getItem: () => browserDraft, setItem })
+        vi.stubGlobal('axios', { post, put })
+        const replace = vi.fn().mockResolvedValue(undefined)
+        const options = overviewMountOptions(replace, 'Berechnung neu')
+        const mountDraft = () => shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                simulationAdminStore: adminStore,
+                areas: [{ id: 10, name: 'Unterstufe', grading_part_groups: [], partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Auftrag A', properties_mode: 'points', maximum_points: 10 }),
+                    entryFixture({ id: 102, name: 'Auftrag B', properties_mode: 'points', maximum_points: 15 }),
+                    entryFixture({ id: 103, name: 'Aufgabe C', properties_mode: 'points', maximum_points: 15 }),
+                    entryFixture({ id: 104, name: 'Mitarbeit', properties_mode: 'plus_minus' }),
+                ],
+            }),
+            global: {
+                ...options.global,
+                stubs: {
+                    ...options.global.stubs,
+                    'v-dialog': defineComponent({
+                        props: { modelValue: Boolean, persistent: Boolean },
+                        template: '<div v-if="modelValue" role="dialog" :data-persistent="persistent"><slot /></div>',
+                    }),
+                    'v-text-field': defineComponent({
+                            props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+        let wrapper = mountDraft()
+        const open = async () => buttonWithText(wrapper.get('.grading-available-panel'), '(Teil-)Note erstellen').trigger('click')
+        const openSaved = async () => buttonWithText(wrapper.get('.grading-overall'), 'Aufträge').trigger('click')
+        const checkbox = (id: number) => wrapper.get<HTMLInputElement>(`.grading-available-panel input[value="${id}"]`)
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const entryToggle = (name: string) => buttonWithText(dialog().get('[aria-labelledby="partial-note-entries-title"] [role="group"]'), name)
+        const mode = (name: string) => {
+            const label = dialog().findAll('label').find((item) => item.text().includes(name))
+            expect(label, `Expected mode "${name}"`).toBeDefined()
+            return label!.get<HTMLInputElement>('input[type="radio"]')
+        }
+        const percentage = () => dialog().get<HTMLInputElement>('[aria-label="Positivgrenze in Prozent"], [label="Positivgrenze in Prozent"]')
+        const percentGrade = (grade: number) => dialog().get<HTMLInputElement>(
+            `[aria-label="Untergrenze für Note ${grade} in Prozent"], [label="Untergrenze für Note ${grade} in Prozent"]`,
+        )
+        const points = (grade: number) => dialog().get<HTMLInputElement>(
+            `[aria-label="Untergrenze für Note ${grade} in Punkten"], [label="Untergrenze für Note ${grade} in Punkten"]`,
+        )
+        const save = async () => {
+            const saveButton = buttonWithText(dialog(), 'Speichern')
+            expect(saveButton.element.disabled).toBe(false)
+            await saveButton.trigger('click')
+        }
+
+        try {
+            await checkbox(102).setValue(true)
+            await checkbox(101).setValue(true)
+            browserDraft = JSON.stringify({ mode: 'custom_percent', percent: 40 })
+            await open()
+            expect(percentage().element.value).toBe('40')
+            expect(percentGrade(3).element.value).toBe('55')
+            expect(percentGrade(2).element.value).toBe('70')
+            expect(percentGrade(1).element.value).toBe('85')
+            await percentGrade(1).setValue('')
+            await percentGrade(2).setValue('')
+            await percentGrade(3).setValue('60')
+            await buttonWithText(dialog(), 'Rest berechnen').trigger('click')
+            expect(percentGrade(1).element.value).toBe('86,67')
+            expect(percentGrade(2).element.value).toBe('73,33')
+            expect(percentGrade(3).element.value).toBe('60')
+            expect(percentage().element.value).toBe('40')
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+            browserDraft = null
+            await open()
+            expect(dialog().attributes('data-persistent')).toBe('true')
+            const nameInput = dialog().get<HTMLInputElement>('input[aria-label="Name der Teilnote"]')
+            expect(nameInput.element.value).toBe('')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await nameInput.setValue('Aufträge')
+            expect(entryToggle('Auftrag A').attributes('aria-pressed')).toBe('true')
+            expect(entryToggle('Aufgabe C').attributes('aria-pressed')).toBe('false')
+            expect(dialog().text()).not.toContain('Mitarbeit')
+            expect(mode('Positiv ab 50 %').element.checked).toBe(true)
+            await mode('Positiv über 50 %').setValue(true)
+            expect(mode('Positiv über 50 %').element.checked).toBe(true)
+            await mode('Positiv ab eigener Prozentgrenze').setValue(true)
+            expect(percentGrade(1).element.value).toBe('85')
+            expect(percentGrade(2).element.value).toBe('70')
+            expect(percentGrade(3).element.value).toBe('55')
+            expect(percentage().element.value).toBe('40')
+            expect(buttonWithText(dialog(), 'Rest berechnen').element.disabled).toBe(true)
+            await percentGrade(1).setValue('')
+            await percentGrade(3).setValue('')
+            await percentage().setValue('101')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            expect(setItem).not.toHaveBeenCalled()
+            await percentage().setValue('52,5')
+            await percentGrade(2).setValue('0x50')
+            expect(buttonWithText(dialog(), 'Rest berechnen').element.disabled).toBe(true)
+            await percentGrade(2).setValue('51')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 4 muss niedriger sein als die für Note 2.')
+            expect(buttonWithText(dialog(), 'Rest berechnen').element.disabled).toBe(true)
+            await percentGrade(2).setValue('82,5')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await buttonWithText(dialog(), 'Rest berechnen').trigger('click')
+            expect(percentGrade(1).element.value).toBe('91,25')
+            expect(percentGrade(2).element.value).toBe('82,5')
+            expect(percentGrade(3).element.value).toBe('67,5')
+            expect(percentage().element.value).toBe('52,5')
+            expect(buttonWithText(dialog(), 'Rest berechnen').element.disabled).toBe(true)
+            expect(setItem).not.toHaveBeenCalled()
+            await percentGrade(1).setValue('93')
+            await percentGrade(3).setValue('')
+            await mode('Positiv über 50 %').setValue(true)
+            await mode('Positiv ab eigener Prozentgrenze').setValue(true)
+            expect(percentGrade(1).element.value).toBe('93')
+            expect(percentGrade(3).element.value).toBe('67,5')
+            put.mockRejectedValueOnce(new Error('Server unavailable'))
+            await save()
+            expect(dialog().text()).toContain('Die Teilnote konnte nicht gespeichert werden.')
+            expect(percentage().element.value).toBe('52,5')
+            expect(wrapper.get('.grading-overall').text()).toContain('Noch keine Leistungsarten ausgewählt.')
+            await save()
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenCalledTimes(2)
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                name: 'Aufträge',
+                entry_definition_ids: [102, 101],
+                mode: 'custom_percent',
+                thresholds: { 1: 93, 2: 82.5, 3: 67.5, 4: 52.5 },
+            })
+            expect(buttonWithText(wrapper.get('.grading-overall'), 'Aufträge')).toBeTruthy()
+            expect(wrapper.get('.grading-overall').text()).not.toContain('Teilnoten für die neue Berechnung vorbereitet.')
+            expect(wrapper.get('.grading-overall-contributor-entries').text()).toBe('Auftrag A · Auftrag B')
+            expect(wrapper.find('.grading-available-list input[value="101"]').exists()).toBe(false)
+            expect(wrapper.find('.grading-available-list input[value="103"]').exists()).toBe(true)
+
+            wrapper.unmount()
+            wrapper = mountDraft()
+            await openSaved()
+            expect(mode('Positiv ab eigener Prozentgrenze').element.checked).toBe(true)
+            expect(percentGrade(1).element.value).toBe('93')
+            expect(percentGrade(2).element.value).toBe('82,5')
+            expect(percentGrade(3).element.value).toBe('67,5')
+            expect(percentage().element.value).toBe('52,5')
+            await percentage().setValue('65')
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+            await openSaved()
+            expect(percentage().element.value).toBe('52,5')
+            await entryToggle('Auftrag A').trigger('click')
+            await entryToggle('Auftrag B').trigger('click')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await entryToggle('Auftrag A').trigger('click')
+            await entryToggle('Aufgabe C').trigger('click')
+            expect(entryToggle('Auftrag B').attributes('aria-pressed')).toBe('false')
+            expect(entryToggle('Aufgabe C').attributes('aria-pressed')).toBe('true')
+
+            await mode('Eigene Punktegrenzen').setValue(true)
+            await points(4).setValue('abc')
+            expect(dialog().text()).toContain('Gib für Note 4 eine gültige Punktzahl über 0 ein.')
+            await points(4).setValue('26')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 4 darf 25 Punkte nicht überschreiten.')
+            await points(3).setValue('18')
+            await points(4).setValue('20')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 4 muss niedriger sein als die für Note 3.')
+            await points(3).setValue('')
+            await points(1).setValue('20')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 4 muss niedriger sein als die für Note 1.')
+            await points(4).setValue('14')
+            expect(dialog().text()).toContain('Bitte die Untergrenzen für alle vier Noten eingeben.')
+            for (const [grade, value] of [[1, '24,5'], [2, '21'], [3, '18'], [4, '14']] as const) {
+                await points(grade).setValue(value)
+            }
+            await points(2).setValue('24,5')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await points(2).setValue('21')
+            await points(1).setValue('26')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await points(1).setValue('24,5')
+            await save()
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                id: draftId,
+                name: 'Aufträge',
+                entry_definition_ids: [101, 103],
+                mode: 'custom_points',
+                thresholds: { 1: 24.5, 2: 21, 3: 18, 4: 14 },
+            })
+            expect(wrapper.get('.grading-overall-contributor-entries').text()).toBe('Aufgabe C · Auftrag A')
+            await openSaved()
+            expect(mode('Eigene Punktegrenzen').element.checked).toBe(true)
+            expect(entryToggle('Auftrag B').attributes('aria-pressed')).toBe('false')
+            expect(entryToggle('Aufgabe C').attributes('aria-pressed')).toBe('true')
+            expect(points(1).element.value).toBe('24,5')
+            expect(points(4).element.value).toBe('14')
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            expect(wrapper.find('.grading-overall').exists()).toBe(false)
+            expect(serverDrafts).toHaveLength(1)
+            expect(post).not.toHaveBeenCalled()
+            expect(setItem).not.toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('offers and persists the two Plus-Minus roles without showing percentage settings or other entry types', async () => {
+        setActivePinia(createPinia())
+        const draftId = 'c48c7783-151b-4f4c-ab07-d9f851a86746'
+        const put = vi.fn(async (_url, payload) => ({
+            data: { data: { id: 10, partial_note_drafts: [{ ...payload, id: draftId }] } },
+        }))
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe' }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Mitarbeit', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Typewriter', properties_mode: 'free', fixed_properties: ['+', '−', '0'] }),
+                    entryFixture({ id: 103, name: 'Punkteauftrag', properties_mode: 'points', maximum_points: 10 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        try {
+            const available = wrapper.get('.grading-available-panel')
+            await available.get('input[value="101"]').setValue(true)
+            await available.get('input[value="102"]').setValue(true)
+            await buttonWithText(available, '(Teil-)Note erstellen').trigger('click')
+
+            const dialog = () => wrapper.get('[role="dialog"]')
+            const roles = () => dialog().get('[aria-label="Rolle der Plus-Minus-Bewertung"]')
+            expect(roles().findAll('label').map((label) => label.text())).toEqual(['Eigene Note', 'Beeinflusst andere Note'])
+            expect(dialog().text()).not.toContain('Punkteauftrag')
+            expect(dialog().text()).not.toContain('Positiv ab 50 %')
+            await dialog().get('input[aria-label="Name der Teilnote"]').setValue('Mitarbeitsregel')
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+            await buttonWithText(dialog(), 'Speichern').trigger('click')
+
+            const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+            const draft = { name: 'Mitarbeitsregel', entry_definition_ids: [101, 102], mode: 'sign_adjust' }
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, draft)
+            await buttonWithText(wrapper.get('.grading-overall'), 'Mitarbeitsregel').trigger('click')
+            expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(true)
+            await roles().get('input[value="sign_grade"]').setValue(true)
+            await buttonWithText(dialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, { ...draft, id: draftId, mode: 'sign_grade' })
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    function berechnungNeuLockFixture() {
+        return {
+            areas: [{
+                id: 10,
+                name: 'Unterstufe',
+                grading_part_groups: [{ id: 'g-schriftlich', name: 'Schriftlich', parent_group_id: null, part_ids: [20, 21] }],
+                partial_note_drafts: [{ id: 'draft-1', name: 'Klausur-Entwurf', mode: 'at_50', entry_definition_ids: [105] }],
+            }],
+            gradingParts: [
+                { id: 20, teaching_entry_area_id: 10, name: 'Schularbeiten', points_assessment_mode: 'sum_percent', allowed_entry_types: 'all', weight: 1 },
+                { id: 21, teaching_entry_area_id: 10, name: 'Mitarbeit', points_assessment_mode: 'individual', allowed_entry_types: 'all', weight: 1 },
+                { id: 22, teaching_entry_area_id: 10, name: 'Mündlich', points_assessment_mode: 'individual', allowed_entry_types: 'all', weight: 1 },
+                { id: 23, teaching_entry_area_id: 10, name: 'Projekt', points_assessment_mode: 'individual', allowed_entry_types: 'all', weight: 1 },
+            ],
+            entries: [
+                entryFixture({ id: 101, name: 'Schularbeit 1', properties_mode: 'points', fixed_properties: [], maximum_points: 20, teaching_entry_grading_part_id: 20 }),
+                entryFixture({ id: 102, name: 'Mitarbeit 1', properties_mode: 'points', fixed_properties: [], maximum_points: 10, teaching_entry_grading_part_id: 21 }),
+                entryFixture({ id: 103, name: 'Mündliche Prüfung', properties_mode: 'points', fixed_properties: [], maximum_points: 20, teaching_entry_grading_part_id: 22 }),
+                entryFixture({ id: 104, name: 'Projektaufgabe', properties_mode: 'points', fixed_properties: [], maximum_points: 30, teaching_entry_grading_part_id: 23 }),
+                entryFixture({ id: 105, name: 'Referat', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                entryFixture({ id: 106, name: 'Aufsatz', properties_mode: 'points', fixed_properties: [], maximum_points: 15 }),
+            ],
+        }
+    }
+
+    function mountBerechnungNeuWithLegacyLock(legacyMutationsDisabled: boolean, initialCategory = 'Berechnung neu') {
+        setActivePinia(createPinia())
+        const put = vi.fn(async (_url: string, payload: any) => ({
+            data: { data: { id: 10, name: 'Unterstufe', partial_note_drafts: [{ ...payload }] } },
+        }))
+        const http = { get: vi.fn(), post: vi.fn(), put, delete: vi.fn() }
+        vi.stubGlobal('axios', http)
+        const replace = vi.fn().mockResolvedValue(undefined)
+        const options = overviewMountOptions(replace, initialCategory)
+        const wrapper = shallowMount({
+            ...Entries,
+            beforeMount() {},
+            computed: {
+                ...(Entries as any).computed,
+                legacyNeuCalculationMutationsDisabled: () => legacyMutationsDisabled,
+            },
+        }, {
+            data: () => ({
+                ...berechnungNeuLockFixture(),
+                activeAreaId: 10,
+                activeCategory: initialCategory,
+            }),
+            ...options,
+        })
+        return { wrapper, http }
+    }
+
+    it('keeps legacy Berechnung neu actions out of production while partial note drafts stay editable', async () => {
+        const { wrapper, http } = mountBerechnungNeuWithLegacyLock(true)
+
+        try {
+            const vm = wrapper.vm as any
+            const overview = wrapper.get('.grading-overview')
+            const overall = overview.get('.grading-overall')
+            expect(vm.legacyNeuCalculationMutationsDisabled).toBe(true)
+            expect(vm.neuOverallSummary.actionLabel).toBe('Gewichtung festlegen')
+
+            expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('Gruppen bündeln')
+            expect(overview.get('.grading-overview-header-actions').findAll('button')).toHaveLength(0)
+
+            const outline = overview.get('.grading-overview-blocks')
+            expect(outline.findAll('button')).toHaveLength(0)
+            expect(overviewBlockByTitle(outline, 'Schriftlich').exists()).toBe(true)
+            expect(overviewBlockByTitle(outline, 'Mündlich').exists()).toBe(true)
+
+            expect(overall.find('.grading-overall-header button').exists()).toBe(false)
+            for (const name of ['Schriftlich', 'Mündlich-Note', 'Projekt-Note']) {
+                expect(buttonWithText(overall, name).element.disabled).toBe(true)
+            }
+            const draftContributor = vm.neuOverallContributors.find((contributor: any) => contributor.key === 'partial-note-draft-1')
+            expect(draftContributor.disabled).toBeFalsy()
+
+            await buttonWithText(overall, 'Klausur-Entwurf').trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(true)
+            expect(vm.editingPartialNoteId).toBe('draft-1')
+            expect(vm.partialNoteForm.name).toBe('Klausur-Entwurf')
+            expect(openDialog(wrapper).text()).toContain('Teilnote bearbeiten')
+            expect(vm.gradingGroupDialogOpen).toBe(false)
+            expect(vm.gradingPartDialogOpen).toBe(false)
+
+            await vm.savePartialNote()
+            expect(http.put).toHaveBeenCalledTimes(1)
+            expect(http.put).toHaveBeenCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                id: 'draft-1',
+                name: 'Klausur-Entwurf',
+                entry_definition_ids: [105],
+                mode: 'at_50',
+            })
+            expect(vm.partialNoteDialogOpen).toBe(false)
+
+            vm.openGradingContributorDetails('g-schriftlich')
+            vm.openGradingContributorDetails('ungrouped-22')
+            await vm.$nextTick()
+            expect(vm.gradingGroupDialogOpen).toBe(false)
+            expect(vm.gradingPartDialogOpen).toBe(false)
+            expect(vm.gradingWeightDialogOpen).toBe(false)
+            expect(vm.gradingPartDeleteDialogOpen).toBe(false)
+
+            await overview.get('.grading-available-panel input[value="106"]').setValue(true)
+            const createDraftButton = buttonWithText(overview.get('.grading-available-panel'), '(Teil-)Note erstellen')
+            expect(createDraftButton.element.disabled).toBe(false)
+            await createDraftButton.trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(true)
+            expect(vm.editingPartialNoteId).toBeNull()
+            vm.closePartialNoteDialog()
+            await vm.$nextTick()
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            const classic = wrapper.get('[aria-label="Semesternote"]')
+            expect(buttonWithText(classic, 'Gruppe bilden')).toBeTruthy()
+            expect(wrapper.find('[aria-label="Zuordnung"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Einstellungen des Benotungsteils"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Entfernen: Schularbeiten"]').exists()).toBe(false)
+            expect(http.post).not.toHaveBeenCalled()
+            expect(http.delete).not.toHaveBeenCalled()
+            expect(http.put).toHaveBeenCalledTimes(1)
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('closes open legacy calculation dialogs and assignment state on category changes in production', async () => {
+        const { wrapper, http } = mountBerechnungNeuWithLegacyLock(true, 'Berechnung')
+
+        try {
+            const vm = wrapper.vm as any
+            await wrapper.get('[aria-label="Einstellungen des Benotungsteils"]').trigger('click')
+            expect(vm.gradingPartDialogOpen).toBe(true)
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            expect(vm.gradingPartDialogOpen).toBe(false)
+            expect(wrapper.find('.dialog-stub').exists()).toBe(false)
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            await buttonWithText(wrapper, 'Gruppe bearbeiten').trigger('click')
+            expect(vm.gradingGroupDialogOpen).toBe(true)
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            expect(vm.gradingGroupDialogOpen).toBe(false)
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            await wrapper.get('.grading-block-weight').trigger('click')
+            expect(vm.gradingWeightDialogOpen).toBe(true)
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            expect(vm.gradingWeightDialogOpen).toBe(false)
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            await wrapper.get('[title="Benotungsteil löschen"]').trigger('click')
+            expect(vm.gradingPartDeleteDialogOpen).toBe(true)
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            expect(vm.gradingPartDeleteDialogOpen).toBe(false)
+            expect(vm.deleteGradingPartId).toBeNull()
+
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            await wrapper.get('[aria-label="Zuordnung"]').trigger('click')
+            expect(vm.assignGradingPartId).not.toBeNull()
+            expect(wrapper.find('.calculation-entry-selection-card').exists()).toBe(true)
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            expect(vm.assignGradingPartId).toBeNull()
+            expect(wrapper.find('.entry-assignment-panel').exists()).toBe(false)
+            expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('Zuordnung speichern')
+
+            await buttonWithText(wrapper.get('.grading-overall'), 'Klausur-Entwurf').trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(true)
+            expect(vm.partialNoteContextMismatch).toBe(false)
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            expect(vm.partialNoteContextMismatch).toBe(true)
+            await vm.savePartialNote()
+            expect(http.put).not.toHaveBeenCalled()
+            expect(vm.partialNoteSaveError).toBe('Auswahl oder Kontext wurde geändert. Die Eingaben konnten nicht gespeichert werden.')
+            expect(http.post).not.toHaveBeenCalled()
+            expect(http.delete).not.toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('keeps Berechnung neu legacy actions available when the production lock is off', async () => {
+        expect((Entries as any).computed.legacyNeuCalculationMutationsDisabled()).toBe(import.meta.env.PROD)
+        const { wrapper, http } = mountBerechnungNeuWithLegacyLock(false)
+
+        try {
+            const vm = wrapper.vm as any
+            const overview = wrapper.get('.grading-overview')
+            await buttonWithText(overview, 'Gruppen bündeln').trigger('click')
+            expect(vm.gradingGroupDialogOpen).toBe(true)
+            vm.closeGradingGroupDialog()
+            await vm.$nextTick()
+
+            expect(wrapper.find('[aria-label="Details: Schriftlich"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Auflösen: Schriftlich"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Leistungsarten zuordnen: Schularbeiten"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Details: Schularbeiten"]').exists()).toBe(true)
+            expect(wrapper.find('[aria-label="Entfernen: Schularbeiten"]').exists()).toBe(true)
+            expect(buttonWithText(overview.get('.grading-overall-header'), 'Gewichtung festlegen').element.disabled).toBe(false)
+
+            const legacyContributor = buttonWithText(overview.get('.grading-overall'), 'Mündlich-Note')
+            expect(legacyContributor.element.disabled).toBe(false)
+            await legacyContributor.trigger('click')
+            expect(vm.gradingPartDialogOpen).toBe(true)
+            expect(vm.editingGradingPartId).toBe(22)
+            expect(vm.partialNoteDialogOpen).toBe(false)
+            expect(http.put).not.toHaveBeenCalled()
+            expect(http.post).not.toHaveBeenCalled()
+            expect(http.delete).not.toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
         }
     })
 
@@ -1881,18 +2436,6 @@ describe('Teaching entries settings', () => {
             const vm = wrapper.vm as any
             expect(vm.calculationBlocks).toHaveLength(2)
 
-            // Header create: Gruppe anlegen opens create settings dialog; Abbrechen resets draft without HTTP.
-            await buttonWithText(wrapper.get('.grading-overview'), 'Gruppe anlegen').trigger('click')
-            expect(vm.gradingPartDialogOpen).toBe(true)
-            expect(vm.editingGradingPartId).toBeNull()
-            expect(vm.gradingPartDialogMode).toBe('settings')
-            vm.gradingPartForm.name = 'Unbestätigter Entwurf'
-            await vm.$nextTick()
-            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
-            expect(vm.gradingPartDialogOpen).toBe(false)
-            expect(vm.editingGradingPartId).toBeNull()
-            expect(vm.gradingPartForm.name).toBe('')
-
             // Gruppen bündeln appears only at calculationBlocks.length >= 3 and calls openGradingGroupDialog() without event.
             expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('Gruppen bündeln')
             await wrapper.setData({
@@ -1913,7 +2456,7 @@ describe('Teaching entries settings', () => {
             expect(vm.gradingPartDialogMode).toBe('settings')
             expect(vm.gradingPartForm.name).toBe('Schularbeiten')
             expect(vm.gradingPartDialogOpen && openDialog(wrapper).text()).toContain('Schularbeiten')
-            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
+            await openDialog(wrapper).get('[aria-label="Dialog schließen"]').trigger('click')
             expect(vm.gradingPartDialogOpen).toBe(false)
 
             // Nested part details (Bonusaufgaben, id 22, two group levels deep).
@@ -1994,7 +2537,7 @@ describe('Teaching entries settings', () => {
         })
     }
 
-    it('creates a group in Berechnung neu via click, labeled dialog and explicit POST while old Berechnung keeps its labels', async () => {
+    it('creates a grading part in the legacy calculation tab via the existing form and explicit POST', async () => {
         setActivePinia(createPinia())
         const post = vi.fn().mockImplementation((_url, payload) => Promise.resolve({
             data: {
@@ -2037,15 +2580,16 @@ describe('Teaching entries settings', () => {
 
         try {
             const vm = wrapper.vm as any
-            expect(wrapper.get('.grading-overview-hint').text()).toBe('Leistungsarten können direkt zählen. Gruppen sind optional.')
+            expect(wrapper.findAll('button').map((button: any) => button.text())).not.toContain('Gruppe anlegen')
+            await wrapper.setData({ activeCategory: 'Berechnung' })
+            expect(wrapper.find('.grading-overall').exists()).toBe(false)
             expect(wrapper.findAll('button').map((button: any) => button.text())).not.toContain('Gruppen bündeln')
-
-            await buttonWithText(wrapper.get('.grading-overview'), 'Gruppe anlegen').trigger('click')
+            await buttonWithText(wrapper, 'Benotungsteil hinzufügen').trigger('click')
             expect(vm.gradingPartDialogOpen).toBe(true)
             expect(vm.editingGradingPartId).toBeNull()
-            expect(openDialog(wrapper).text()).toContain('Gruppe anlegen')
-            expect(openDialog(wrapper).find('[label="Gruppenname"]').exists()).toBe(true)
-            expect(openDialog(wrapper).text()).not.toContain('Name des Benotungsteils')
+            expect(openDialog(wrapper).text()).toContain('Benotungsteil hinzufügen')
+            expect(openDialog(wrapper).find('[label="Name des Benotungsteils"]').exists()).toBe(true)
+            expect(openDialog(wrapper).find('[label="Gruppenname"]').exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
 
             vm.gradingPartForm.name = 'Projektwoche'
@@ -2064,19 +2608,9 @@ describe('Teaching entries settings', () => {
             expect(http.put).not.toHaveBeenCalled()
             expect(http.delete).not.toHaveBeenCalled()
             expect(vm.gradingParts.map((part: any) => part.name)).toContain('Projektwoche')
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
             const createdRow = overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Projektwoche')
             expect(createdRow.get('.grading-overview-kind').text()).toBe('Gruppennote')
-
-            // Old Berechnung tab keeps Gruppe bilden wording rules and its own create button/dialog labels.
-            await wrapper.setData({ activeCategory: 'Berechnung', activeAreaId: 10 })
-            expect(wrapper.find('.grading-overall').exists()).toBe(false)
-            expect(wrapper.findAll('button').map((button: any) => button.text())).not.toContain('Gruppe anlegen')
-            expect(wrapper.findAll('button').map((button: any) => button.text())).not.toContain('Gruppen bündeln')
-            await buttonWithText(wrapper, 'Benotungsteil hinzufügen').trigger('click')
-            expect(openDialog(wrapper).text()).toContain('Benotungsteil hinzufügen')
-            expect(openDialog(wrapper).text()).not.toContain('Gruppe anlegen')
-            expect(openDialog(wrapper).find('[label="Name des Benotungsteils"]').exists()).toBe(true)
-            expect(openDialog(wrapper).find('[label="Gruppenname"]').exists()).toBe(false)
         } finally {
             wrapper.unmount()
             vi.unstubAllGlobals()
@@ -2132,6 +2666,23 @@ describe('Teaching entries settings', () => {
             expect(overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Basisnote').get('.grading-overview-kind').text())
                 .toBe('Gruppennote · LF-Typ: Plus und Minus')
             expect(overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Projekte').get('.grading-overview-kind').text()).toBe('Gruppennote')
+
+            const contributorButtons = overall.findAll('li button')
+            expect(contributorButtons).toHaveLength(2)
+            expect(contributorButtons[0].text()).toContain('Basisnote')
+            expect(contributorButtons[1].text()).toContain('Projekte-Note')
+
+            await contributorButtons[0].trigger('click')
+            expect(openDialog(wrapper).text()).toContain('Gruppe bearbeiten')
+            expect(vm.editingGradingGroupId).toBe('g-root')
+            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
+
+            await contributorButtons[1].trigger('click')
+            expect(openDialog(wrapper).text()).toContain('Einstellungen des Benotungsteils')
+            expect(vm.editingGradingPartId).toBe(22)
+            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
+            expect(http.put).not.toHaveBeenCalled()
+            expect(http.post).not.toHaveBeenCalled()
 
             await buttonWithText(overall, 'Gewichtung bearbeiten').trigger('click')
             expect(vm.gradingWeightDialogOpen).toBe(true)
@@ -2221,7 +2772,7 @@ describe('Teaching entries settings', () => {
             await wrapper.setData({ gradingParts: [part20], areas: [{ ...area, grading_level_weights: null }] })
             overall = wrapper.get('.grading-overall')
             expect(overall.get('.grading-overall-copy p').text()).toBe('Aus der Gruppennote entsteht die Gesamtnote.')
-            expect(overall.find('button').exists()).toBe(false)
+            expect(overall.find('.grading-overall-header button').exists()).toBe(false)
 
             // Empty stock: neutral short hint, no button and no demand to create groups.
             await wrapper.setData({ gradingParts: [], entries: [] })
@@ -2283,7 +2834,7 @@ describe('Teaching entries settings', () => {
             const overall = wrapper.get('.grading-overall')
             expect(vm.isGradingAdjustmentContext()).toBe(true)
             expect(overall.get('.grading-overall-copy p').text()).toBe('Die Basisnote wird durch eine andere Gruppe angepasst.')
-            expect(overall.find('button').exists()).toBe(false)
+            expect(overall.find('.grading-overall-header button').exists()).toBe(false)
             expect(vm.neuOverallSummary.contributors).toEqual([{ key: 'ungrouped-20', name: 'Schularbeiten-Note' }])
 
             const blocks = wrapper.get('.grading-overview-blocks')
@@ -2298,7 +2849,7 @@ describe('Teaching entries settings', () => {
                 gradingParts: [basePart, adjustPart, { id: 22, teaching_entry_area_id: 10, name: 'Zusatz', points_assessment_mode: 'individual' }],
             })
             expect(vm.neuOverallSummary.actionLabel).toBe('')
-            expect(overall.find('button').exists()).toBe(false)
+            expect(overall.find('.grading-overall-header button').exists()).toBe(false)
             expect(overall.get('.grading-overall-copy p').text()).toBe('Die Gesamtnote wird über die bestehende Anpassungsstruktur gebildet.')
             expect(http.put).not.toHaveBeenCalled()
             expect(http.post).not.toHaveBeenCalled()
@@ -2338,8 +2889,8 @@ describe('Teaching entries settings', () => {
                 { id: 23, teaching_entry_area_id: 10, name: 'Projekte', points_assessment_mode: 'individual', weight: 1 },
             ],
             entries: [
-                entryFixture({ id: 101, name: 'Kurztest', teaching_entry_grading_part_id: 31 }),
-                entryFixture({ id: 102, name: 'Mündliche Mitarbeit', teaching_entry_grading_part_id: 32 }),
+                entryFixture({ id: 101, name: 'Kurztest', teaching_entry_grading_part_id: 31, fixed_properties: ['-', '0'] }),
+                entryFixture({ id: 102, name: 'Mündliche Mitarbeit', teaching_entry_grading_part_id: 32, properties_mode: 'plus_minus' }),
                 entryFixture({ id: 103, name: 'Schularbeit', teaching_entry_grading_part_id: 20 }),
                 entryFixture({ id: 104, name: 'Projektmappe', teaching_entry_grading_part_id: 23 }),
                 entryFixture({ id: 105, name: 'Präsentation', teaching_entry_grading_part_id: null }),
@@ -2352,7 +2903,6 @@ describe('Teaching entries settings', () => {
             const vm = wrapper.vm as any
             const overview = wrapper.get('.grading-overview')
             expect(overview.get('#grading-overview-title').text()).toBe('Berechnung')
-            expect(overview.get('.grading-overview-hint').text()).toBe('Leistungsarten können direkt zählen. Gruppen sind optional.')
             expect(overview.find('.grading-overview-empty').exists()).toBe(false)
             expect(overview.text()).not.toContain('keine Bewertungsgruppen')
 
@@ -2368,7 +2918,9 @@ describe('Teaching entries settings', () => {
 
             const outline = overview.get('.grading-overview-blocks')
             const topTitles = overviewDirectBlocks(outline).map(overviewBlockTitle)
-            expect(topTitles.slice(0, 2)).toEqual(['Kurztest', 'Mündliche Mitarbeit'])
+            expect(topTitles).toEqual([
+                'Schriftliches', 'Leerer Direktteil', 'Direkt mit zwei', 'Projekte', 'Kurztest', 'Mündliche Mitarbeit',
+            ])
 
             for (const [title, partId] of [['Kurztest', 31], ['Mündliche Mitarbeit', 32]] as const) {
                 const row = overviewBlockByTitle(outline, title)
@@ -2377,7 +2929,8 @@ describe('Teaching entries settings', () => {
                 expect(row.get('.grading-overview-kind').text()).toBe('Zählt direkt')
                 expect(row.find('.grading-overview-entries').exists()).toBe(false)
                 expect(row.findAll('li')).toHaveLength(0)
-                expect(row.get('.grading-overview-part-content').text()).toBe(`${title}Zählt direkt`)
+                const calculationHint = partId === 32 ? '+ und - werden addiert' : ''
+                expect(row.get('.grading-overview-part-content').text()).toBe(`${title}Zählt direkt${calculationHint}`)
                 expect(row.findAll('button').map((button: any) => button.text())).toEqual(['Details', 'Entfernen'])
                 expect(row.find(`[aria-label="Leistungsarten zuordnen: ${title}"]`).exists()).toBe(false)
                 expect(row.get(`[aria-label="Details: ${title}"]`).exists()).toBe(true)
@@ -2398,15 +2951,18 @@ describe('Teaching entries settings', () => {
             expect(schularbeiten.get('.grading-overview-kind').text()).toBe('Gruppennote')
             expect(schularbeiten.findAll('button').map((button: any) => button.text())).toEqual(['Zuordnung', 'Details', 'Entfernen'])
             expect(overviewEntryNames(schularbeiten)).toEqual(['Schularbeit'])
+            expect(overviewBlockByTitle(outline, 'Projekte').text()).toContain('+ und - werden addiert')
 
-            // Direct part reuses existing Details dialog without any HTTP.
-            await overview.get('[aria-label="Details: Kurztest"]').trigger('click')
+            // The direct contributor opens its existing Details dialog without any HTTP.
+            await buttonWithText(overview.get('.grading-overall'), 'Mündliche Mitarbeit').trigger('click')
             expect(vm.gradingPartDialogOpen).toBe(true)
-            expect(vm.editingGradingPartId).toBe(31)
+            expect(vm.editingGradingPartId).toBe(32)
             expect(vm.gradingPartDialogMode).toBe('settings')
-            expect(openDialog(wrapper).text()).toContain('Einstellungen des Benotungsteils')
-            await buttonWithText(openDialog(wrapper), 'Abbrechen').trigger('click')
+            expect(openDialog(wrapper).text()).toContain('Mündliche Mitarbeit')
+            await openDialog(wrapper).get('[aria-label="Dialog schließen"]').trigger('click')
             expect(vm.gradingPartDialogOpen).toBe(false)
+            expect(http.put).not.toHaveBeenCalled()
+            expect(http.post).not.toHaveBeenCalled()
 
             // Direct part reuses existing removal confirmation dialog without HTTP before explicit confirm.
             await overview.get('[aria-label="Entfernen: Kurztest"]').trigger('click')
@@ -2442,7 +2998,7 @@ describe('Teaching entries settings', () => {
         }
     })
 
-    it('shows a direct part bundled inside a group as Einzel-Leistungsart under that group instead of Zählt direkt', async () => {
+    it('shows a direct part bundled inside a group nested under that group without a subtitle or Zählt direkt', async () => {
         setActivePinia(createPinia())
         const http = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }
         vi.stubGlobal('axios', http)
@@ -2471,7 +3027,10 @@ describe('Teaching entries settings', () => {
             const bundle = overviewBlockByTitle(outline, 'Bündelnote')
             const nestedList = bundle.get('.grading-overview-nested')
             const directNested = overviewBlockByTitle(nestedList, 'Kurztest')
-            expect(directNested.get('.grading-overview-kind').text()).toBe('Einzel-Leistungsart')
+            expect(directNested.find('.grading-overview-kind').exists()).toBe(false)
+            expect(directNested.text()).not.toContain('Einzel-Leistungsart')
+            expect(directNested.text()).not.toContain('Zählt direkt')
+            expect(directNested.get('.grading-overview-part-title').text()).toBe('Kurztest')
             expect(directNested.find('.grading-overview-entries').exists()).toBe(false)
             expect(directNested.findAll('button').map((button: any) => button.text())).toEqual([])
             expect(directNested.find('[aria-label="Details: Kurztest"]').exists()).toBe(false)
@@ -2531,14 +3090,9 @@ describe('Teaching entries settings', () => {
             const namesBefore = wrapper.findAll('.grading-available-name').map((node: any) => node.text())
             expect(namesBefore).toEqual(['Projektpräsentation', 'Referat'])
 
-            const addButton = wrapper.get('[aria-label="Zur Gesamtnote hinzufügen: Projektpräsentation"]')
-            expect(addButton.text()).toBe('Zur Gesamtnote hinzufügen')
-            expect(addButton.attributes('disabled')).toBeUndefined()
-            await addButton.trigger('click')
-
-            // Rapid second click on the same row or another row is blocked while request is in flight.
-            await addButton.trigger('click')
-            await wrapper.get('[aria-label="Zur Gesamtnote hinzufügen: Referat"]').trigger('click')
+            const addRequest = vm.addDirectGradingEntry(vm.entries.find((entry: any) => entry.id === 105))
+            await vm.$nextTick()
+            await vm.addDirectGradingEntry(vm.entries.find((entry: any) => entry.id === 105))
             await vm.addDirectGradingEntry(vm.entries.find((entry: any) => entry.id === 106))
 
             expect(post).toHaveBeenCalledTimes(1)
@@ -2556,15 +3110,10 @@ describe('Teaching entries settings', () => {
             expect(wrapper.findAll('.grading-available-name').map((node: any) => node.text())).toEqual(['Projektpräsentation', 'Referat'])
             expect(wrapper.get('.grading-overview-main').text()).not.toContain('Zählt direkt')
 
-            // Loading/disabled state protects add buttons and area switching.
-            for (const button of wrapper.findAll('.grading-available-add')) {
-                expect(button.attributes('disabled')).toBeDefined()
-            }
-            expect(addButton.attributes('loading')).toBe('true')
+            // Loading/disabled state protects area switching.
             for (const areaButton of wrapper.findAll('.entry-area-select')) {
                 expect(areaButton.attributes('disabled')).toBeDefined()
             }
-            expect(buttonWithText(wrapper.get('.grading-overview'), 'Gruppe anlegen').attributes('disabled')).toBeDefined()
 
             const savedPart = directPartFixture({ id: 50, name: 'Projektpräsentation' })
             const savedEntry = entryFixture({ id: 105, name: 'Projektpräsentation', teaching_entry_grading_part_id: 50 })
@@ -2574,7 +3123,8 @@ describe('Teaching entries settings', () => {
                 grading_level_weights: [{ part_id: 20, weight: 2 }, { part_id: 50, weight: 1 }],
             }
             resolvePost!({ status: 201, data: { data: savedPart, entry_definitions: [savedEntry], entry_area: savedArea } })
-            await vi.waitFor(() => expect(vm.isAddingDirectGrading).toBe(false))
+            await addRequest
+            expect(vm.isAddingDirectGrading).toBe(false)
             await vm.$nextTick()
 
             // Exactly one request happened; response parts, entries (via replaceGradingEntry) and area replaced local state.
@@ -2588,10 +3138,10 @@ describe('Teaching entries settings', () => {
             expect(replacedEntry.teaching_entry_grading_part_id).toBe(50)
             expect(replacedEntry.is_in_use).toBe(true)
             expect(vm.areas.find((item: any) => item.id === 10).exclude_unassigned_from_grade).toBe(true)
-            expect(wrapper.get('.grading-available-hint').text()).toBe('Nicht ausgewählte Leistungsarten zählen nicht mit.')
+            expect(wrapper.get('.grading-available-hint').text()).toBe('Nicht zugeordnete Leistungsarten zählen nicht mit.')
 
             expect(wrapper.findAll('.grading-available-name').map((node: any) => node.text())).toEqual(['Referat'])
-            expect(wrapper.get('[aria-label="Zur Gesamtnote hinzufügen: Referat"]').attributes('disabled')).toBeUndefined()
+            expect(wrapper.get<HTMLInputElement>('.grading-available-list input[type="checkbox"]').element.disabled).toBe(false)
 
             const directRow = overviewBlockByTitle(wrapper.get('.grading-overview-blocks'), 'Projektpräsentation')
             expect(directRow.get('.grading-overview-kind').text()).toBe('Zählt direkt')
@@ -2607,7 +3157,7 @@ describe('Teaching entries settings', () => {
         }
     })
 
-    it('reports direct-add failure via existing notifyError without optimistic changes or extra requests and re-enables buttons', async () => {
+    it('reports direct-add failure via existing notifyError without optimistic changes or extra requests', async () => {
         setActivePinia(createPinia())
         const failure = { response: { status: 422, data: { message: 'Leistungsart konnte nicht hinzugefügt werden.' } } }
         const post = vi.fn().mockRejectedValue(failure)
@@ -2624,9 +3174,9 @@ describe('Teaching entries settings', () => {
         const notificationStore = useNotificationStore()
 
         try {
-            await wrapper.get('[aria-label="Zur Gesamtnote hinzufügen: Projektpräsentation"]').trigger('click')
-            await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1))
-            await vi.waitFor(() => expect(vm.isAddingDirectGrading).toBe(false))
+            await vm.addDirectGradingEntry(vm.entries[0])
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(vm.isAddingDirectGrading).toBe(false)
             await vm.$nextTick()
 
             expect(errorSpy).toHaveBeenCalledWith(failure)
@@ -2643,7 +3193,6 @@ describe('Teaching entries settings', () => {
             expect(vm.gradingParts).toHaveLength(0)
             expect(vm.entries[0].teaching_entry_grading_part_id).toBeNull()
             expect(wrapper.findAll('.grading-available-name').map((node: any) => node.text())).toEqual(['Projektpräsentation'])
-            expect(wrapper.get('[aria-label="Zur Gesamtnote hinzufügen: Projektpräsentation"]').attributes('disabled')).toBeUndefined()
             expect(vm.areas[0].exclude_unassigned_from_grade).toBeUndefined()
             expect(wrapper.get('.grading-available-hint').text()).toBe('Noch keiner Bewertung zugeordnet.')
             expect(wrapper.get('.grading-overall-copy p').text()).toBe('Noch keine Leistungsarten ausgewählt.')
@@ -2720,7 +3269,7 @@ describe('Teaching entries settings', () => {
                 areas: [{ ...area, grading_part_groups: [], grading_level_weights: null }],
             })
             expect(wrapper.get('.grading-overall-copy p').text()).toBe('Aus dieser Leistungsart entsteht die Gesamtnote.')
-            expect(wrapper.get('.grading-overall').find('button').exists()).toBe(false)
+            expect(wrapper.find('.grading-overall-header button').exists()).toBe(false)
             expect(put).toHaveBeenCalledTimes(1)
         } finally {
             wrapper.unmount()
@@ -3147,7 +3696,7 @@ describe('Teaching entries settings', () => {
             expect(http.put).not.toHaveBeenCalled()
             expect(vm.entries.find((entry: any) => entry.id === 102).teaching_entry_grading_part_id).toBeNull()
             expect(vm.entries.find((entry: any) => entry.id === 101).teaching_entry_grading_part_id).toBe(20)
-            expect(wrapper.get('.grading-available-panel .grading-available-list').text()).toContain('Noten Bestand')
+            expect(wrapper.get('.grading-available-panel').text()).toContain('Noten Bestand')
 
             // Once the stored stock is homogeneous again, matching additions are offered.
             await wrapper.get('[aria-label="Leistungsarten zuordnen: Gemischt"]').trigger('click')
@@ -4162,7 +4711,7 @@ describe('Teaching entries settings', () => {
             expect(vm.gradingWeightDialogOpen).toBe(false)
         } finally { vi.unstubAllGlobals(); wrapper.unmount() }
     })
-    it('blocks a purpose change for three siblings and shows its error in the sign dialog', async () => {
+    it('blocks a purpose change for three siblings without writing', async () => {
         const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
             data: () => ({ areas: [{ id: 10, name: 'Unterstufe', grading_part_groups: [] }], activeAreaId: 10,
                 activeCategory: 'Berechnung', entries: [entryFixture({ teaching_entry_grading_part_id: 20, properties_mode: 'plus_minus' })],
@@ -4179,7 +4728,7 @@ describe('Teaching entries settings', () => {
             await vm.$nextTick()
             expect(put).not.toHaveBeenCalled()
             expect(vm.gradingPartFormErrors.points_assessment_mode[0]).toContain('insgesamt genau zwei direkte Bausteine')
-            expect(wrapper.findAll('[role="alert"]').some((alert) => alert.text().includes('insgesamt genau zwei direkte Bausteine'))).toBe(true)
+            expect(wrapper.find('.grading-part-sign-readonly').exists()).toBe(true)
         } finally { vi.unstubAllGlobals(); wrapper.unmount() }
     })
     it('shows adjustment targets, warns for a third sibling and removes the warning after grouping the base parts', async () => {
@@ -6664,7 +7213,7 @@ describe('Teaching entries settings', () => {
 
     it.each([false, true, undefined])('restores and saves the standard grade requirement %s through the existing setting', async (required) => {
         const methods = (Entries as any).methods
-        const entries = [entryFixture({ properties_mode: 'grades', standard_grade_occurrences: { mode: 'single' } })]
+        const entries = [entryFixture({ properties_mode: 'grades', fixed_properties: ['1', '2', '3', '4', '5'], standard_grade_occurrences: { mode: 'single' } })]
         const original = { id: 20, gradingPartId: 20, name: 'Prüfung', points_assessment_mode: 'grade_each', is_required: required, entries }
         const put = vi.fn().mockImplementation((_url, payload) => Promise.resolve({ data: { data: { ...original, ...payload } } }))
         vi.stubGlobal('axios', { put })
@@ -6809,16 +7358,19 @@ describe('Teaching entries settings', () => {
             const onlyPoints = modes.length > 0 && modes.every((mode) => mode === 'points')
             ;(wrapper.vm as any).openEditGradingPartDialog({ gradingPartId: 20, name: 'Mitarbeit', allowed_entry_types: 'all', points_assessment_mode: onlyPoints ? 'plus_minus' : 'individual', entries: (modes as string[]).map((properties_mode) => ({ properties_mode })) })
             await wrapper.vm.$nextTick()
-            const section = wrapper.get('[aria-labelledby="grading-part-calculation-title"]')
-            expect(section.text().includes('Alle Punkte addieren')).toBe(!pure)
-            expect(section.text().includes('Plus und Minus gegenrechnen')).toBe(!onlyPoints && !pure)
+            expect((wrapper.vm as any).gradingPartOnlyPlusMinus).toBe(pure)
             expect((wrapper.vm as any).gradingPartCalculationMethod).toBe(pure ? 'plus_minus' : 'sum_percent')
             if (pure) {
-                expect(section.text()).toContain('Regel wird noch festgelegt')
                 expect((wrapper.vm as any).gradingPartSignPurpose).toBeNull()
-                expect(section.text()).toContain('Eigene Note berechnen')
-                expect(section.text()).toContain('Bestehende Note anpassen')
-                expect(section.find('[aria-label="Berechnungsmethode"]').exists()).toBe(false)
+                expect(wrapper.find('.grading-part-sign-readonly').exists()).toBe(true)
+                expect(wrapper.find('[aria-labelledby="grading-part-calculation-title"]').exists()).toBe(false)
+                expect(wrapper.find('[aria-label="Verwendung des Plus-Minus-Saldos"]').exists()).toBe(false)
+                expect(wrapper.find('[aria-label="Berechnungsmethode"]').exists()).toBe(false)
+            } else {
+                const section = wrapper.get('[aria-labelledby="grading-part-calculation-title"]')
+                expect(section.text().includes('Alle Punkte addieren')).toBe(true)
+                expect(section.text().includes('Plus und Minus gegenrechnen')).toBe(!onlyPoints)
+                expect(wrapper.find('.grading-part-sign-readonly').exists()).toBe(false)
             }
         } finally { wrapper.unmount() }
     })
@@ -6859,12 +7411,18 @@ describe('Teaching entries settings', () => {
         try {
             ;(wrapper.vm as any).openEditGradingPartDialog({ gradingPartId: 20, name: 'Mitarbeit', allowed_entry_types: 'all', entries: [{ properties_mode, fixed_properties }] })
             await wrapper.vm.$nextTick()
-            expect(wrapper.get('[aria-labelledby="grading-part-calculation-title"]').text().includes('Alle Punkte addieren')).toBe(!pure)
+            expect((wrapper.vm as any).gradingPartOnlyPlusMinus).toBe(pure)
             expect((wrapper.vm as any).gradingPartCalculationMethod).toBe(pure ? 'plus_minus' : 'sum_percent')
+            if (pure) {
+                expect(wrapper.find('.grading-part-sign-readonly').exists()).toBe(true)
+                expect(wrapper.find('[aria-labelledby="grading-part-calculation-title"]').exists()).toBe(false)
+            } else {
+                expect(wrapper.get('[aria-labelledby="grading-part-calculation-title"]').text().includes('Alle Punkte addieren')).toBe(true)
+            }
         } finally { wrapper.unmount() }
     })
 
-    it.each([['plus_minus', null], ['sign_grade', 'sign_grade'], ['sign_adjust', 'sign_adjust'], ['sign_points', 'sign_points']])('opens saved sign mode %s with its explicit purpose and no automatic conversion', async (mode, purpose) => {
+    it.each([['plus_minus', null], ['sign_grade', 'sign_grade'], ['sign_adjust', 'sign_adjust'], ['sign_points', 'sign_points']])('opens saved sign mode %s read-only without automatic conversion of its stored purpose %s', async (mode, purpose) => {
         const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
             global: { stubs: { ItsGridBox: { template: '<div><slot /></div>' }, 'v-tabs': true, 'v-tab': true,
                 'v-checkbox': true, 'v-switch': true, 'v-textarea': true, 'v-combobox': true } },
@@ -6873,22 +7431,211 @@ describe('Teaching entries settings', () => {
             ;(wrapper.vm as any).openEditGradingPartDialog({ gradingPartId: 20, name: 'Mitarbeit', points_assessment_mode: mode,
                 entries: [{ properties_mode: 'free', fixed_properties: ['+', '0'] }] })
             await wrapper.vm.$nextTick()
+            expect((wrapper.vm as any).gradingPartOnlyPlusMinus).toBe(true)
+            expect((wrapper.vm as any).gradingPartCalculationMethod).toBe('plus_minus')
             expect((wrapper.vm as any).gradingPartSignPurpose).toBe(purpose)
-            const section = wrapper.get('[aria-labelledby="grading-part-calculation-title"]')
-            expect(section.text()).toContain('Plus und Minus werden gegengerechnet. Jedes Plus zählt +1, jedes Minus −1, eine 0 ist neutral.')
-            expect(section.find('[aria-label="Berechnungsmethode"]').exists()).toBe(false)
-            expect(section.get('[aria-label="Verwendung des Plus-Minus-Saldos"]').attributes('multiple')).toBeUndefined()
-            if (mode === 'sign_adjust') {
-                expect(section.text()).toContain('Note verbessern')
-                expect(section.text()).toContain('Notenwert beibehalten')
-                expect(section.text()).toContain('Note verschlechtern')
-            } else if (mode === 'sign_points') {
-                expect(section.text()).toContain('Fixe Punkte')
-                expect(section.text()).toContain('% der Gesamtpunkte')
-            } else {
-                expect(section.text()).toContain(mode === 'sign_grade' ? 'Mindest-Saldo' : 'keine Note wird berechnet oder angepasst')
-            }
+            const card = wrapper.get('.grading-part-sign-readonly')
+            expect(card.get('.dialog-header').text()).toBe('Mitarbeit')
+            expect(card.find('[aria-label="Dialog schließen"]').exists()).toBe(true)
+            expect(card.find('[aria-labelledby="grading-part-calculation-title"]').exists()).toBe(false)
+            expect(card.find('[aria-label="Berechnungsmethode"]').exists()).toBe(false)
+            expect(card.find('[aria-label="Verwendung des Plus-Minus-Saldos"]').exists()).toBe(false)
+            expect(card.findAll('v-text-field')).toHaveLength(0)
+            expect(card.find('[type="submit"]').exists()).toBe(false)
+            expect(card.text()).not.toContain('Speichern')
+            expect(card.text()).not.toContain('Abbrechen')
+            expect(card.text()).not.toContain('Plus und Minus werden gegengerechnet')
+            expect(card.text()).not.toContain('Verbesserungsfaktor')
+            expect(card.text()).not.toContain('Mindest-Saldo')
+            expect(card.text()).not.toContain('Fixe Punkte')
         } finally { wrapper.unmount() }
+    })
+
+    const gradingPartDialogStubs = {
+        ItsGridBox: { template: '<div><slot /></div>' },
+        'v-tabs': true, 'v-tab': true, 'v-checkbox': true, 'v-switch': true, 'v-textarea': true, 'v-combobox': true,
+        'v-dialog': defineComponent({
+            props: { modelValue: { type: Boolean, default: false } },
+            template: '<div v-if="modelValue" class="grading-part-dialog" role="dialog"><slot /></div>',
+        }),
+    }
+
+    it('shows fixed and stored symbol values per assigned entry and closes without writing', async () => {
+        const put = vi.fn()
+        const post = vi.fn()
+        vi.stubGlobal('axios', { put, post })
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeAreaId: 10,
+                activeCategory: 'Berechnung',
+                gradingParts: [{ id: 20, teaching_entry_area_id: 10, name: 'Mitarbeit', points_assessment_mode: 'sign_adjust',
+                    sign_adjustment: { improvement_factor: '0.5', max_improvement: '1', deterioration_factor: '0.5', max_deterioration: '1' } }],
+                entries: [
+                    entryFixture({ id: 1, name: 'Mitarbeit Zeichen', properties_mode: 'free', calculation_mode: 'plus_minus',
+                        fixed_properties: ['+', '0', '~'], teaching_entry_grading_part_id: 20,
+                        property_evaluations: [
+                            { property: '0', evaluation: 0 }, { property: '~', evaluation: 0.25 },
+                            { property: '+', evaluation: 2 }, { property: 'F', evaluation: 'ignored' },
+                            { property: 'leer', evaluation: null },
+                        ],
+                        sign_scale: [{ property: 'historisch', evaluation: 1.5 }] }),
+                    entryFixture({ id: 2, name: 'Kurzmitarbeit', properties_mode: 'plus_minus', calculation_mode: 'plus_minus',
+                        fixed_properties: ['+', '-'], teaching_entry_grading_part_id: 20,
+                        property_evaluations: [{ property: '-', evaluation: -1 }, { property: 'knapp−', evaluation: -0.5 }] }),
+                    entryFixture({ id: 3, name: 'Anderer Teil', properties_mode: 'plus_minus', calculation_mode: 'plus_minus',
+                        fixed_properties: ['+', 'fremd'], teaching_entry_grading_part_id: 99,
+                        property_evaluations: [{ property: 'fremd', evaluation: 2 }] }),
+                ],
+            }),
+            global: { stubs: gradingPartDialogStubs },
+        })
+        try {
+            const vm = wrapper.vm as any
+            vm.openEditGradingPartDialog(vm.calculationAreas.find((part: any) => part.gradingPartId === 20))
+            await vm.$nextTick()
+
+            const dialog = wrapper.get('[role="dialog"]')
+            const card = dialog.get('.grading-part-sign-readonly')
+            expect(card.get('.dialog-header').text()).toBe('Mitarbeit')
+            expect(dialog.find('v-card[tag="form"]').exists()).toBe(false)
+            expect(card.findAll('v-text-field')).toHaveLength(0)
+            expect(card.find('[type="submit"]').exists()).toBe(false)
+            expect(card.find('[aria-label="Verwendung des Plus-Minus-Saldos"]').exists()).toBe(false)
+            expect(card.text()).not.toContain('Zweck')
+            expect(card.text()).not.toContain('Verbesserungsfaktor')
+            expect(card.text()).not.toContain('Speichern')
+            expect(card.text()).not.toContain('Abbrechen')
+            expect(card.text()).not.toContain('Plus und Minus werden gegengerechnet')
+
+            const sections = card.findAll('section')
+            expect(sections.map((section: any) => section.attributes('aria-label'))).toEqual(['Mitarbeit Zeichen', 'Kurzmitarbeit'])
+            const pairs = (scope: any) => scope.findAll('li.calculation-property').map((item: any) => [
+                item.get('.calculation-property-name').text(), item.get('.calculation-evaluation').text(),
+            ])
+            expect(pairs(sections[0])).toHaveLength(5)
+            expect(pairs(sections[0])).toEqual(expect.arrayContaining([
+                ['+', '+1'], ['-', '-1'], ['0', '0'], ['~', '+0,25'], ['F', 'NB'],
+            ]))
+            expect(pairs(sections[1])).toEqual(expect.arrayContaining([['+', '+1'], ['-', '-1'], ['knapp−', '-0,5']]))
+            expect(card.text()).not.toContain('historisch')
+            expect(card.text()).not.toContain('leer')
+            expect(card.text()).not.toContain('fremd')
+            expect(card.text()).not.toContain('Keine gespeicherten Werte.')
+
+            await card.get('[aria-label="Dialog schließen"]').trigger('click')
+            await vm.$nextTick()
+            expect(vm.gradingPartDialogOpen).toBe(false)
+            expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+            expect(put).not.toHaveBeenCalled()
+            expect(post).not.toHaveBeenCalled()
+        } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+    })
+
+    it.each([
+        ['Berechnung neu', 'plus_minus', null],
+        ['Berechnung neu', 'plus', [['+', '+1']]],
+        ['Berechnung', 'plus_minus', [['+', '+1'], ['-', '-1']]],
+        ['Berechnung', 'plus', [['+', '+1']]],
+    ])('shows the read-only sign details in %s for %s without stored custom values', async (activeCategory, properties_mode, expectedValues) => {
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeAreaId: 10,
+                activeCategory,
+                entries: [entryFixture({ id: 1, name: 'Mitarbeit', properties_mode, calculation_mode: 'plus_minus',
+                    fixed_properties: ['+', '-', '0'], teaching_entry_grading_part_id: 20,
+                    property_evaluations: [{ property: '~', evaluation: null }],
+                    sign_scale: [{ property: '~', evaluation: 0.5 }] })],
+                gradingParts: [{ id: 20, teaching_entry_area_id: 10, name: 'Mitarbeit', points_assessment_mode: 'plus_minus' }],
+            }),
+            global: { stubs: gradingPartDialogStubs },
+        })
+        try {
+            const vm = wrapper.vm as any
+            vm.openEditGradingPartDialog(vm.calculationAreas[0])
+            await vm.$nextTick()
+
+            const card = wrapper.get('[role="dialog"] .grading-part-sign-readonly')
+            expect(card.get('.dialog-header').text()).toBe('Mitarbeit')
+            if (expectedValues === null) {
+                expect(card.text()).toContain('LF-Typ')
+                expect(card.text()).toContain('Plus/Minus')
+                expect(card.text()).toContain('Plus und Minus werden addiert.')
+                expect(card.find('li.calculation-property').exists()).toBe(false)
+            } else {
+                expect(card.findAll('li.calculation-property').map((item) => [
+                    item.get('.calculation-property-name').text(), item.get('.calculation-evaluation').text(),
+                ])).toEqual(expectedValues)
+            }
+            expect(card.text()).not.toContain('Keine gespeicherten Werte.')
+            expect(card.find('[aria-label="Verwendung des Plus-Minus-Saldos"]').exists()).toBe(false)
+            expect(card.find('[type="submit"]').exists()).toBe(false)
+        } finally { wrapper.unmount() }
+    })
+
+    it.each([
+        ['sum_percent', [entryFixture({ id: 1, properties_mode: 'points', maximum_points: 20, teaching_entry_grading_part_id: 20 })]],
+        ['sum_percent', [entryFixture({ id: 1, properties_mode: 'plus_minus', teaching_entry_grading_part_id: 20 }), entryFixture({ id: 2, properties_mode: 'points', maximum_points: 10, teaching_entry_grading_part_id: 20 })]],
+        ['grade_each', [
+            entryFixture({ id: 1, properties_mode: 'fixed', fixed_properties: ['1', '2', '3', '4', '5'], teaching_entry_grading_part_id: 20 }),
+            entryFixture({ id: 2, properties_mode: 'fixed', fixed_properties: ['1', '2', '3', '4', '5'], teaching_entry_grading_part_id: 20 }),
+        ]],
+    ])('keeps non-pure settings for saved mode %s editable', async (mode, entries) => {
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            global: { stubs: gradingPartDialogStubs },
+        })
+        try {
+            const vm = wrapper.vm as any
+            vm.openEditGradingPartDialog({ gradingPartId: 20, name: 'Prüfung', points_assessment_mode: mode, entries })
+            await vm.$nextTick()
+
+            const dialog = wrapper.get('[role="dialog"]')
+            expect(dialog.find('.grading-part-sign-readonly').exists()).toBe(false)
+            expect(dialog.find('v-card[tag="form"]').exists()).toBe(true)
+            expect(dialog.get('#grading-part-calculation-title').text()).toBe('Notenberechnung')
+            expect(dialog.find('[aria-label="Berechnungsmethode"]').exists()).toBe(true)
+            expect(dialog.findAll('v-btn').some((button: any) => button.text() === 'Abbrechen')).toBe(true)
+            expect(dialog.get('[type="submit"]').text()).toBe('Speichern')
+        } finally { wrapper.unmount() }
+    })
+
+    it('keeps rename and create dialogs of pure sign parts editable and saves only the renamed name', async () => {
+        const put = vi.fn().mockImplementation((_url, payload) => Promise.resolve({ data: { data: { id: 20, ...payload } } }))
+        vi.stubGlobal('axios', { put })
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeAreaId: 10,
+                activeCategory: 'Berechnung',
+                entries: [entryFixture({ id: 1, properties_mode: 'plus_minus', teaching_entry_grading_part_id: 20,
+                    property_evaluations: [{ property: '+', evaluation: 1 }] })],
+                gradingParts: [{ id: 20, teaching_entry_area_id: 10, name: 'Mitarbeit', points_assessment_mode: 'plus_minus', weight: 1 }],
+            }),
+            global: { stubs: gradingPartDialogStubs },
+        })
+        try {
+            const vm = wrapper.vm as any
+            vm.openEditGradingPartDialog(vm.calculationAreas[0], 'name')
+            await vm.$nextTick()
+            let dialog = wrapper.get('[role="dialog"]')
+            expect(dialog.find('.grading-part-sign-readonly').exists()).toBe(false)
+            expect(dialog.find('v-card[tag="form"]').exists()).toBe(true)
+            expect(dialog.find('[label="Name des Benotungsteils"]').exists()).toBe(true)
+            vm.gradingPartForm.name = 'Engagement'
+            await vm.saveGradingPart(vm.gradingPartUsesPointSum)
+            expect(put).toHaveBeenCalledTimes(1)
+            expect(put).toHaveBeenCalledWith('/api/admin/teaching/entry_grading_parts/20', { name: 'Engagement' })
+
+            vm.openEditGradingPartDialog({ ...vm.gradingParts[0], gradingPartId: 20 }, 'settings')
+            await vm.$nextTick()
+            expect(wrapper.get('[role="dialog"] .grading-part-sign-readonly').exists()).toBe(true)
+            vm.closeGradingPartDialog()
+            vm.openCreateGradingPartDialog()
+            await vm.$nextTick()
+            dialog = wrapper.get('[role="dialog"]')
+            expect(dialog.find('.grading-part-sign-readonly').exists()).toBe(false)
+            expect(dialog.find('v-card[tag="form"]').exists()).toBe(true)
+            expect(dialog.find('[label="Name des Benotungsteils"]').exists()).toBe(true)
+            expect(dialog.get('[type="submit"]').text()).toBe('Speichern')
+        } finally { wrapper.unmount(); vi.unstubAllGlobals() }
     })
 
     it.each([

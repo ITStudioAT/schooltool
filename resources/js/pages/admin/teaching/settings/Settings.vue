@@ -560,7 +560,7 @@ export default {
         availablePanels() {
             const panels = [
                 { id: 'basic', label: 'Grundeinstellungen', icon: 'mdi-cog-outline' },
-                { id: 'entries', label: 'Einträge', icon: 'mdi-format-list-bulleted-type' },
+                { id: 'entries', label: 'Noten & Einträge', icon: 'mdi-format-list-bulleted-type' },
             ]
 
             if (this.usesLegacyTeachingSettings) {

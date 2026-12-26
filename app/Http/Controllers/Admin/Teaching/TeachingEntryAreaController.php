@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin\Teaching;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Teaching\SaveTeachingPartialNoteDraftRequest;
 use App\Http\Requests\Admin\Teaching\StoreTeachingEntryAreaRequest;
 use App\Http\Requests\Admin\Teaching\UpdateTeachingEntryAreaRequest;
 use App\Http\Resources\Admin\Teaching\TeachingEntryAreaResource;
@@ -20,10 +21,13 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class TeachingEntryAreaController extends Controller
 {
+    private const MAX_PARTIAL_NOTE_DRAFTS = 100;
+
     public function index(): AnonymousResourceCollection
     {
         $user = $this->authorizedUser();
@@ -316,6 +320,195 @@ class TeachingEntryAreaController extends Controller
         }
 
         return $resource;
+    }
+
+    public function savePartialNoteDraft(SaveTeachingPartialNoteDraftRequest $request, TeachingEntryArea $entryArea): TeachingEntryAreaResource
+    {
+        $user = $this->authorizedUser();
+        $this->ensureAreaBelongsToUser($entryArea, $user);
+        abort_unless(Schema::hasColumn('teaching_entry_areas', 'partial_note_drafts'), 409, 'Der Speicher für Teilnoten-Entwürfe ist noch nicht eingerichtet.');
+
+        $payload = $request->safe()->only(['id', 'name', 'entry_definition_ids', 'mode', 'thresholds']);
+
+        DB::transaction(function () use ($entryArea, $user, $payload): void {
+            $area = TeachingEntryArea::query()->whereKey($entryArea->id)->lockForUpdate()->firstOrFail();
+            $this->ensureAreaBelongsToUser($area, $user);
+
+            $drafts = collect(is_array($area->partial_note_drafts) ? $area->partial_note_drafts : [])
+                ->filter(fn (mixed $draft): bool => is_array($draft) && isset($draft['id']))
+                ->values()
+                ->all();
+
+            $submittedIds = collect($payload['entry_definition_ids'])
+                ->map(fn (mixed $id): int => (int) $id)
+                ->unique()
+                ->sort(SORT_NUMERIC)
+                ->values()
+                ->all();
+
+            $name = trim((string) $payload['name']);
+            $mode = (string) $payload['mode'];
+            $isCustomMode = in_array($mode, SaveTeachingPartialNoteDraftRequest::CUSTOM_MODES, true);
+            $expectedEntryTypeGroup = in_array($mode, SaveTeachingPartialNoteDraftRequest::SIGN_MODES, true) ? 'signs' : 'points';
+            $thresholds = $isCustomMode
+                ? [
+                    '1' => (float) $payload['thresholds']['1'],
+                    '2' => (float) $payload['thresholds']['2'],
+                    '3' => (float) $payload['thresholds']['3'],
+                    '4' => (float) $payload['thresholds']['4'],
+                ]
+                : null;
+
+            $draftId = isset($payload['id']) && is_string($payload['id']) && $payload['id'] !== '' ? $payload['id'] : null;
+            $targetIndex = null;
+            if ($draftId !== null) {
+                foreach ($drafts as $index => $draft) {
+                    if (($draft['id'] ?? null) === $draftId) {
+                        $targetIndex = $index;
+                        break;
+                    }
+                }
+                if ($targetIndex === null) {
+                    abort(404);
+                }
+            } else {
+                foreach ($drafts as $index => $draft) {
+                    $existingIds = collect($draft['entry_definition_ids'] ?? [])
+                        ->map(fn (mixed $id): int => (int) $id)
+                        ->sort(SORT_NUMERIC)
+                        ->values()
+                        ->all();
+                    if ($existingIds === $submittedIds) {
+                        $targetIndex = $index;
+                        break;
+                    }
+                }
+            }
+
+            if ($targetIndex !== null) {
+                $existingDraftTypeGroup = in_array($drafts[$targetIndex]['mode'] ?? null, SaveTeachingPartialNoteDraftRequest::SIGN_MODES, true)
+                    ? 'signs'
+                    : 'points';
+                if ($existingDraftTypeGroup !== $expectedEntryTypeGroup) {
+                    throw ValidationException::withMessages([
+                        'entry_definition_ids' => 'Der Leistungsartentyp eines bestehenden Teilnoten-Entwurfs kann nicht geändert werden.',
+                    ]);
+                }
+            }
+
+            $storedIds = $targetIndex !== null
+                ? collect($drafts[$targetIndex]['entry_definition_ids'] ?? [])
+                    ->map(fn (mixed $id): int => (int) $id)
+                    ->all()
+                : [];
+            $newIds = array_values(array_diff($submittedIds, $storedIds));
+
+            $entries = TeachingEntryDefinition::query()
+                ->whereIn('id', $submittedIds)
+                ->where('user_id', $area->user_id)
+                ->where('school_id', $area->school_id)
+                ->where('schoolyear_id', $area->schoolyear_id)
+                ->where('teaching_entry_area_id', $area->id)
+                ->where('category', 'Benotung')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            if ($entries->count() !== count($submittedIds)
+                || ! $entries->every(fn (TeachingEntryDefinition $entry): bool => TeachingEntryGradingPart::entryTypeGroup($entry) === $expectedEntryTypeGroup)) {
+                throw ValidationException::withMessages([
+                    'entry_definition_ids' => $expectedEntryTypeGroup === 'signs'
+                        ? 'Nur Plus-/Minus-Leistungsarten der Benotung aus diesem Bereich können für diesen Modus verwendet werden.'
+                        : 'Nur Punkte-Leistungsarten der Benotung aus diesem Bereich können verwendet werden.',
+                ]);
+            }
+
+            if ($newIds !== []) {
+                $areaPartIds = TeachingEntryGradingPart::query()
+                    ->where('teaching_entry_area_id', $area->id)
+                    ->where('user_id', $area->user_id)
+                    ->where('school_id', $area->school_id)
+                    ->where('schoolyear_id', $area->schoolyear_id)
+                    ->lockForUpdate()
+                    ->pluck('id')
+                    ->map(fn (mixed $id): int => (int) $id)
+                    ->all();
+
+                foreach ($newIds as $entryId) {
+                    $partId = $entries->get($entryId)?->teaching_entry_grading_part_id;
+                    if ($partId !== null && in_array((int) $partId, $areaPartIds, true)) {
+                        throw ValidationException::withMessages([
+                            'entry_definition_ids' => $expectedEntryTypeGroup === 'signs'
+                                ? 'Nur keinem Benotungsteil dieses Bereichs zugeordnete Plus-/Minus-Typen können aufgenommen werden.'
+                                : 'Nur keinem Benotungsteil dieses Bereichs zugeordnete Punktetypen können aufgenommen werden.',
+                        ]);
+                    }
+                }
+            }
+
+            foreach ($drafts as $index => $existingDraft) {
+                if ($index === $targetIndex) {
+                    continue;
+                }
+                $otherIds = collect($existingDraft['entry_definition_ids'] ?? [])
+                    ->map(fn (mixed $id): int => (int) $id)
+                    ->all();
+                if (array_intersect($otherIds, $submittedIds) !== []) {
+                    throw ValidationException::withMessages([
+                        'entry_definition_ids' => 'Mindestens eine ausgewählte Leistungsart gehört bereits zu einem anderen Teilnoten-Entwurf.',
+                    ]);
+                }
+            }
+
+            if ($targetIndex === null && count($drafts) >= self::MAX_PARTIAL_NOTE_DRAFTS) {
+                throw ValidationException::withMessages([
+                    'partial_note_drafts' => 'Es können höchstens '.self::MAX_PARTIAL_NOTE_DRAFTS.' Teilnoten-Entwürfe je Bereich gespeichert werden.',
+                ]);
+            }
+
+            if ($mode === 'custom_points') {
+                $maximumSum = 0.0;
+                $hasCompleteMaximum = true;
+                foreach ($submittedIds as $entryId) {
+                    $maximum = $entries->get($entryId)?->maximum_points;
+                    if ($maximum === null || ! is_finite((float) $maximum) || (float) $maximum <= 0) {
+                        $hasCompleteMaximum = false;
+                        break;
+                    }
+                    $maximumSum += (float) $maximum;
+                }
+                if ($hasCompleteMaximum) {
+                    $maximumSum = (float) sprintf('%.15g', $maximumSum);
+                    foreach ($thresholds ?? [] as $threshold) {
+                        if ($threshold > $maximumSum) {
+                            throw ValidationException::withMessages([
+                                'thresholds' => 'Die Punkte-Untergrenzen dürfen die maximale Punktzahl der Auswahl nicht überschreiten.',
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            $draft = [
+                'id' => $targetIndex !== null ? (string) $drafts[$targetIndex]['id'] : (string) Str::uuid(),
+                'name' => $name,
+                'entry_definition_ids' => $submittedIds,
+                'mode' => $mode,
+            ];
+            if ($thresholds !== null) {
+                $draft['thresholds'] = $thresholds;
+            }
+
+            if ($targetIndex !== null) {
+                $drafts[$targetIndex] = $draft;
+            } else {
+                $drafts[] = $draft;
+            }
+
+            $area->update(['partial_note_drafts' => array_values($drafts)]);
+        });
+
+        return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
     }
 
     public function destroy(TeachingEntryArea $entryArea): JsonResponse|Response

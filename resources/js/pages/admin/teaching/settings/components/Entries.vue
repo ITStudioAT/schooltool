@@ -285,7 +285,7 @@
                 </section>
             </template>
 
-            <template v-if="activeCategory === 'Berechnung neu' && assignGradingPartId">
+            <template v-if="activeCategory === 'Berechnung neu' && assignGradingPartId && !legacyNeuCalculationMutationsDisabled">
                 <section class="calculation-area-card entry-assignment-panel mt-3" aria-labelledby="entry-assignment-panel-title">
                     <div id="entry-assignment-panel-title" class="calculation-area-name">Zuordnung: {{ gradingPartPendingAssignment?.name }}</div>
                     <p class="entry-assignment-type-line">{{ neuAssignmentSummaryText }}</p>
@@ -516,11 +516,10 @@
                     <header class="grading-overview-header">
                         <div class="grading-overview-header-text">
                             <h3 id="grading-overview-title" class="grading-overview-title">Berechnung</h3>
-                            <p class="grading-overview-hint">Leistungsarten können direkt zählen. Gruppen sind optional.</p>
                         </div>
                         <div class="grading-overview-header-actions">
                             <v-btn
-                                v-if="calculationBlocks.length >= 3"
+                                v-if="calculationBlocks.length >= 3 && !legacyNeuCalculationMutationsDisabled"
                                 color="primary"
                                 variant="tonal"
                                 min-height="36"
@@ -528,24 +527,17 @@
                                 @click="openGradingGroupDialog()">
                                 Gruppen bündeln
                             </v-btn>
-                            <v-btn
-                                color="primary"
-                                variant="tonal"
-                                min-height="36"
-                                :disabled="isEditing || isLoading"
-                                @click="openCreateGradingPartDialog">
-                                Gruppe anlegen
-                            </v-btn>
                         </div>
                     </header>
 
                     <div class="grading-overview-layout">
                         <div class="grading-overview-main">
                             <GradingOverallSummary
-                                :message="neuOverallSummary.message"
-                                :contributors="neuOverallSummary.contributors"
-                                :action-label="neuOverallSummary.actionLabel"
+                                :message="neuOverallMessage"
+                                :contributors="neuOverallContributors"
+                                :action-label="legacyNeuCalculationMutationsDisabled ? '' : neuOverallSummary.actionLabel"
                                 :disabled="isEditing || isLoading"
+                                @open-contributor="openGradingContributorDetails"
                                 @edit-weights="openGradingLevelWeightDialog" />
                             <GradingOverviewList
                                 v-if="neuOverviewBlocks.length"
@@ -560,46 +552,50 @@
                                     </p>
                                 </template>
                                 <template #group-actions="{ group }">
-                                    <v-btn
-                                        variant="text"
-                                        color="primary"
-                                        min-height="36"
-                                        :disabled="isEditing || isLoading"
-                                        :aria-label="`Details: ${group.name}`"
-                                        @click="openGradingGroupDialog(group)">Details</v-btn>
-                                    <v-btn
-                                        variant="text"
-                                        color="error"
-                                        class="grading-danger-action"
-                                        min-height="36"
-                                        :disabled="isEditing || isLoading"
-                                        :aria-label="`Auflösen: ${group.name}`"
-                                        @click="openDissolveGradingGroupDialog(group)">Auflösen</v-btn>
+                                    <template v-if="!legacyNeuCalculationMutationsDisabled">
+                                        <v-btn
+                                            variant="text"
+                                            color="primary"
+                                            min-height="36"
+                                            :disabled="isEditing || isLoading"
+                                            :aria-label="`Details: ${group.name}`"
+                                            @click="openGradingGroupDialog(group)">Details</v-btn>
+                                        <v-btn
+                                            variant="text"
+                                            color="error"
+                                            class="grading-danger-action"
+                                            min-height="36"
+                                            :disabled="isEditing || isLoading"
+                                            :aria-label="`Auflösen: ${group.name}`"
+                                            @click="openDissolveGradingGroupDialog(group)">Auflösen</v-btn>
+                                    </template>
                                 </template>
                                 <template #part-actions="{ part }">
-                                    <v-btn
-                                        v-if="!isDirectGradingPart(part)"
-                                        variant="text"
-                                        color="primary"
-                                        min-height="36"
-                                        :disabled="isEditing || isLoading"
-                                        :aria-label="`Leistungsarten zuordnen: ${part.name}`"
-                                        @click="toggleGradingEntryAssignment(part)">Zuordnung</v-btn>
-                                    <v-btn
-                                        variant="text"
-                                        color="primary"
-                                        min-height="36"
-                                        :disabled="isEditing || isLoading"
-                                        :aria-label="`Details: ${partOverviewName(part)}`"
-                                        @click="openEditGradingPartDialog(part, 'settings')">Details</v-btn>
-                                    <v-btn
-                                        variant="text"
-                                        color="error"
-                                        class="grading-danger-action"
-                                        min-height="36"
-                                        :disabled="isEditing || isLoading"
-                                        :aria-label="`Entfernen: ${partOverviewName(part)}`"
-                                        @click="openDeleteGradingPartDialog(part)">Entfernen</v-btn>
+                                    <template v-if="!legacyNeuCalculationMutationsDisabled">
+                                        <v-btn
+                                            v-if="!isDirectGradingPart(part)"
+                                            variant="text"
+                                            color="primary"
+                                            min-height="36"
+                                            :disabled="isEditing || isLoading"
+                                            :aria-label="`Leistungsarten zuordnen: ${part.name}`"
+                                            @click="toggleGradingEntryAssignment(part)">Zuordnung</v-btn>
+                                        <v-btn
+                                            variant="text"
+                                            color="primary"
+                                            min-height="36"
+                                            :disabled="isEditing || isLoading"
+                                            :aria-label="`Details: ${partOverviewName(part)}`"
+                                            @click="openEditGradingPartDialog(part, 'settings')">Details</v-btn>
+                                        <v-btn
+                                            variant="text"
+                                            color="error"
+                                            class="grading-danger-action"
+                                            min-height="36"
+                                            :disabled="isEditing || isLoading"
+                                            :aria-label="`Entfernen: ${partOverviewName(part)}`"
+                                            @click="openDeleteGradingPartDialog(part)">Entfernen</v-btn>
+                                    </template>
                                 </template>
                             </GradingOverviewList>
                         </div>
@@ -607,26 +603,43 @@
                         <aside class="grading-available-panel" aria-labelledby="grading-available-title">
                             <h4 id="grading-available-title" class="grading-available-title">Verfügbare Leistungsarten</h4>
                             <p class="grading-available-hint">{{ neuAvailableHint }}</p>
-                            <ul v-if="unassignedCalculationEntries.length" class="grading-available-list">
-                                <li v-for="entry in unassignedCalculationEntries" :key="entry.id">
-                                    <span class="grading-available-name">{{ entry.name }}</span>
-                                    <v-btn
-                                        variant="text"
-                                        color="primary"
-                                        size="small"
-                                        class="grading-available-add"
-                                        min-height="36"
-                                        :loading="isAddingDirectGrading && addingDirectGradingEntryId === entry.id"
-                                        :disabled="isAddingDirectGrading || isEditing || isLoading"
-                                        :aria-label="`Zur Gesamtnote hinzufügen: ${entry.name}`"
-                                        @click="addDirectGradingEntry(entry)">
-                                        Zur Gesamtnote hinzufügen
-                                    </v-btn>
-                                </li>
-                            </ul>
+                            <p v-if="availableEntryTypeLockHint" class="grading-available-lock-hint">{{ availableEntryTypeLockHint }}</p>
+                            <template v-if="groupedUnassignedCalculationEntries.length">
+                                <section
+                                    v-for="group in groupedUnassignedCalculationEntries"
+                                    :key="group.type"
+                                    class="grading-available-group"
+                                    :class="`grading-available-group--${group.type}`">
+                                    <h5 class="grading-available-type">{{ group.label }}</h5>
+                                    <ul class="grading-available-list">
+                                        <li v-for="entry in group.entries" :key="entry.id">
+                                            <label class="grading-available-option">
+                                                <input
+                                                    type="checkbox"
+                                                    class="grading-available-checkbox"
+                                                    :value="entry.id"
+                                                    :checked="selectedAvailableEntryIds.includes(entry.id)"
+                                                    :disabled="isEditing || !isAvailableEntrySelectable(entry)"
+                                                    @change="toggleAvailableEntrySelection(entry, $event)">
+                                                <span class="grading-available-name">{{ entry.name }}</span>
+                                            </label>
+                                        </li>
+                                    </ul>
+                                </section>
+                            </template>
                             <p v-else-if="!isLoading" class="grading-available-empty">
-                                {{ calculationEntries.length ? 'Alle Leistungsarten sind zugeordnet.' : 'Für diesen Bereich gibt es noch keine Leistungsarten.' }}
+                                {{ activePartialNoteDrafts.length ? 'Keine weiteren Leistungsarten verfügbar.' : (calculationEntries.length ? 'Alle Leistungsarten sind zugeordnet.' : 'Für diesen Bereich gibt es noch keine Leistungsarten.') }}
                             </p>
+                            <v-btn
+                                v-if="selectedAvailableEntryIds.length"
+                                class="grading-available-create"
+                                type="button"
+                                color="primary"
+                                variant="flat"
+                                size="small"
+                                rounded="lg"
+                                :disabled="isEditing || isLoading || !canCreatePartialNote"
+                                 @click="openPartialNoteDialog()">(Teil-)Note erstellen</v-btn>
                         </aside>
                     </div>
                 </section>
@@ -896,6 +909,128 @@
                     <v-spacer />
                     <v-btn variant="text" @click="closeSimulationEntry">Abbrechen</v-btn>
                     <v-btn color="primary" variant="flat" aria-label="Simulationseintrag übernehmen" :disabled="Boolean(simulationEntryError)" @click="addSimulationEntry">Hinzufügen</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <v-dialog v-model="partialNoteDialogOpen" persistent scrollable max-width="480" aria-labelledby="partial-note-dialog-title">
+            <v-card rounded="xl">
+                <v-card-title id="partial-note-dialog-title" class="text-wrap">{{ editingPartialNoteId ? 'Teilnote bearbeiten' : '(Teil-)Note erstellen' }}</v-card-title>
+                <v-card-text>
+                    <v-text-field
+                        v-model="partialNoteForm.name"
+                        label="Name der Teilnote"
+                        aria-label="Name der Teilnote"
+                        aria-required="true"
+                        maxlength="100"
+                        variant="outlined"
+                        density="compact"
+                        :autofocus="!editingPartialNoteId"
+                        :disabled="isSavingPartialNote"
+                        hide-details="auto" />
+                    <section class="mt-4 mb-4" aria-labelledby="partial-note-entries-title">
+                        <div class="grading-group-items-heading">
+                            <strong id="partial-note-entries-title">Leistungsarten</strong>
+                            <span class="text-body-2 text-medium-emphasis">{{ partialNoteEntryIds.length }} ausgewählt</span>
+                        </div>
+                        <div class="grading-group-options" role="group" aria-labelledby="partial-note-entries-title">
+                            <button
+                                v-for="entry in partialNoteEntryOptions"
+                                :key="entry.id"
+                                type="button"
+                                class="grading-group-option"
+                                :class="{ 'grading-group-option--selected': partialNoteEntryIds.includes(entry.id) }"
+                                :aria-pressed="partialNoteEntryIds.includes(entry.id)"
+                                :disabled="isSavingPartialNote"
+                                @click="togglePartialNoteEntry(entry.id)">
+                                <v-icon
+                                    class="grading-group-option-icon"
+                                    :icon="partialNoteEntryIds.includes(entry.id) ? 'mdi-check' : 'mdi-plus'"
+                                    :color="partialNoteEntryIds.includes(entry.id) ? 'primary' : undefined"
+                                    size="20"
+                                    aria-hidden="true" />
+                                <span class="grading-group-option-name">{{ entry.name }}</span>
+                            </button>
+                        </div>
+                    </section>
+                    <div
+                        class="partial-note-options"
+                        role="radiogroup"
+                        :aria-label="partialNoteEntryTypeGroup === 'signs' ? 'Rolle der Plus-Minus-Bewertung' : 'Variante der Notengrenzen'">
+                        <label v-for="option in partialNoteModeOptions" :key="option.value" class="partial-note-option">
+                            <input
+                                v-model="partialNoteForm.mode"
+                                type="radio"
+                                class="partial-note-radio"
+                                name="partial-note-mode"
+                                :disabled="isSavingPartialNote"
+                                :value="option.value">
+                            <span>{{ option.label }}</span>
+                        </label>
+                    </div>
+
+                    <div v-if="partialNoteForm.mode === 'custom_percent'" class="mt-4">
+                        <div class="d-flex justify-end mb-2">
+                            <v-btn
+                                type="button"
+                                variant="tonal"
+                                color="primary"
+                                min-height="44"
+                                title="Leere Grenzen gleichmäßig zwischen den vorhandenen Grenzen verteilen"
+                                :disabled="isSavingPartialNote || !partialNoteRemainingPercentThresholds"
+                                @click="fillPartialNoteRemainingPercentThresholds">Rest berechnen</v-btn>
+                        </div>
+                        <v-text-field
+                            v-for="grade in [1, 2, 3, 4]"
+                            :key="grade"
+                            :model-value="partialNoteForm.percentThresholds[grade]"
+                            @update:model-value="partialNoteForm.percentThresholds[grade] = $event"
+                            :label="grade === 4 ? 'Positivgrenze in Prozent' : `Untergrenze für Note ${grade} in Prozent`"
+                            :aria-label="grade === 4 ? 'Positivgrenze in Prozent' : `Untergrenze für Note ${grade} in Prozent`"
+                            type="text"
+                            inputmode="decimal"
+                            class="mb-3"
+                            suffix="%"
+                            variant="outlined"
+                            density="compact"
+                            :disabled="isSavingPartialNote"
+                            hide-details="auto" />
+                        <p class="text-body-2 text-medium-emphasis mb-0">
+                            Note 5 ergibt sich unterhalb der Untergrenze für Note 4.
+                        </p>
+                    </div>
+
+                    <div v-if="partialNoteForm.mode === 'custom_points'" class="mt-4">
+                        <v-text-field
+                            v-for="grade in [1, 2, 3, 4]"
+                            :key="grade"
+                            :model-value="partialNoteForm.thresholds[grade]"
+                            @update:model-value="partialNoteForm.thresholds[grade] = $event"
+                            :label="`Untergrenze für Note ${grade} in Punkten`"
+                            :aria-label="`Untergrenze für Note ${grade} in Punkten`"
+                            type="text"
+                            inputmode="decimal"
+                            class="mb-3"
+                            suffix="Punkte"
+                            variant="outlined"
+                            density="compact"
+                            :disabled="isSavingPartialNote"
+                            hide-details="auto" />
+                    </div>
+
+                    <p v-if="partialNoteValidationError" class="form-error" aria-live="polite">{{ partialNoteValidationError }}</p>
+                    <p v-if="partialNoteDialogError" class="form-error" role="alert">{{ partialNoteDialogError }}</p>
+                </v-card-text>
+                <v-card-actions class="dialog-actions">
+                    <v-btn variant="text" min-height="44" :disabled="isSavingPartialNote" @click="closePartialNoteDialog">Abbrechen</v-btn>
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        rounded="lg"
+                        min-height="44"
+                        :disabled="isSavingPartialNote || Boolean(partialNoteValidationError)"
+                        :loading="isSavingPartialNote"
+                        @click="savePartialNote">Speichern</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -1250,8 +1385,38 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog v-model="gradingPartDialogOpen" persistent scrollable max-width="520">
-            <v-card tag="form" rounded="xl" @submit.prevent="saveGradingPart(gradingPartUsesPointSum)">
+        <v-dialog v-model="gradingPartDialogOpen" persistent scrollable max-width="520"
+            :aria-labelledby="gradingPartShowsReadonlySigns ? 'grading-part-sign-dialog-title' : undefined">
+            <v-card v-if="gradingPartShowsReadonlySigns" rounded="xl" class="grading-part-sign-readonly">
+                <v-card-title class="dialog-header">
+                    <span id="grading-part-sign-dialog-title" class="text-break">{{ gradingPartForm.name }}</span>
+                    <v-btn icon="mdi-close" variant="text" aria-label="Dialog schließen" @click="closeGradingPartDialog" />
+                </v-card-title>
+                <v-card-text class="pt-6">
+                    <template v-if="gradingPartShowsSignSummary">
+                        <div class="grading-group-lf-type mt-0">
+                            <strong>LF-Typ</strong>
+                            <span class="grading-group-lf-type-value">Plus/Minus</span>
+                        </div>
+                        <p class="grading-group-lf-type-hint text-body-2 text-medium-emphasis">Plus und Minus werden addiert.</p>
+                    </template>
+                    <p v-else-if="!gradingPartReadonlySignGroups.length" class="text-body-2 text-medium-emphasis mb-0">Keine gespeicherten Werte.</p>
+                    <div v-else class="d-flex flex-column ga-4">
+                        <section v-for="group in gradingPartReadonlySignGroups" :key="group.entry.id ?? group.entry.name"
+                            :aria-label="gradingPartReadonlySignGroups.length > 1 ? group.entry.name : undefined">
+                            <h3 v-if="gradingPartReadonlySignGroups.length > 1" class="text-subtitle-2 mb-2">{{ group.entry.name }}</h3>
+                            <ul v-if="group.properties.length" class="d-flex flex-wrap ga-3 ma-0 pa-0">
+                                <li v-for="property in group.properties" :key="property" class="calculation-property ga-1">
+                                    <span class="calculation-property-name">{{ property }}</span>
+                                    <span class="calculation-evaluation" :class="propertyEvaluationClass(group.entry, property)">{{ propertyEvaluationLabel(group.entry, property) }}</span>
+                                </li>
+                            </ul>
+                            <p v-else class="text-body-2 text-medium-emphasis mb-0">Keine gespeicherten Werte.</p>
+                        </section>
+                    </div>
+                </v-card-text>
+            </v-card>
+            <v-card v-else tag="form" rounded="xl" @submit.prevent="saveGradingPart(gradingPartUsesPointSum)">
                 <v-card-title class="dialog-header">
                     <div class="dialog-title-group">
                         <span class="dialog-icon">
@@ -1806,7 +1971,7 @@ import {
     store as storeGradingPart,
     update as updateGradingPart,
 } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryGradingPartController'
-import { update as updateEntryArea } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryAreaController'
+import { savePartialNoteDraft, update as updateEntryArea } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryAreaController'
 import { update as updateCalculationSettings } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingEntryCalculationSettingsController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import GradingGroupFrame from './GradingGroupFrame.vue'
@@ -1891,6 +2056,108 @@ const entryTypeGroupShortLabels = {
     points: 'Punkte',
     signs: 'Plus-Minus',
     grades: 'Noten',
+}
+const availableEntryTypeGroups = [
+    { type: 'points', label: 'Punkte' },
+    { type: 'signs', label: 'Plus/Minus' },
+    { type: 'grades', label: 'Noten' },
+]
+
+const partialNotePointModeOptions = [
+    { value: 'at_50', label: 'Positiv ab 50 %' },
+    { value: 'over_50', label: 'Positiv über 50 %' },
+    { value: 'custom_percent', label: 'Positiv ab eigener Prozentgrenze' },
+    { value: 'custom_points', label: 'Eigene Punktegrenzen' },
+]
+
+const partialNoteDefaultPercentThresholds = { 1: '85', 2: '70', 3: '55', 4: '40' }
+
+const partialNoteSignModeOptions = [
+    { value: 'sign_grade', label: 'Eigene Note' },
+    { value: 'sign_adjust', label: 'Beeinflusst andere Note' },
+]
+
+function emptyPartialNoteForm(mode = 'at_50') {
+    return {
+        name: '',
+        mode,
+        percentThresholds: { 1: '', 2: '', 3: '', 4: '' },
+        thresholds: { 1: '', 2: '', 3: '', 4: '' },
+    }
+}
+
+function isPlainDecimalInput(value) {
+    return value !== null && value !== undefined && /^\d+(?:[.,]\d+)?$/.test(String(value).trim())
+}
+
+function partialNotePercentError(value) {
+    const percent = parseGradingNumber(value)
+    if (!isPlainDecimalInput(value) || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
+        return 'Bitte eine Prozentgrenze über 0 % und bis 100 % eingeben.'
+    }
+    return ''
+}
+
+function partialNotePointThresholdsError(thresholds, maximumSum) {
+    let previousThreshold = null
+    let filledCount = 0
+    for (const grade of [1, 2, 3, 4]) {
+        const rawValue = thresholds?.[grade]
+        if (String(rawValue ?? '').trim() === '') continue
+
+        const points = parseGradingNumber(rawValue)
+        if (!isPlainDecimalInput(rawValue) || !Number.isFinite(points) || points <= 0) {
+            return `Gib für Note ${grade} eine gültige Punktzahl über 0 ein.`
+        }
+        if (maximumSum !== null && points > maximumSum) {
+            return `Die Untergrenze für Note ${grade} darf ${maximumSum.toLocaleString('de-AT')} Punkte nicht überschreiten.`
+        }
+        if (previousThreshold && points >= previousThreshold.points) {
+            return `Die Untergrenze für Note ${grade} muss niedriger sein als die für Note ${previousThreshold.grade}.`
+        }
+        previousThreshold = { grade, points }
+        filledCount++
+    }
+    return filledCount < 4 ? 'Bitte die Untergrenzen für alle vier Noten eingeben.' : ''
+}
+
+function partialNotePercentThresholdsError(thresholds) {
+    let previousThreshold = null
+    let filledCount = 0
+    for (const grade of [1, 2, 3, 4]) {
+        const rawValue = thresholds?.[grade]
+        if (String(rawValue ?? '').trim() === '') continue
+
+        const percent = parseGradingNumber(rawValue)
+        if (!isPlainDecimalInput(rawValue) || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
+            return `Gib für Note ${grade} eine Prozentgrenze über 0 % und bis 100 % ein.`
+        }
+        if (previousThreshold && percent >= previousThreshold.percent) {
+            return `Die Untergrenze für Note ${grade} muss niedriger sein als die für Note ${previousThreshold.grade}.`
+        }
+        previousThreshold = { grade, percent }
+        filledCount++
+    }
+    return filledCount < 4 ? 'Bitte die Untergrenzen für alle vier Noten eingeben.' : ''
+}
+
+function hasValidPartialNotePercentAnchors(thresholds) {
+    let previousPercent = null
+    for (const grade of [1, 2, 3, 4]) {
+        const rawValue = thresholds?.[grade]
+        if (String(rawValue ?? '').trim() === '') continue
+
+        const percent = parseGradingNumber(rawValue)
+        if (!isPlainDecimalInput(rawValue) || !Number.isFinite(percent) || percent <= 0 || percent > 100) return false
+        if (previousPercent !== null && percent >= previousPercent) return false
+        previousPercent = percent
+    }
+    return true
+}
+
+function interpolatePartialNotePercentThresholds(thresholds) {
+    if (!hasValidPartialNotePercentAnchors(thresholds)) return null
+    return interpolateGradingGroupThresholds(thresholds, 2)
 }
 
 const gradingGroupLfTypeLabels = {
@@ -2056,7 +2323,7 @@ function parseGradingNumber(value) {
     return Number(String(value).trim().replace(',', '.'))
 }
 
-function interpolateGradingGroupThresholds(thresholds) {
+function interpolateGradingGroupThresholds(thresholds, decimalPlaces = 6) {
     const grades = [4, 3, 2, 1]
     const entered = grades.flatMap((grade, index) => String(thresholds[grade] ?? '').trim() === ''
         ? []
@@ -2071,7 +2338,7 @@ function interpolateGradingGroupThresholds(thresholds) {
         const [end, upper] = anchors[index]
         for (let position = start + 1; position < end; position += 1) {
             const limit = lower + (upper - lower) * (position - start) / (end - start)
-            result[grades[position - 1]] = String(Number(limit.toFixed(6))).replace('.', ',')
+            result[grades[position - 1]] = String(Number(limit.toFixed(decimalPlaces))).replace('.', ',')
         }
     }
 
@@ -2337,6 +2604,16 @@ export default {
             isAssigningGradingEntry: false,
             isAddingDirectGrading: false,
             addingDirectGradingEntryId: null,
+            selectedAvailableEntryIds: [],
+            partialNoteDialogOpen: false,
+            partialNoteEntryTypeGroup: null,
+            partialNoteForm: emptyPartialNoteForm(),
+            partialNoteOpenedContext: null,
+            partialNoteOpenedAreaId: null,
+            partialNoteEntryIds: [],
+            editingPartialNoteId: null,
+            isSavingPartialNote: false,
+            partialNoteSaveError: '',
             isCopyingEntries: false,
             isImportingPreviousYear: false,
             selectedEntryId: null,
@@ -2384,6 +2661,9 @@ export default {
     computed: {
         calculationsEnabled() {
             return useTeachingStore().settings?.teaching_calculations_enabled !== false
+        },
+        legacyNeuCalculationMutationsDisabled() {
+            return import.meta.env.PROD
         },
         categoryOptions() {
             const categories = ['Benotung', 'Verhalten', 'Weitere']
@@ -2441,6 +2721,28 @@ export default {
                 return pattern.test(value) ? '' : this.simulationEntryHint
             }
             return value.length <= 50 ? '' : 'Bitte höchstens 50 Zeichen eingeben.'
+        },
+        gradingPartShowsReadonlySigns() {
+            return Boolean(this.editingGradingPartId) && this.gradingPartDialogMode === 'settings' && this.gradingPartOnlyPlusMinus
+        },
+        gradingPartShowsSignSummary() {
+            return this.activeCategory === 'Berechnung neu'
+                && this.gradingPartReadonlySignGroups.some(({ entry }) => entry.properties_mode !== 'plus')
+        },
+        gradingPartReadonlySignGroups() {
+            return this.calculationEntries
+                .filter((entry) => entry.teaching_entry_grading_part_id === this.editingGradingPartId)
+                .map((entry) => {
+                    const fixedSigns = [{ property: '+', evaluation: 1 }]
+                    if (entry.properties_mode !== 'plus') fixedSigns.push({ property: '-', evaluation: -1 })
+                    const storedValues = (entry.property_evaluations || []).filter((item) =>
+                        typeof item?.property === 'string' && normalizePropertyEvaluation(item.evaluation) !== null
+                        && !fixedSigns.some(({ property }) => property === (item.property === '−' ? '-' : item.property)))
+                    const evaluations = [...fixedSigns, ...storedValues]
+                    const properties = [...new Set(evaluations.map((item) => item.property))]
+
+                    return { entry: { ...entry, property_evaluations: evaluations }, properties: sortedCalculationProperties(properties) }
+                })
         },
         gradingPartUsesPointSum() {
             return Boolean(this.editingGradingPartId) && this.gradingPartDialogMode !== 'name'
@@ -2610,7 +2912,7 @@ export default {
                 ? 'Bitte für jeden Benotungsteil eine endliche positive Gewichtung eingeben.' : ''
         },
         activeEdit() {
-            if (this.gradingWeightDialogOpen || this.gradingGroupDialogOpen || this.isSavingGradingGroup || this.calculationDialogOpen || this.editDialogOpen || this.deleteDialogOpen || this.areaDialogOpen
+            if (this.gradingWeightDialogOpen || this.gradingGroupDialogOpen || this.isSavingGradingGroup || this.calculationDialogOpen || this.partialNoteDialogOpen || this.editDialogOpen || this.deleteDialogOpen || this.areaDialogOpen
                 || this.areaDeleteDialogOpen || this.gradingPartDialogOpen || this.gradingPartDeleteDialogOpen
                 || this.entryCopyDialogOpen || this.previousYearImportDialogOpen
                 || this.isSaving || this.isDeleting || this.isSavingArea
@@ -2729,6 +3031,125 @@ export default {
             const areaPartIds = new Set(this.calculationAreas.map((part) => part.gradingPartId))
             return this.calculationEntries.filter((entry) => !areaPartIds.has(entry.teaching_entry_grading_part_id))
         },
+        activePartialNoteDrafts() {
+            return this.areas.find((area) => area.id === this.activeAreaId)?.partial_note_drafts ?? []
+        },
+        availablePartialNoteEntries() {
+            const draftEntryIds = new Set(this.activePartialNoteDrafts.flatMap((draft) => draft.entry_definition_ids))
+            return this.unassignedCalculationEntries.filter((entry) => !draftEntryIds.has(entry.id))
+        },
+        neuOverallContributors() {
+            const entryNames = new Map(this.calculationEntries.map((entry) => [entry.id, entry.name]))
+            return [
+                ...this.neuOverallSummary.contributors.map((contributor) => ({
+                    ...contributor,
+                    disabled: this.legacyNeuCalculationMutationsDisabled,
+                })),
+                ...this.activePartialNoteDrafts.map((draft) => ({
+                    key: `partial-note-${draft.id}`,
+                    name: draft.name,
+                    entryNames: draft.entry_definition_ids.map((id) => entryNames.get(id)).filter(Boolean)
+                        .sort((left, right) => left.localeCompare(right, 'de-AT', { numeric: true })),
+                })),
+            ]
+        },
+        neuOverallMessage() {
+            return this.activePartialNoteDrafts.length && !this.neuOverallSummary.contributors.length
+                ? '' : this.neuOverallSummary.message
+        },
+        groupedUnassignedCalculationEntries() {
+            return availableEntryTypeGroups
+                .map((group) => ({
+                    ...group,
+                    entries: this.availablePartialNoteEntries.filter((entry) => entryTypeGroup(entry) === group.type),
+                }))
+                .filter((group) => group.entries.length > 0)
+        },
+        unassignedCalculationEntryIds() {
+            return this.availablePartialNoteEntries.map((entry) => entry.id)
+        },
+        selectedAvailableEntryTypeGroup() {
+            const selectedIds = new Set(this.selectedAvailableEntryIds)
+            return lfTypeFromGroups(
+                this.availablePartialNoteEntries
+                    .filter((entry) => selectedIds.has(entry.id))
+                    .map((entry) => entryTypeGroup(entry)),
+            )
+        },
+        availableEntryTypeLockHint() {
+            const selectedType = this.selectedAvailableEntryTypeGroup
+            if (!selectedType || selectedType === 'mixed') return ''
+            return `Nur ${entryTypeGroupAssignmentLabels[selectedType]} wählbar.`
+        },
+        selectedPartialNoteEntries() {
+            const selectedIds = new Set(this.selectedAvailableEntryIds)
+            return this.availablePartialNoteEntries.filter((entry) => selectedIds.has(entry.id))
+        },
+        canCreatePartialNote() {
+            return this.selectedAvailableEntryIds.length > 0
+                && this.selectedPartialNoteEntries.length === this.selectedAvailableEntryIds.length
+                && ['points', 'signs'].includes(this.selectedAvailableEntryTypeGroup)
+        },
+        partialNoteModeOptions() {
+            return this.partialNoteEntryTypeGroup === 'signs' ? partialNoteSignModeOptions : partialNotePointModeOptions
+        },
+        partialNoteEntryOptions() {
+            const existing = this.activePartialNoteDrafts.find((draft) => draft.id === this.editingPartialNoteId)
+            const eligibleIds = new Set([...this.unassignedCalculationEntryIds, ...(existing?.entry_definition_ids ?? [])])
+            return this.calculationEntries
+                .filter((entry) => eligibleIds.has(entry.id) && entryTypeGroup(entry) === this.partialNoteEntryTypeGroup)
+        },
+        partialNoteDialogEntries() {
+            const entryIds = new Set(this.partialNoteEntryIds)
+            return this.partialNoteEntryOptions.filter((entry) => entryIds.has(entry.id))
+        },
+        legacyPartialNoteStorageKey() {
+            if (!this.simulationStorageKey || !this.canCreatePartialNote || this.partialNoteEntryTypeGroup !== 'points') return null
+            const config = this.simulationAdminStore?.config
+            const context = [config?.user?.id, config?.selected_school?.id, config?.selected_schoolyear?.id, this.activeAreaId]
+            if (!context.every((id) => id !== null && id !== undefined && String(id) !== '')) return null
+            const sortedIds = [...this.selectedAvailableEntryIds]
+                .map(String)
+                .sort((left, right) => left.localeCompare(right, 'de', { numeric: true }))
+            return `schooltool:partial-note-limits:v1:${context.map(encodeURIComponent).join(':')}:${sortedIds.map(encodeURIComponent).join(',')}`
+        },
+        partialNoteSelectedMaximumSum() {
+            if (!this.partialNoteDialogEntries.length) return null
+            const maxima = this.partialNoteDialogEntries.map((entry) => parseGradingNumber(entry.maximum_points))
+            if (maxima.some((maximum) => !Number.isFinite(maximum) || maximum <= 0)) return null
+            return Number(maxima.reduce((sum, maximum) => sum + maximum, 0).toPrecision(15))
+        },
+        partialNoteValidationError() {
+            if (!this.partialNoteEntryIds.length) return 'Wähle mindestens eine Leistungsart aus.'
+            if (!this.partialNoteForm.name.trim()) return 'Gib der Teilnote einen Namen.'
+            if (!this.partialNoteModeOptions.some((option) => option.value === this.partialNoteForm.mode)) {
+                return 'Wähle eine passende Berechnungsart aus.'
+            }
+            if (this.partialNoteForm.mode === 'custom_percent') {
+                return partialNotePercentThresholdsError(this.partialNoteForm.percentThresholds)
+            }
+            if (this.partialNoteForm.mode === 'custom_points') {
+                return partialNotePointThresholdsError(this.partialNoteForm.thresholds, this.partialNoteSelectedMaximumSum)
+            }
+            return ''
+        },
+        partialNoteRemainingPercentThresholds() {
+            if (this.partialNoteForm.mode !== 'custom_percent') return null
+            return interpolatePartialNotePercentThresholds(this.partialNoteForm.percentThresholds)
+        },
+        partialNoteContextMismatch() {
+            if (!this.partialNoteDialogOpen) return false
+            return this.activeCategory !== 'Berechnung neu'
+                || this.activeAreaId !== this.partialNoteOpenedAreaId
+                || this.simulationStorageKey !== this.partialNoteOpenedContext
+                || this.partialNoteDialogEntries.length !== this.partialNoteEntryIds.length
+        },
+        partialNoteDialogError() {
+            if (this.partialNoteSaveError) return this.partialNoteSaveError
+            return this.partialNoteContextMismatch
+                ? 'Auswahl oder Kontext wurde geändert. Bitte schließen Sie den Dialog und öffnen Sie ihn für die neue Auswahl erneut.'
+                : ''
+        },
         gradingGroups() {
             return this.areas.find((area) => area.id === this.activeAreaId)?.grading_part_groups || []
         },
@@ -2749,23 +3170,26 @@ export default {
         neuAvailableHint() {
             const area = this.areas.find((area) => area.id === this.activeAreaId)
             return area?.exclude_unassigned_from_grade === true
-                ? 'Nicht ausgewählte Leistungsarten zählen nicht mit.'
+                ? 'Nicht zugeordnete Leistungsarten zählen nicht mit.'
                 : 'Noch keiner Bewertung zugeordnet.'
         },
         gradingOverviewLimits() {
             return Object.fromEntries(this.gradingGroups.map((group) => [group.id, this.gradingOverviewGroupLimits(group)]))
         },
         neuOverviewBlocks() {
-            const isDirectBlock = (block) => !block.group && this.isDirectGradingPart(block.parts?.[0])
+            const isGroupBlock = (block) => {
+                const part = block.parts[0]
+                return Boolean(block.group) || (!this.isDirectGradingPart(part) && !isLfTypeAdjustmentPart(part))
+            }
             return [
-                ...this.calculationBlocks.filter(isDirectBlock),
-                ...this.calculationBlocks.filter((block) => !isDirectBlock(block)),
+                ...this.calculationBlocks.filter(isGroupBlock),
+                ...this.calculationBlocks.filter((block) => !isGroupBlock(block)),
             ]
         },
         neuOverallSummary() {
             const rootWeights = this.areas.find((area) => area.id === this.activeAreaId)?.grading_level_weights ?? null
-            const independentBlocks = this.calculationBlocks.filter((block) => block.group
-                || !['sign_adjust', 'sign_points'].includes(block.parts[0]?.points_assessment_mode))
+            const independentBlocks = this.neuOverviewBlocks.filter((block) => block.group
+                || !isLfTypeAdjustmentPart(block.parts[0]))
             const blockWeight = (block) => {
                 if (!Array.isArray(rootWeights)) return null
                 const row = block.group
@@ -2951,6 +3375,9 @@ export default {
                 && collectGradingGroupParts(group, this.gradingGroups, this.calculationAreas).some(isLfTypeAdjustmentPart))
         },
         gradingGroupFormTypeHint() {
+            if (this.activeCategory === 'Berechnung neu' && this.gradingGroupFormUsesPointScale) {
+                return 'Punkte werden addiert!'
+            }
             if (this.gradingGroupFormLfType === 'mixed') {
                 return 'Gemischte Auswahl: Keine weiteren typisierten Bausteine können hinzugefügt werden. Ausgewählte Bausteine bleiben entfernbar.'
             }
@@ -3119,8 +3546,35 @@ export default {
             this.closeSimulationEntry()
             this.restoreSimulationEntries()
         },
+        activeAreaId() {
+            this.selectedAvailableEntryIds = []
+        },
         activeCategory(category) {
+            this.selectedAvailableEntryIds = []
+            if (this.legacyNeuCalculationMutationsDisabled) {
+                this.closeGradingGroupDialog()
+                this.closeGradingPartDialog()
+                this.closeDeleteGradingPartDialog()
+                this.closeGradingWeightDialog()
+                if (this.assignGradingPartId) this.cancelGradingEntryAssignment()
+            }
             this.syncCategoryQuery(category)
+        },
+        'partialNoteForm.mode': {
+            flush: 'sync',
+            handler(mode) {
+                if (mode === 'custom_percent') this.prefillPartialNotePercentDefaults()
+            },
+        },
+        unassignedCalculationEntryIds: {
+            deep: true,
+            handler(entryIds) {
+                const availableIds = new Set(entryIds)
+                const nextSelectedIds = this.selectedAvailableEntryIds.filter((entryId) => availableIds.has(entryId))
+                if (nextSelectedIds.length !== this.selectedAvailableEntryIds.length) {
+                    this.selectedAvailableEntryIds = nextSelectedIds
+                }
+            },
         },
         '$route.query.entry_category'(category) {
             this.restoreCategoryFromRoute(category)
@@ -3258,6 +3712,21 @@ export default {
         gradingBlockContributorName(block) {
             const directEntry = block?.group ? null : this.directGradingEntry(block?.parts?.[0])
             return directEntry ? (directEntry.name || block.parts[0].name) : this.gradingLevelBlockName(block)
+        },
+        openGradingContributorDetails(key) {
+            if (this.isEditing || this.isLoading) return
+            const draft = this.activePartialNoteDrafts.find((candidate) => `partial-note-${candidate.id}` === key)
+            if (draft) {
+                this.openPartialNoteDialog(draft)
+                return
+            }
+            if (this.legacyNeuCalculationMutationsDisabled) return
+            const block = this.neuOverviewBlocks.find((candidate) => candidate.id === key)
+            if (block?.group) {
+                this.openGradingGroupDialog(block.group)
+            } else if (block?.parts[0]) {
+                this.openEditGradingPartDialog(block.parts[0], 'settings')
+            }
         },
         openGradingLevelWeightDialog() {
             if (isAdjustmentContext(this)) return
@@ -4473,6 +4942,171 @@ export default {
         canAssignGradingEntry(entry) {
             const part = this.gradingPartPendingAssignment
             return gradingPartAllowsEntry(part ? { ...part, allowed_entry_types: this.assignmentAllowedEntryTypes ?? part.allowed_entry_types } : null, entry)
+        },
+        isAvailableEntrySelectable(entry) {
+            if (!entry || entry.id === null || entry.id === undefined) return false
+            if (!this.unassignedCalculationEntryIds.includes(entry.id)) return false
+            if (this.selectedAvailableEntryIds.includes(entry.id)) return true
+            const selectedType = this.selectedAvailableEntryTypeGroup
+            return !selectedType || selectedType === entryTypeGroup(entry)
+        },
+        toggleAvailableEntrySelection(entry, event) {
+            const checkbox = event?.target?.type === 'checkbox' ? event.target : null
+            const shouldCheck = checkbox ? checkbox.checked : !this.selectedAvailableEntryIds.includes(entry?.id)
+
+            if (!shouldCheck) {
+                if (entry && this.selectedAvailableEntryIds.includes(entry.id)) {
+                    this.selectedAvailableEntryIds = this.selectedAvailableEntryIds.filter((entryId) => entryId !== entry.id)
+                }
+                if (checkbox) {
+                    checkbox.checked = Boolean(entry) && this.selectedAvailableEntryIds.includes(entry.id)
+                }
+                return
+            }
+
+            const availableEntry = entry && entry.id !== null && entry.id !== undefined
+                ? this.availablePartialNoteEntries.find((candidate) => candidate.id === entry.id)
+                : null
+            const selectedType = this.selectedAvailableEntryTypeGroup
+            const canSelect = Boolean(availableEntry)
+                && !this.selectedAvailableEntryIds.includes(availableEntry.id)
+                && (!selectedType || entryTypeGroup(availableEntry) === selectedType)
+
+            if (!canSelect) {
+                if (checkbox) checkbox.checked = Boolean(availableEntry) && this.selectedAvailableEntryIds.includes(availableEntry.id)
+                return
+            }
+
+            this.selectedAvailableEntryIds = [...this.selectedAvailableEntryIds, availableEntry.id]
+            if (checkbox) checkbox.checked = true
+        },
+        openPartialNoteDialog(draft = null) {
+            if (this.isEditing || this.isLoading || (!draft && !this.canCreatePartialNote)) return
+            this.partialNoteEntryTypeGroup = draft
+                ? (partialNoteSignModeOptions.some((option) => option.value === draft.mode) ? 'signs' : 'points')
+                : this.selectedAvailableEntryTypeGroup
+            this.partialNoteForm = emptyPartialNoteForm(this.partialNoteModeOptions[0].value)
+            this.partialNoteSaveError = ''
+            this.partialNoteOpenedContext = this.simulationStorageKey
+            this.partialNoteOpenedAreaId = this.activeAreaId
+            this.editingPartialNoteId = draft?.id ?? null
+            this.partialNoteEntryIds = [...(draft?.entry_definition_ids ?? this.selectedAvailableEntryIds)]
+            this.partialNoteForm.name = draft?.name ?? ''
+            if (draft) {
+                this.restorePartialNoteDraft(draft)
+            } else if (this.legacyPartialNoteStorageKey) {
+                try {
+                    const raw = localStorage.getItem(this.legacyPartialNoteStorageKey)
+                    if (raw !== null && raw !== undefined) this.restorePartialNoteDraft(JSON.parse(raw))
+                } catch { /* Alte Browserentwürfe sind für das serverseitige Speichern nicht erforderlich. */ }
+            }
+            this.partialNoteDialogOpen = true
+        },
+        togglePartialNoteEntry(entryId) {
+            if (!this.partialNoteDialogOpen || this.isSavingPartialNote
+                || !this.partialNoteEntryOptions.some((entry) => entry.id === entryId)) return
+
+            this.partialNoteEntryIds = this.partialNoteEntryIds.includes(entryId)
+                ? this.partialNoteEntryIds.filter((id) => id !== entryId)
+                : [...this.partialNoteEntryIds, entryId]
+        },
+        restorePartialNoteDraft(saved) {
+            if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return
+            if (!this.partialNoteModeOptions.some((option) => option.value === saved.mode)) return
+            this.partialNoteForm.mode = saved.mode
+            if (saved.mode === 'custom_percent') {
+                const percentThresholds = { 1: '', 2: '', 3: '', 4: '' }
+                if (saved.thresholds && typeof saved.thresholds === 'object' && !Array.isArray(saved.thresholds)) {
+                    for (const grade of [1, 2, 3, 4]) {
+                        const value = saved.thresholds[grade]
+                        if (isPlainDecimalInput(value) && Number.isFinite(parseGradingNumber(value))) {
+                            percentThresholds[grade] = this.gradingNumberInput(parseGradingNumber(value))
+                        }
+                    }
+                } else if (!partialNotePercentError(saved.percent)) {
+                    percentThresholds[4] = this.gradingNumberInput(parseGradingNumber(saved.percent))
+                    const interpolated = interpolatePartialNotePercentThresholds(percentThresholds)
+                    if (interpolated) Object.assign(percentThresholds, interpolated)
+                }
+                this.partialNoteForm.percentThresholds = percentThresholds
+            }
+            if (saved.mode === 'custom_points' && saved.thresholds && typeof saved.thresholds === 'object') {
+                const thresholds = { 1: '', 2: '', 3: '', 4: '' }
+                for (const grade of [1, 2, 3, 4]) {
+                    const value = saved.thresholds[grade]
+                    if (isPlainDecimalInput(value) && Number.isFinite(parseGradingNumber(value))) {
+                        thresholds[grade] = this.gradingNumberInput(parseGradingNumber(value))
+                    }
+                }
+                this.partialNoteForm.thresholds = thresholds
+            }
+        },
+        closePartialNoteDialog() {
+            this.partialNoteDialogOpen = false
+            this.partialNoteEntryTypeGroup = null
+            this.partialNoteForm = emptyPartialNoteForm()
+            this.partialNoteSaveError = ''
+            this.partialNoteOpenedContext = null
+            this.partialNoteOpenedAreaId = null
+            this.partialNoteEntryIds = []
+            this.editingPartialNoteId = null
+        },
+        fillPartialNoteRemainingPercentThresholds() {
+            if (this.partialNoteRemainingPercentThresholds) {
+                this.partialNoteForm.percentThresholds = this.partialNoteRemainingPercentThresholds
+            }
+        },
+        prefillPartialNotePercentDefaults() {
+            const current = this.partialNoteForm.percentThresholds
+            const hasGap = [1, 2, 3, 4].some((grade) => String(current?.[grade] ?? '').trim() === '')
+            if (!hasGap) return
+
+            const allEmpty = [1, 2, 3, 4].every((grade) => String(current?.[grade] ?? '').trim() === '')
+            if (allEmpty) {
+                this.partialNoteForm.percentThresholds = { ...partialNoteDefaultPercentThresholds }
+                return
+            }
+
+            const interpolated = interpolatePartialNotePercentThresholds(current)
+            if (interpolated) this.partialNoteForm.percentThresholds = interpolated
+        },
+        async savePartialNote() {
+            if (!this.partialNoteDialogOpen || this.isSavingPartialNote || this.partialNoteValidationError) return
+            if (this.partialNoteContextMismatch) {
+                this.partialNoteSaveError = 'Auswahl oder Kontext wurde geändert. Die Eingaben konnten nicht gespeichert werden.'
+                return
+            }
+            const { name, mode, percentThresholds, thresholds } = this.partialNoteForm
+            const payload = {
+                ...(this.editingPartialNoteId ? { id: this.editingPartialNoteId } : {}),
+                name: name.trim(),
+                entry_definition_ids: [...this.partialNoteEntryIds],
+                mode,
+            }
+            if (mode === 'custom_percent' || mode === 'custom_points') {
+                const values = mode === 'custom_percent' ? percentThresholds : thresholds
+                payload.thresholds = Object.fromEntries([1, 2, 3, 4].map((grade) => [grade, parseGradingNumber(values[grade])]))
+            }
+            const areaId = this.partialNoteOpenedAreaId
+            this.isSavingPartialNote = true
+            this.partialNoteSaveError = ''
+            try {
+                const response = await axios.put(savePartialNoteDraft.url(areaId), payload)
+                const savedArea = response.data?.data
+                const area = this.areas.find((candidate) => candidate.id === areaId)
+                if (!area || savedArea?.id !== areaId || !Array.isArray(savedArea.partial_note_drafts)) {
+                    throw new Error('Unvollständige Antwort')
+                }
+                if (!this.partialNoteContextMismatch) {
+                    area.partial_note_drafts = savedArea.partial_note_drafts
+                    this.selectedAvailableEntryIds = []
+                    this.closePartialNoteDialog()
+                }
+            } catch (error) {
+                this.partialNoteSaveError = error.response?.data?.message || 'Die Teilnote konnte nicht gespeichert werden.'
+            } finally {
+                this.isSavingPartialNote = false
+            }
         },
         entryAssignmentTypeLabel(entry) {
             return entryTypeGroupShortLabels[entryTypeGroup(entry)] || ''
@@ -6217,12 +6851,6 @@ export default {
     white-space: normal;
 }
 
-.grading-overview-hint {
-    margin: 0;
-    font-size: 0.875rem;
-    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-
 .grading-available-panel {
     min-width: 0;
     max-width: 100%;
@@ -6247,48 +6875,93 @@ export default {
     color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
 }
 
+.grading-available-lock-hint {
+    margin: 4px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.grading-available-group {
+    min-width: 0;
+    margin-top: 12px;
+    padding: 8px 12px 10px;
+    border: 1px solid rgba(var(--grading-available-accent, 100, 116, 139), 0.3);
+    border-left: 3px solid rgba(var(--grading-available-accent, 100, 116, 139), 0.7);
+    border-radius: 10px;
+    background: rgba(var(--grading-available-accent, 100, 116, 139), 0.06);
+    overflow-wrap: anywhere;
+}
+
+.grading-available-group--points {
+    --grading-available-accent: 25, 118, 210;
+}
+
+.grading-available-group--signs {
+    --grading-available-accent: 124, 58, 237;
+}
+
+.grading-available-group--grades {
+    --grading-available-accent: 21, 128, 61;
+}
+
+.grading-available-type {
+    margin: 0 0 4px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.4;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
 .grading-available-list {
-    margin: 10px 0 0;
+    margin: 0;
     padding: 0;
     list-style: none;
 }
 
 .grading-available-list li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 4px 12px;
     min-width: 0;
-    padding: 6px 0;
+    padding: 4px 0;
+}
+
+.grading-available-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
     font-size: 0.875rem;
     line-height: 1.4;
     overflow-wrap: anywhere;
+    cursor: pointer;
 }
 
-.grading-available-list li + li {
-    border-top: 1px solid rgba(var(--v-border-color), 0.14);
+.grading-available-checkbox {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    accent-color: rgb(var(--v-theme-primary));
+    cursor: pointer;
+}
+
+.grading-available-checkbox:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.grading-available-checkbox:disabled {
+    cursor: not-allowed;
+}
+
+.grading-available-option:has(.grading-available-checkbox:disabled) {
+    cursor: default;
 }
 
 .grading-available-name {
-    flex: 1 1 8rem;
+    flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
-}
-
-.grading-available-add {
-    max-width: 100%;
-}
-
-.grading-available-panel :deep(.grading-available-add.v-btn) {
-    height: auto;
-    white-space: normal;
-    text-align: left;
-}
-
-.grading-available-panel :deep(.grading-available-add .v-btn__content) {
-    white-space: normal;
-    text-align: left;
 }
 
 .grading-available-empty {
@@ -6296,6 +6969,53 @@ export default {
     font-size: 0.875rem;
     line-height: 1.45;
     color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.grading-available-create {
+    width: 100%;
+    height: auto;
+    min-height: 36px;
+    margin-top: 12px;
+    white-space: normal;
+}
+
+.grading-available-create :deep(.v-btn__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.partial-note-options {
+    border-top: 1px solid rgba(var(--v-border-color), 0.14);
+}
+
+.partial-note-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(var(--v-border-color), 0.14);
+    font-size: 0.875rem;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.partial-note-radio {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: rgb(var(--v-theme-primary));
+    cursor: pointer;
+}
+
+.partial-note-radio:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.partial-note-option:has(.partial-note-radio:focus-visible) {
+    background: rgba(var(--v-theme-primary), 0.06);
 }
 
 @media (max-width: 600px) {

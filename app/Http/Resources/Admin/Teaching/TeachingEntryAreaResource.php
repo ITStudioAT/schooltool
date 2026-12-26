@@ -63,6 +63,32 @@ class TeachingEntryAreaResource extends JsonResource
             'semester_2_weight' => $this->semester_2_weight,
             'exclude_unassigned_from_grade' => (bool) $this->exclude_unassigned_from_grade,
             'entry_count' => (int) ($this->entry_definitions_count ?? 0),
+            'partial_note_drafts' => collect(is_array($this->partial_note_drafts) ? $this->partial_note_drafts : [])
+                ->filter(fn (mixed $draft): bool => is_array($draft)
+                    && isset($draft['id'], $draft['name'], $draft['mode'])
+                    && is_array($draft['entry_definition_ids'] ?? null))
+                ->map(function (array $draft): array {
+                    $item = [
+                        'id' => (string) $draft['id'],
+                        'name' => (string) $draft['name'],
+                        'entry_definition_ids' => array_values(array_map('intval', $draft['entry_definition_ids'])),
+                        'mode' => (string) $draft['mode'],
+                    ];
+                    if (in_array($item['mode'], ['custom_percent', 'custom_points'], true)
+                        && is_array($draft['thresholds'] ?? null)
+                        && isset($draft['thresholds']['1'], $draft['thresholds']['2'], $draft['thresholds']['3'], $draft['thresholds']['4'])) {
+                        $item['thresholds'] = (object) [
+                            '1' => (float) $draft['thresholds']['1'],
+                            '2' => (float) $draft['thresholds']['2'],
+                            '3' => (float) $draft['thresholds']['3'],
+                            '4' => (float) $draft['thresholds']['4'],
+                        ];
+                    }
+
+                    return $item;
+                })
+                ->values()
+                ->all(),
         ];
     }
 }

@@ -249,13 +249,13 @@
 .login-page--v4.login-page--2027 {
     --v4-ink: #f3eddf;
     --v4-hero-grid: #403b33;
-    --v4-emphasis: #fb6532;
+    --v4-emphasis: var(--st-entry-card-accent);
     overflow: clip;
-    background: #171613;
+    background: var(--st-entry-canvas);
 }
 
 .login-page--v4.login-page--2027 .login-v4-header {
-    min-height: 66px;
+    min-height: var(--st-entry-header-height);
 }
 
 .login-page--v4.login-page--2027 .login-main {
@@ -279,26 +279,25 @@
 }
 
 .login-page--v4.login-page--2027 .login-card-wrap {
-    max-width: 424px;
+    max-width: var(--st-entry-card-width);
 }
 
 .login-page--v4.login-page--2027 .login-card {
-    --login-2027-panel-inset: clamp(16px, 3.1vw, 36px);
-    --v4-ink: #25211d;
-    --v4-muted: #5e564c;
-    --v4-emphasis: #28231e;
+    --v4-ink: var(--st-entry-card-ink);
+    --v4-muted: var(--st-entry-card-muted);
+    --v4-emphasis: var(--st-entry-action);
     overflow: visible;
     border: 0;
-    border-top: 5px solid #fb6532;
+    border-top: 5px solid var(--st-entry-card-accent);
     border-radius: 0;
-    background: #f6f0e2;
-    box-shadow: 0 16px 70px #100f0dac;
+    background: var(--st-entry-card-surface);
+    box-shadow: var(--st-entry-card-shadow);
 }
 
 .login-2027-card-heading {
-    margin-inline: var(--login-2027-panel-inset);
+    margin-inline: var(--st-entry-card-inset);
     padding-block: clamp(18px, 4vw, 32px) 16px;
-    border-bottom: 1px solid #bdb1a0;
+    border-bottom: 1px solid var(--st-entry-card-divider);
 }
 
 .login-2027-card-heading h1 {
@@ -310,7 +309,7 @@
 }
 
 .login-page--v4.login-page--2027 .login-card .card-body {
-    padding: 18px var(--login-2027-panel-inset) 22px;
+    padding: 18px var(--st-entry-card-inset) 22px;
     overflow-wrap: anywhere;
 }
 
@@ -320,7 +319,7 @@
 
 .login-page--v4.login-page--2027 .login-card :deep(.v-field--variant-outlined) {
     border-radius: 2px;
-    background: #fffcf5;
+    background: var(--st-entry-field-surface);
 }
 
 .login-page--v4.login-page--2027 .login-card :deep(.v-btn.bg-success) {
@@ -328,7 +327,7 @@
 }
 
 .login-page--v4.login-page--2027 .login-card :deep(.v-btn.text-success) {
-    color: #983718 !important;
+    color: var(--st-entry-text-action) !important;
 }
 
 .login-page--v4.login-page--2027 .login-card :deep(.card-body > div > svg) {
@@ -341,7 +340,7 @@
     margin-inline: auto;
     padding: 2px 8px;
     color: #f3eddf;
-    background: #171613;
+    background: var(--st-entry-canvas);
 }
 
 @media (max-width: 600px) {

@@ -38,12 +38,14 @@
                 <div class="grading-overview-part-content">
                     <template v-if="isDirectPart(item.part)">
                         <h4 class="grading-overview-part-title">{{ directEntry(item.part).name }}</h4>
-                        <p class="grading-overview-kind">{{ depth === 0 ? 'Zählt direkt' : 'Einzel-Leistungsart' }}</p>
+                        <p v-if="depth === 0" class="grading-overview-kind">Zählt direkt</p>
+                        <p v-if="showsSignAdditionHint(item.part)" class="grading-overview-kind">+ und - werden addiert</p>
                     </template>
                     <template v-else>
                         <h4 class="grading-overview-part-title">{{ item.part.name }}</h4>
                         <p v-if="adjustmentText(item.part)" class="grading-overview-adjustment">{{ adjustmentText(item.part) }}</p>
                         <p v-else class="grading-overview-kind">Gruppennote</p>
+                        <p v-if="showsSignAdditionHint(item.part)" class="grading-overview-kind">+ und - werden addiert</p>
                         <ul v-if="item.part.entries?.length" class="grading-overview-entries">
                             <li v-for="entry in item.part.entries" :key="entry.id">{{ entry.name }}</li>
                         </ul>
@@ -101,6 +103,19 @@ export default {
         },
         isDirectPart(part) {
             return Boolean(this.directEntry(part))
+        },
+        isPlusMinusEntry(entry) {
+            if (!entry) return false
+            if (entry.properties_mode === 'plus_minus') return true
+            if (entry.properties_mode !== 'fixed' || !Array.isArray(entry.fixed_properties) || !entry.fixed_properties.length) return false
+            const values = entry.fixed_properties.map((value) => typeof value === 'string' ? value.trim() : '')
+            const isSignValue = (value) => value === '0' || /^(?:[+\-−]+|~)$/u.test(value)
+            return values.every(isSignValue) && values.some((value) => value.includes('+')) && values.some((value) => /[-−]/u.test(value))
+        },
+        showsSignAdditionHint(part) {
+            if (this.depth !== 0 || !part || !Array.isArray(part.entries) || !part.entries.length) return false
+            if (!part.entries.every((entry) => this.isPlusMinusEntry(entry))) return false
+            return this.isDirectPart(part) || !this.adjustmentText(part)
         },
         adjustmentText(part) {
             if (!part || !['sign_adjust', 'sign_points'].includes(part.points_assessment_mode)) return ''

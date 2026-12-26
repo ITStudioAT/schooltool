@@ -9,6 +9,23 @@
     --st-orange-2: #e16f16;
 }
 
+.login-page--2027,
+.intro-page[data-user-preview-layout='2027'] {
+    --st-entry-canvas: #171613;
+    --st-entry-header-height: 66px;
+    --st-entry-card-width: 424px;
+    --st-entry-card-inset: clamp(16px, 3.1vw, 36px);
+    --st-entry-card-accent: #fb6532;
+    --st-entry-card-surface: #f6f0e2;
+    --st-entry-card-ink: #25211d;
+    --st-entry-card-muted: #5e564c;
+    --st-entry-card-divider: #bdb1a0;
+    --st-entry-card-shadow: 0 16px 70px #100f0dac;
+    --st-entry-field-surface: #fffcf5;
+    --st-entry-action: #28231e;
+    --st-entry-text-action: #983718;
+}
+
 .v-dialog .v-btn:not(.v-btn--icon):not(.v-tab):not(:where(.v-btn-toggle *, .v-date-picker *, .v-time-picker *, .v-pagination *, .v-data-table-footer *, .v-tabs *)) {
     min-height: 44px;
 }

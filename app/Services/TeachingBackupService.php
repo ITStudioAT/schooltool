@@ -1642,6 +1642,7 @@ class TeachingBackupService
                 'schoolyear_id' => (int) $backup->schoolyear_id,
                 'user_id' => $ownerId,
                 'name' => $name,
+                'partial_note_drafts' => null,
             ]);
         }
 
@@ -1687,22 +1688,77 @@ class TeachingBackupService
             DB::table('teaching_entry_areas')->where('id', $areaIdMap[(int) $area['id']])->update(['grading_part_groups' => json_encode($groups, JSON_THROW_ON_ERROR)]);
         }
 
+        $definitionIdMapByArea = [];
         foreach ($tables['teaching_entry_definitions'] ?? [] as $definition) {
-            $areaId = $areaIdMap[(int) $definition['teaching_entry_area_id']] ?? null;
+            $oldAreaId = (int) $definition['teaching_entry_area_id'];
+            $areaId = $areaIdMap[$oldAreaId] ?? null;
             if ($areaId === null) {
                 continue;
             }
 
-            $this->insertRestoredRow('teaching_entry_definitions', $definition, [
+            $newDefinitionId = $this->insertRestoredRow('teaching_entry_definitions', $definition, [
                 'school_id' => (int) $backup->school_id,
                 'schoolyear_id' => (int) $backup->schoolyear_id,
                 'user_id' => $userIdMap[(int) $definition['user_id']],
                 'teaching_entry_area_id' => $areaId,
                 'teaching_entry_grading_part_id' => $partIdMap[(int) ($definition['teaching_entry_grading_part_id'] ?? 0)] ?? null,
             ]);
+            $definitionIdMapByArea[$oldAreaId][(int) $definition['id']] = $newDefinitionId;
         }
 
+        $this->restorePartialNoteDrafts($tables, $areaIdMap, $definitionIdMapByArea);
+
         return $areaIdMap;
+    }
+
+    /**
+     * @param  array<string, array<int, array<string, mixed>>>  $tables
+     * @param  array<int, int>  $areaIdMap
+     * @param  array<int, array<int, int>>  $definitionIdMapByArea
+     */
+    private function restorePartialNoteDrafts(array $tables, array $areaIdMap, array $definitionIdMapByArea): void
+    {
+        if (! Schema::hasColumn('teaching_entry_areas', 'partial_note_drafts')) {
+            return;
+        }
+
+        foreach ($tables['teaching_entry_areas'] ?? [] as $area) {
+            $oldAreaId = (int) $area['id'];
+            $newAreaId = $areaIdMap[$oldAreaId] ?? null;
+            $drafts = $this->arrayValue($area['partial_note_drafts'] ?? null);
+            if ($newAreaId === null || $drafts === []) {
+                continue;
+            }
+
+            $areaDefinitionIdMap = $definitionIdMapByArea[$oldAreaId] ?? [];
+            $restoredDrafts = [];
+
+            foreach ($drafts as $draft) {
+                $entryDefinitionIds = is_array($draft) ? ($draft['entry_definition_ids'] ?? null) : null;
+                if (! is_array($entryDefinitionIds) || $entryDefinitionIds === []) {
+                    continue;
+                }
+
+                $remappedIds = [];
+                foreach ($entryDefinitionIds as $oldDefinitionId) {
+                    if (! is_int($oldDefinitionId) || ! isset($areaDefinitionIdMap[$oldDefinitionId])) {
+                        continue 2;
+                    }
+                    $remappedIds[] = $areaDefinitionIdMap[$oldDefinitionId];
+                }
+
+                $draft['entry_definition_ids'] = $remappedIds;
+                $restoredDrafts[] = $draft;
+            }
+
+            if ($restoredDrafts === []) {
+                continue;
+            }
+
+            DB::table('teaching_entry_areas')
+                ->where('id', $newAreaId)
+                ->update(['partial_note_drafts' => json_encode(array_values($restoredDrafts), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+        }
     }
 
     /**

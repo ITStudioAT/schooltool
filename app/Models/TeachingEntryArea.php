@@ -13,7 +13,7 @@ class TeachingEntryArea extends Model
     /** @use HasFactory<TeachingEntryAreaFactory> */
     use HasFactory;
 
-    protected $fillable = ['school_id', 'schoolyear_id', 'user_id', 'name', 'semester_count', 'semester_1_weight', 'semester_2_weight', 'grading_part_groups', 'grading_level_weights', 'exclude_unassigned_from_grade'];
+    protected $fillable = ['school_id', 'schoolyear_id', 'user_id', 'name', 'semester_count', 'semester_1_weight', 'semester_2_weight', 'grading_part_groups', 'grading_level_weights', 'exclude_unassigned_from_grade', 'partial_note_drafts'];
 
     protected $attributes = [
         'semester_count' => 1,
@@ -27,6 +27,7 @@ class TeachingEntryArea extends Model
         return [
             'grading_part_groups' => 'array',
             'grading_level_weights' => 'array',
+            'partial_note_drafts' => 'array',
             'semester_count' => 'integer',
             'semester_1_weight' => 'integer',
             'semester_2_weight' => 'integer',

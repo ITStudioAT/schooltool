@@ -1020,6 +1020,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::apiResource('/admin/teaching/entry_definitions', TeachingEntryDefinitionController::class)
             ->only(['index', 'store', 'update', 'destroy'])
             ->parameters(['entry_definitions' => 'entryDefinition']);
+        Route::put('/admin/teaching/entry_areas/{entryArea}/partial-note-drafts', [TeachingEntryAreaController::class, 'savePartialNoteDraft'])
+            ->name('admin.teaching.entry_areas.partial-note-drafts.save');
         Route::apiResource('/admin/teaching/entry_areas', TeachingEntryAreaController::class)
             ->only(['index', 'store', 'update', 'destroy'])
             ->parameters(['entry_areas' => 'entryArea']);

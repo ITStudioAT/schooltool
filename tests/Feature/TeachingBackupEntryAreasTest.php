@@ -175,6 +175,50 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
         ['id' => $groupId, 'name' => 'Basisnote', 'parent_group_id' => $outerId, 'weights' => [['teaching_entry_grading_part_id' => $this->part->id, 'weight' => 1.5]]],
         ['id' => $outerId, 'name' => 'Gesamtnote', 'weights' => [['grading_group_id' => $groupId, 'weight' => 2]]],
     ], 'grading_level_weights' => [['grading_group_id' => $outerId, 'weight' => 3]]]);
+    $secondDefinition = TeachingEntryDefinition::factory()->create($this->scope + [
+        'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => $this->part->id,
+        'short_name' => 'SA',
+        'name' => 'Schriftliche Arbeit',
+        'category' => 'Benotung',
+    ]);
+    $otherArea = TeachingEntryArea::factory()->create($this->scope + ['name' => 'Zweiter Bereich']);
+    $otherDefinition = TeachingEntryDefinition::factory()->create($this->scope + [
+        'teaching_entry_area_id' => $otherArea->id,
+        'short_name' => 'AB',
+        'name' => 'Andere Leistung',
+        'category' => 'Benotung',
+    ]);
+    $validDraft = [
+        'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c950',
+        'name' => 'Teilnote Schriftlich',
+        'entry_definition_ids' => [$this->definition->id, $secondDefinition->id],
+        'mode' => 'custom_percent',
+        'thresholds' => ['1' => 90, '2' => 80, '3' => 60, '4' => 50],
+    ];
+    $this->area->update(['partial_note_drafts' => [
+        $validDraft,
+        [
+            'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c951',
+            'name' => 'Fremder Bereich',
+            'entry_definition_ids' => [$secondDefinition->id, $otherDefinition->id],
+            'mode' => 'over_50',
+        ],
+        [
+            'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c952',
+            'name' => 'Veraltete Leistung',
+            'entry_definition_ids' => [$this->definition->id, 999999],
+            'mode' => 'over_50',
+        ],
+    ]]);
+    $otherArea->update(['partial_note_drafts' => [
+        [
+            'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c953',
+            'name' => 'Eigener Entwurf',
+            'entry_definition_ids' => [$otherDefinition->id],
+            'mode' => 'over_50',
+        ],
+    ]]);
     $backup = $this->service->createForUser($this->teacher);
     $payload = app(TeachingBackupArchiveReader::class)->readStorage($backup->disk, $backup->path);
     $payload['meta']['format_version'] = 1;
@@ -199,19 +243,44 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
     $result = $this->service->restoreFull($backup, $this->teacher, $proof['legacy_archive_sha256'], $proof['legacy_trusted_reference']);
     $course = TeachingCourse::query()->where('title', 'Originalkurs')->sole();
     $area = TeachingEntryArea::query()->findOrFail($course->teaching_entry_area_id);
-    $definition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->sole();
+    $definition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->where('short_name', 'MA')->sole();
     $part = TeachingEntryGradingPart::query()->findOrFail($definition->teaching_entry_grading_part_id);
+    $secondRestoredDefinition = TeachingEntryDefinition::query()
+        ->where('teaching_entry_area_id', $area->id)
+        ->where('short_name', 'SA')
+        ->sole();
+    $restoredOtherArea = TeachingEntryArea::query()->where('name', 'Zweiter Bereich')->sole();
+    $otherRestoredDefinition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $restoredOtherArea->id)->sole();
 
     expect($result['restored'])->toBeTrue()
         ->and($course->id)->not->toBe($this->course->id)
         ->and($area->id)->not->toBe($this->area->id)
         ->and($part->id)->not->toBe($this->part->id)
         ->and($definition->id)->not->toBe($this->definition->id)
+        ->and($secondRestoredDefinition->id)->not->toBe($secondDefinition->id)
+        ->and($otherRestoredDefinition->id)->not->toBe($otherDefinition->id)
         ->and((int) $course->user_id)->toBe($this->teacher->id)
         ->and((int) $area->user_id)->toBe($this->teacher->id)
         ->and((int) $part->user_id)->toBe($this->teacher->id)
         ->and((int) $definition->user_id)->toBe($this->teacher->id)
         ->and((int) $part->teaching_entry_area_id)->toBe($area->id)
+        ->and($area->partial_note_drafts)->toBe([
+            [
+                'id' => $validDraft['id'],
+                'name' => $validDraft['name'],
+                'entry_definition_ids' => [$definition->id, $secondRestoredDefinition->id],
+                'mode' => $validDraft['mode'],
+                'thresholds' => $validDraft['thresholds'],
+            ],
+        ])
+        ->and($restoredOtherArea->partial_note_drafts)->toBe([
+            [
+                'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c953',
+                'name' => 'Eigener Entwurf',
+                'entry_definition_ids' => [$otherRestoredDefinition->id],
+                'mode' => 'over_50',
+            ],
+        ])
         ->and($area->grading_part_groups[0]['weights'][0])->toBe(['teaching_entry_grading_part_id' => $part->id, 'weight' => 1.5])
         ->and($part->grading_group_id)->toBe($groupId)
         ->and($area->grading_part_groups[0]['parent_group_id'])->toBe($outerId)
@@ -222,6 +291,29 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
 });
 
 test('partial teaching restore clones entry settings without changing another course using the original area', function () {
+    $secondDefinition = TeachingEntryDefinition::factory()->create($this->scope + [
+        'teaching_entry_area_id' => $this->area->id,
+        'teaching_entry_grading_part_id' => $this->part->id,
+        'short_name' => 'SA',
+        'name' => 'Zweite Leistung',
+        'category' => 'Benotung',
+    ]);
+    $sourceDrafts = [
+        [
+            'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c960',
+            'name' => 'Teilnote',
+            'entry_definition_ids' => [$this->definition->id, $secondDefinition->id],
+            'mode' => 'at_50',
+        ],
+        [
+            'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c961',
+            'name' => 'Veraltet',
+            'entry_definition_ids' => [999999],
+            'mode' => 'at_50',
+        ],
+    ];
+    $this->area->update(['partial_note_drafts' => $sourceDrafts]);
+
     $backup = $this->service->createForUser($this->teacher);
     $payload = app(TeachingBackupArchiveReader::class)->readStorage($backup->disk, $backup->path);
     $payload['meta']['format_version'] = 1;
@@ -232,13 +324,32 @@ test('partial teaching restore clones entry settings without changing another co
     $backup = saveTeachingEntryBackupPayload($payload, $this->teacher);
     $result = $this->service->restoreSelection($backup, $this->teacher, ['courses' => [90001]] + TeachingBackupProvenanceFixture::authorize($backup));
     $course = TeachingCourse::query()->where('title', 'Wiederhergestellter Kurs')->sole();
-    $definition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $course->teaching_entry_area_id)->sole();
+    $clonedArea = TeachingEntryArea::query()->findOrFail($course->teaching_entry_area_id);
+    $definition = TeachingEntryDefinition::query()
+        ->where('teaching_entry_area_id', $clonedArea->id)
+        ->where('short_name', 'MA')
+        ->sole();
+    $secondClonedDefinition = TeachingEntryDefinition::query()
+        ->where('teaching_entry_area_id', $clonedArea->id)
+        ->where('short_name', 'SA')
+        ->sole();
 
     expect($result['restored']['courses'])->toHaveCount(1)
         ->and((int) $course->teaching_entry_area_id)->not->toBe($this->area->id)
         ->and((int) $this->course->fresh()->teaching_entry_area_id)->toBe($this->area->id)
         ->and($this->definition->fresh()->name)->toBe('Mitarbeit')
         ->and($definition->name)->toBe('Frühere Mitarbeit')
+        ->and($definition->id)->not->toBe($this->definition->id)
+        ->and($secondClonedDefinition->id)->not->toBe($secondDefinition->id)
+        ->and($clonedArea->partial_note_drafts)->toBe([
+            [
+                'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c960',
+                'name' => 'Teilnote',
+                'entry_definition_ids' => [$definition->id, $secondClonedDefinition->id],
+                'mode' => 'at_50',
+            ],
+        ])
+        ->and($this->area->fresh()->partial_note_drafts)->toBe($sourceDrafts)
         ->and((int) $definition->gradingPart->teaching_entry_area_id)->toBe((int) $course->teaching_entry_area_id);
 });
 

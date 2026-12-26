@@ -1348,7 +1348,7 @@ export default {
 .intro-page--school-selection-2027 { min-height: 0; }
 
 .intro-page--school-selection-2027 :is(.school-entry--lichtglas, .legacy-homepage--lichtglas) {
-    --user-preview-page: #171613;
+    --user-preview-page: var(--st-entry-canvas);
     position: relative;
     isolation: isolate;
     min-height: calc(100svh - var(--v-layout-bottom, 0px));
@@ -1377,11 +1377,12 @@ export default {
 .intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-panel) {
     grid-column: 2;
     justify-self: center;
-    max-width: 30rem;
+    max-width: var(--st-entry-card-width);
 }
 
 .intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-copy h1) {
     font-size: clamp(2.4rem, 4vw, 3.75rem);
+    text-shadow: 0 1px 3px var(--st-entry-canvas), 0 0 10px var(--st-entry-canvas);
 }
 
 .intro-page--school-selection-2027 .school-entry-content {
@@ -1390,19 +1391,23 @@ export default {
 }
 
 .intro-page--school-selection-2027 :deep(.lichtglas--2027 .lichtglas-variant-art) {
-    inset: 0;
+    inset: var(--st-entry-header-height) 0 auto;
     width: 100%;
-    height: 100%;
+    height: calc(100svh - var(--st-entry-header-height));
 }
 
 .intro-page--school-selection-2027 :deep(.lichtglas--2027::after) {
-    background: linear-gradient(90deg, rgb(23 22 19 / 78%), rgb(23 22 19 / 38%) 45%, transparent 76%);
+    display: none;
 }
 
 .intro-page--school-selection-2027 :deep(.school-entry-header) {
     --entry-border: #403b33;
     --entry-ink: #f3eddf;
-    background: #171613;
+    background: var(--st-entry-canvas);
+}
+
+.intro-page--school-selection-2027 :deep(.school-entry-header-inner) {
+    min-height: calc(var(--st-entry-header-height) - 1px);
 }
 
 .intro-page--school-selection-2027 :deep(.school-entry-brand),
@@ -1436,10 +1441,66 @@ export default {
     }
 }
 
-@media (max-width: 750px) {
-    .intro-page--school-selection-2027 :deep(.lichtglas--2027::after) {
-        background: linear-gradient(180deg, #171613 10%, rgb(23 22 19 / 68%) 36%, transparent);
-    }
+.intro-page[data-user-preview-layout='2027'] .login-card,
+.intro-page--school-selection-2027 :deep(.school-picker) {
+    color: var(--st-entry-card-ink);
+    background: var(--st-entry-card-surface);
+    border: 0;
+    border-top: 5px solid var(--st-entry-card-accent);
+    border-radius: 0;
+    box-shadow: var(--st-entry-card-shadow);
+}
+
+.intro-page--school-selection-2027 :deep(.school-picker) {
+    --picker-ink: var(--st-entry-card-ink);
+    --picker-muted: var(--st-entry-card-muted);
+    --picker-line: var(--st-entry-card-divider);
+    --picker-focus: var(--st-entry-text-action);
+    padding: clamp(18px, 4vw, 32px) var(--st-entry-card-inset) 22px;
+}
+
+.intro-page--school-selection-2027 :deep(.school-picker h2) {
+    margin-bottom: 18px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--st-entry-card-divider);
+    font-size: clamp(1.7rem, 3.2vw, 2.3rem);
+    font-weight: 750;
+    line-height: 1.02;
+    letter-spacing: -.065em;
+}
+
+.intro-page--school-selection-2027 :deep(.school-picker-search),
+.intro-page--school-selection-2027 :deep(.school-picker-option),
+.intro-page--school-selection-2027 :deep(.school-picker-retry),
+.intro-page[data-user-preview-layout='2027'] .login-card :deep(.v-field--variant-outlined) {
+    border-radius: 2px;
+    background: var(--st-entry-field-surface);
+}
+
+.intro-page--school-selection-2027 :deep(.school-picker-option:hover:not(:disabled)) {
+    border-color: var(--st-entry-text-action);
+    background: var(--st-entry-card-surface);
+}
+
+.intro-page[data-user-preview-layout='2027'] .login-card {
+    max-width: var(--st-entry-card-width);
+}
+
+.intro-page[data-user-preview-layout='2027'] :is(.login-card-logo, .login-card-body) {
+    padding-inline: var(--st-entry-card-inset);
+}
+
+.intro-page[data-user-preview-layout='2027'] .login-step-title { color: var(--st-entry-card-ink); }
+.intro-page[data-user-preview-layout='2027'] .login-step-hint { color: var(--st-entry-card-muted); }
+
+.intro-page[data-user-preview-layout='2027'] .login-card :deep(.v-btn.bg-success) {
+    border-radius: 2px;
+    background: var(--st-entry-action) !important;
+    color: #fff !important;
+}
+
+.intro-page[data-user-preview-layout='2027'] .login-card :deep(.v-btn.text-warning) {
+    color: var(--st-entry-text-action) !important;
 }
 
 .school-entry-info-link {

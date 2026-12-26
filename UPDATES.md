@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.59.4
+
+- Unter „Berechnung neu“ lassen sich Punkte- und Plus/Minus-Leistungsarten zu getrennt gespeicherten Teilnoten-Entwürfen zusammenstellen. Die Teilnoten und ihre Leistungsarten erscheinen unter „Gesamtnote“; die bisherige Notenberechnung bleibt unverändert.
+- Die Startseite und die Anmeldung im Design 2027 verwenden aufeinander abgestimmte Farben, Abstände und Karten.
+
 ## 3.59.3
 
 - Korrigiert den automatisierten Startseitentest: Die neue Nachhilfe-Börse bleibt erlaubt, das alte Nachhilfetool bleibt entfernt.
