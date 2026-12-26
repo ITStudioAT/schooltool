@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.59.3
+
+- Korrigiert den automatisierten Startseitentest: Die neue Nachhilfe-Börse bleibt erlaubt, das alte Nachhilfetool bleibt entfernt.
+
 ## 3.59.2
 
 - Aktualisiert die PHP-Bibliotheken `amphp/http-client` und `nesbot/carbon`, um bekannte Sicherheitsprobleme zu beheben. Dieser Patch enthält auch die Änderungen aus 3.59.1.

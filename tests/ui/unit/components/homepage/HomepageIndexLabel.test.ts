@@ -3,11 +3,11 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 describe('homepage product labels', () => {
-    it('does not advertise the removed tutoring product', () => {
+    it('does not advertise or link to the retired Nachhilfetool', () => {
         for (const page of ['Index.vue', 'Index90.vue', 'Products.vue']) {
             const source = readFileSync(resolve(process.cwd(), 'resources/js/pages/homepage/index', page), 'utf8')
 
-            expect(source).not.toMatch(/Nachhilfe|Schüler helfen Schülern|tutoring/iu)
+            expect(source, page).not.toMatch(/Nachhilfetool|Schüler helfen Schülern|tutoring_overview|tutoring_active/iu)
         }
     })
 
