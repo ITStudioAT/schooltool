@@ -17,6 +17,7 @@ use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
+use App\Services\UserHopperService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use PragmaRX\Google2FA\Google2FA;
@@ -145,10 +146,36 @@ test('the personal timetable shows only verified linked teaching accounts with t
         ->assertJsonPath('data.0.appointments', []);
     $this->getJson($schoolyearLessons($unlicensed))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
     $this->getJson($schoolyearLessons($other))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+
     $this->travel(3)->minutes();
-    $this->getJson($path)->assertOk()->assertJsonCount(1, 'data')
-        ->assertJsonPath('meta.schools_awaiting_confirmation', ['Zweite Schule']);
+    $this->getJson($path)->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.*.courses.0.title', ['Informatik', 'Medien'])
+        ->assertJsonPath('data.1.appointments.0.title', 'Sprechstunde')
+        ->assertJsonPath('meta.schools_awaiting_confirmation', []);
     $this->getJson($schoolyearLessons($linked))->assertOk()->assertJsonPath('data.0.courses.0.title', 'Medien');
+
+    $this->withToken($active->createToken('synthetic-calendar-bearer')->plainTextToken)->getJson($path)->assertOk()
+        ->assertJsonPath('data.*.school_id', [$active->school_id])
+        ->assertJsonPath('meta.schools_awaiting_confirmation', []);
+    $this->withoutToken();
+
+    $session = app('session.store');
+    $session->forget(['impersonation.verified_mfa', 'auth.admin_password_session']);
+    $session->save();
+    $this->getJson($path)->assertOk()
+        ->assertJsonPath('data.*.school_id', [$active->school_id])
+        ->assertJsonPath('meta.schools_awaiting_confirmation', ['Zweite Schule']);
+
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $active->fresh());
+    app('session.store')->save();
+    $this->getJson($path)->assertOk()->assertJsonCount(2, 'data');
+
+    app(UserHopperService::class)->removeHopperAccount($active->fresh(), $linked->id);
+    $this->getJson($path)->assertOk()
+        ->assertJsonPath('data.*.school_id', [$active->school_id])
+        ->assertJsonPath('meta.schools_awaiting_confirmation', []);
+    $this->getJson($schoolyearLessons($linked))->assertUnprocessable()->assertJsonValidationErrors('school_ids');
 });
 
 test('the linked timetable accepts the existing admin browser session after normal login', function (bool $useAuthenticator): void {
@@ -164,7 +191,9 @@ test('the linked timetable accepts the existing admin browser session after norm
     $path = '/api/admin/teaching/personal-timetable?'.http_build_query([
         'range' => 'schoolyear_lessons', 'school_scope' => 'selected', 'school_ids' => [$linked->school_id],
     ]);
+    $calendarPath = '/api/admin/teaching/personal-timetable?school_scope=all&from=2026-09-14&until=2026-09-20';
     $this->withHeader('Origin', config('app.url'))->getJson($path)->assertUnauthorized();
+    $this->getJson($calendarPath)->assertUnauthorized();
     $login = $this->postJson('/api/admin/login_step_2', ['data' => [
         'step' => 'LOGIN_ENTER_PASSWORD',
         'email' => $active->email,
@@ -176,6 +205,7 @@ test('the linked timetable accepts the existing admin browser session after norm
     Auth::shouldUse('web');
     if ($useAuthenticator) {
         $this->getJson($path)->assertUnauthorized();
+        $this->getJson($calendarPath)->assertUnauthorized();
         $login = $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
             ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
         carryAdminSessionCookie($this, $login);
@@ -186,12 +216,18 @@ test('the linked timetable accepts the existing admin browser session after norm
     $this->travel(3)->minutes();
     $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
     $this->getJson($path)->assertOk()->assertJsonPath('data.0.school_id', $linked->school_id);
+    $this->getJson($calendarPath)->assertOk()
+        ->assertJsonPath('data.*.school_id', [$active->school_id, $linked->school_id])
+        ->assertJsonPath('meta.schools_awaiting_confirmation', []);
     $this->assertAuthenticatedAs($active, 'web');
 
     $this->travel(31)->minutes();
     Auth::forgetGuards();
     Auth::shouldUse('web');
     $this->getJson($path)->assertUnauthorized();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson($calendarPath)->assertUnauthorized();
 })->with(['password with optional factor disabled' => false, 'authenticator' => true]);
 
 test('the linked school overview includes the selected account’s own teaching duties and free days for its schoolyear', function (): void {

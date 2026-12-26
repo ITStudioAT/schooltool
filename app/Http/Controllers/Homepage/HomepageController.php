@@ -23,6 +23,7 @@ use App\Http\Resources\Homepage\SchoolResource;
 use App\Http\Resources\Homepage\UserResource;
 use App\Models\Import116;
 use App\Models\Licence;
+use App\Models\PeerTutoringSetting;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\User;
@@ -340,6 +341,7 @@ class HomepageController extends Controller
             'title' => 'SchoolTool',
             'isSchoolValid' => $isSchoolValid,
             'school' => $isSchoolValid ? new SchoolResource($school) : null,
+            'peer_tutoring_enabled' => $isSchoolValid && PeerTutoringSetting::availableFor($school->id),
             'isLicenceValid' => $isLicenceValid,
             'licence' => $isLicenceValid ? new LicenceResource($licence) : null,
             'selectableSchools' => SchoolResource::collection($schools),

@@ -6,6 +6,7 @@ const Register = () => import('@/pages/homepage/register/Register.vue')
 const Register_Part2 = () => import('@/pages/homepage/register/RegisterPart2.vue')
 const Application_Error = () => import('@/pages/homepage/error/Error.vue')
 const Student = () => import('@/pages/homepage/student/Student.vue')
+const Nachhilfe = () => import('@/pages/homepage/nachhilfe/Nachhilfe.vue')
 const StudentOverview = () => import('@/pages/homepage/student/overview/Overview.vue')
 const StudentPassword = () => import('@/pages/homepage/student/password/Password.vue')
 const StudentProfile = () => import('@/pages/homepage/student/profile/Profile.vue')
@@ -39,6 +40,7 @@ const routes = [
     { path: '/homepage/register2', component: Register_Part2 },
     { path: '/homepage/error', component: Application_Error },
     { path: '/homepage/student', component: Student },
+    { path: '/homepage/nachhilfe', component: Nachhilfe },
     { path: '/student', component: Student },
     { path: '/student/overview', component: StudentOverview },
     { path: '/student/password', component: StudentPassword },
@@ -89,6 +91,7 @@ const router = createRouter({
 
         if (
             to.path.startsWith('/students-timetables/')
+            || to.path === '/homepage/nachhilfe'
             || to.name === 'schooltool-introduction'
             || (from.name === 'schooltool-introduction' && to.path === '/')
         ) {
@@ -103,6 +106,7 @@ router.beforeEach(async (to, from, next) => {
     const isStudentArea = to.path === '/student'
         || to.path.startsWith('/student/')
         || to.path === '/homepage/student'
+        || to.path === '/homepage/nachhilfe'
 
     if (isStudentArea) {
         try {

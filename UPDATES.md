@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.59.1
+
+- Schulen können eine Nachhilfe-Börse aktivieren und dafür Betreuungspersonen festlegen. Schülerinnen und Schüler können Angebote einstellen, Kontakt anfragen und nach Annahme privat schreiben.
+- Die Nachhilfe-Börse ist über die Schulauswahl und den Schülerbereich erreichbar. Nach der Anmeldung öffnet sich das zuvor ausgewählte Nachhilfe-Angebot wieder.
+- Der Datenbank-Skill-Check ergänzt die Aufgabe zu Kunden um Tabellenentwürfe für Artikel, Speisen und Beschwerden.
+- Im Materialkalender genügt für den Stundenplan einer bestätigten Hopp-Verknüpfung bei Bedarf eine erneute Anmeldung mit dem aktuellen Konto.
+
 ## 3.59.0
 
 - Unter „Berechnung neu“ lassen sich Gruppen aus Leistungsarten bilden, bearbeiten und auflösen. Für Gruppen mit Standardnoten können die Untergrenzen für die Noten 1 bis 4 festgelegt werden.

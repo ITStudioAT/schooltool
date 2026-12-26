@@ -1,4 +1,5 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import axios from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import { rememberHopperTeachingCourse } from '@/helpers/hopperLogin'
@@ -109,20 +110,26 @@ describe('admin routes', () => {
         expect(route.matched).toHaveLength(1)
         expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'tutoring_dashboard' })
         const { default: Dashboard } = await route.matched[0].components.default()
+        const get = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: {
+            settings: { enabled: true, login_required: true },
+            has_guardian: true, student_login_ready: true, can_assign: false, offers: [],
+        } })
         const wrapper = mount(Dashboard, {
             global: {
                 plugins: [createPinia()],
                 stubs: {
                     AdminPageHeader: true,
-                    VContainer: { template: '<div><slot /></div>' },
-                    VAlert: { template: '<div><slot /></div>' },
+                    VIcon: true,
                 },
             },
         })
         try {
-            expect(wrapper.get('[role="status"]').text()).toContain('Das Nachhilfe-Tool ist in Schooltool derzeit noch nicht verfügbar.')
+            await flushPromises()
+            expect(get).toHaveBeenCalledWith('/api/admin/nachhilfe')
+            expect(wrapper.get('[aria-label="Nachhilfe verwalten"]').text()).toContain('Angebote')
         } finally {
             wrapper.unmount()
+            get.mockRestore()
         }
     })
 

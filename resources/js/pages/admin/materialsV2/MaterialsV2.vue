@@ -335,7 +335,8 @@
 
             <p v-if="showTimetable && isReminderCalendarView && timetableSchoolsAwaitingConfirmation.length"
                 class="materials-v2-timetable-notice" role="status">
-                Für {{ timetableSchoolsAwaitingConfirmation.join(', ') }} bitte beide Hopp-Konten in diesem Browser erneut bestätigen.
+                Melden Sie sich mit dem aktuellen Konto erneut an, um den Stundenplan für
+                {{ timetableSchoolsAwaitingConfirmation.join(', ') }} zu sehen.
             </p>
             <div :class="{ 'materials-v2-reminders-split': showReminderTodos }">
             <MaterialsV2Calendar

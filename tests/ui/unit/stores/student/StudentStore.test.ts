@@ -131,6 +131,17 @@ describe('StudentStore', () => {
         expect(homepageStoreMock.is_loading).toBe(0)
     })
 
+    it('binds tutoring navigation to the current student and clears it on a viewer change', async () => {
+        const store = useStudentStore()
+        const account = { user: { id: 8 }, peer_tutoring_school: 'BG' }
+        axiosMock.get.mockResolvedValueOnce({ data: { ...account, viewer_type: 'student' } })
+        await store.getCurrentUser()
+        expect(store.peerTutoringSchool).toBe('BG')
+        axiosMock.get.mockResolvedValueOnce({ data: { ...account, viewer_type: 'parent' } })
+        await store.getCurrentUser()
+        expect(store.peerTutoringSchool).toBeNull()
+    })
+
     it('getCurrentUser returns false and clears user on request error', async () => {
         axiosMock.get.mockRejectedValue(new Error('network error'))
 

@@ -63,6 +63,38 @@ describe('public homepage design', () => {
         expect(screen.queryByRole('group', { name: /Nutzer-Layout/ })).toBeNull()
     })
 
+    it('opens the peer tutoring board only at the school that enabled it', async () => {
+        const schools = [
+            { id: 1, long_name: 'Schule Nord', short_name: 'Nord' },
+            { id: 2, long_name: 'Schule Süd', short_name: 'Süd' },
+        ]
+        vi.stubGlobal('axios', {
+            get: vi.fn(async (url, options) => ({
+                data: url.endsWith('/login_schools') ? { schools, homepage_design_enabled: true } : {
+                    peer_tutoring_enabled: options?.params?.school === 'Süd',
+                },
+            })),
+        })
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [
+                { path: '/', component: HomepageIndex },
+                { path: '/homepage/nachhilfe', component: { template: '<div />' } },
+            ],
+        })
+        await router.push('/')
+        await router.isReady()
+        render(HomepageIndex, { global: { plugins: [createPinia(), router], stubs: homepageStubs } })
+        await fireEvent.click(await screen.findByRole('button', { name: 'Schule Nord auswählen' }))
+        await screen.findByRole('heading', { name: 'Schule Nord' })
+        expect(screen.queryByRole('button', { name: /Nachhilfe/ })).toBeNull()
+        await fireEvent.click(screen.getByRole('button', { name: /Schule wechseln|Andere Schule|Zurück/ }))
+        await fireEvent.click(await screen.findByRole('button', { name: 'Schule Süd auswählen' }))
+        await fireEvent.click(await screen.findByRole('button', { name: /Nachhilfe/ }))
+        await waitFor(() => expect(router.currentRoute.value.path).toBe('/homepage/nachhilfe'))
+        expect(router.currentRoute.value.query.school).toBe('Süd')
+    })
+
     it.each([
         [3, '2027'],
         [100, '2028'],

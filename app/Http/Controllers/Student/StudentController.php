@@ -8,6 +8,7 @@ use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Teaching\UserResource;
 use App\Models\Import116;
+use App\Models\PeerTutoringSetting;
 use App\Models\SchoolTool;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
@@ -211,9 +212,14 @@ class StudentController extends Controller
     {
         $user = $parentAccess->currentStudent();
         if ($user) {
+            $parent = $parentAccess->isParentViewer();
+            $canUseBoard = ! $parent && $user->is_active && $user->school_id
+                && PeerTutoringSetting::availableFor($user->school_id);
+
             return response()->json([
                 'user' => new UserResource($user),
-                'viewer_type' => $parentAccess->isParentViewer() ? 'parent' : 'student',
+                'viewer_type' => $parent ? 'parent' : 'student',
+                'peer_tutoring_school' => $canUseBoard ? $user->selectedSchool?->short_name : null,
             ], 200);
         }
 

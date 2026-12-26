@@ -37,6 +37,7 @@ use App\Http\Controllers\Admin\NumberSystemGameController;
 use App\Http\Controllers\Admin\NumberSystemLocalProbeController;
 use App\Http\Controllers\Admin\OvhStorageExplorerController;
 use App\Http\Controllers\Admin\OvhStorageTestController;
+use App\Http\Controllers\Admin\PeerTutoringAdminController;
 use App\Http\Controllers\Admin\PersonalAuthenticatorController;
 use App\Http\Controllers\Admin\RegisterDateBookingController;
 use App\Http\Controllers\Admin\RegisterDateController;
@@ -135,6 +136,7 @@ use App\Http\Controllers\Admin\UserHopperAccountController;
 use App\Http\Controllers\Admin\UserWithRoleController;
 use App\Http\Controllers\Homepage\HomepageController;
 use App\Http\Controllers\Homepage\NoteController;
+use App\Http\Controllers\Homepage\PeerTutoringController;
 use App\Http\Controllers\Homepage\RegisterController;
 use App\Http\Controllers\Homepage\RestaurantBookingController;
 use App\Http\Controllers\Homepage\StudentsTimetablesStudentController;
@@ -211,6 +213,37 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     });
 
     Route::post('/homepage/logout', [HomepageController::class, 'logout']);
+
+    Route::prefix('nachhilfe/{school}')->middleware([StartSession::class, 'students-timetables-impersonation'])
+        ->controller(PeerTutoringController::class)->group(function (): void {
+            Route::get('/', 'index');
+            Route::middleware('auth:sanctum')->group(function (): void {
+                Route::get('requests/{contact}/messages', 'messages')->whereNumber('contact');
+                Route::post('requests/{contact}/messages', 'send')->whereNumber('contact')->middleware('throttle:60,1,peer-chat');
+                Route::middleware('throttle:20,1,peer-actions')->group(function (): void {
+                    Route::put('design', 'design');
+                    Route::post('offers', 'store');
+                    Route::patch('offers/{offer}', 'update')->whereNumber('offer');
+                    Route::delete('offers/{offer}', 'destroy')->whereNumber('offer');
+                    Route::post('offers/{offer}/requests', 'contact')->whereNumber('offer');
+                    Route::post('offers/{offer}/reports', 'report')->whereNumber('offer');
+                    Route::patch('requests/{contact}', 'decide')->whereNumber('contact');
+                    Route::put('requests/{contact}/confirmation', 'confirm')->whereNumber('contact');
+                    Route::post('requests/{contact}/review', 'review')->whereNumber('contact');
+                });
+            });
+        });
+
+    Route::prefix('admin/nachhilfe')->middleware([StartSession::class, 'auth:sanctum', 'can:use-tutoring-dashboard'])
+        ->controller(PeerTutoringAdminController::class)->group(function (): void {
+            Route::get('/', 'index');
+            Route::middleware('throttle:30,1,peer-admin')->group(function (): void {
+                Route::patch('settings', 'settings');
+                Route::put('guardians/{guardianId}', 'guardian')->whereNumber('guardianId');
+                Route::patch('offers/{offer}', 'moderate')->whereNumber('offer');
+                Route::patch('reports/{report}', 'resolve')->whereNumber('report');
+            });
+        });
 
     /***** STUDENT ROUTES *****/
     Route::middleware([StartSession::class, 'students-timetables-impersonation'])->group(function () {

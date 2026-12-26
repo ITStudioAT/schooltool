@@ -581,6 +581,16 @@ export default {
                     badge: this.teachingBadge,
                 },
                 {
+                    key: 'Nachhilfe',
+                    legacyClass: 'card-lernportal',
+                    title: 'Nachhilfe',
+                    description: 'Finde Hilfe für dein Fach oder biete selbst Nachhilfe an.',
+                    icon: 'mdi-account-heart-outline',
+                    visible: this.config?.peer_tutoring_enabled === true,
+                    disabled: false,
+                    badge: null,
+                },
+                {
                     key: 'StudentsTimetables',
                     legacyClass: 'card-students-timetables',
                     title: 'SEPP',
@@ -676,6 +686,13 @@ export default {
             const school = this.selected_login_school
             if (!school) return
 
+            if (tool === 'Nachhilfe') {
+                if (this.config?.peer_tutoring_enabled === true) {
+                    this.$router.push(this.publicToolRoute(tool, school))
+                }
+                return
+            }
+
             const status = this.toolStatuses?.[tool] || 'missing'
             const moduleStatus = {
                 Anmeldetool: this.registerModuleStatus,
@@ -718,6 +735,7 @@ export default {
 
         publicToolRoute(tool, school) {
             const toolRoutes = {
+                Nachhilfe: '/homepage/nachhilfe',
                 Anmeldetool: '/homepage/register',
                 Lehrertool: '/homepage/student',
                 StudentsTimetables: '/homepage/students-timetables',
@@ -730,7 +748,7 @@ export default {
                 path,
                 query: {
                     school: school.short_name,
-                    ...(tool === 'Lehrertool' ? this.userPreviewQuery : {}),
+                    ...(['Lehrertool', 'Nachhilfe'].includes(tool) ? this.userPreviewQuery : {}),
                 },
             }
         },

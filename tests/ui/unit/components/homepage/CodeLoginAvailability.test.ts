@@ -8,6 +8,22 @@ import StudentNavigationDrawer from '@/pages/homepage/student/components/Student
 import { studentLoginReturn } from '@/pages/homepage/student/studentTasksNavigation'
 
 describe('code login availability guards', () => {
+    it('returns to the selected tutoring board and refuses arbitrary return destinations', () => {
+        expect(studentLoginReturn({ next: 'nachhilfe', school: 'Süd', layout: '2027', token: 'discard' })).toEqual({
+            path: '/homepage/nachhilfe', query: { school: 'Süd', layout: '2027' },
+        })
+        expect(studentLoginReturn({ next: '//outside.example', school: 'Süd' })).toBe('/student/overview')
+        expect(studentLoginReturn({ next: 'nachhilfe', school: ['A', 'B'] })).toBe('/student/overview')
+        for (const offer of ['new', '15']) {
+            expect(studentLoginReturn({ next: 'nachhilfe', school: 'ABC', offer })).toEqual({
+                path: '/homepage/nachhilfe', query: { school: 'ABC', offer },
+            })
+        }
+        expect(studentLoginReturn({ next: 'nachhilfe', school: 'ABC', offer: '//outside.example' })).toEqual({
+            path: '/homepage/nachhilfe', query: { school: 'ABC' },
+        })
+    })
+
     it('returns to the task selection after login without carrying the former test link', () => {
         expect(studentLoginReturn({ panel: 'tasks', course: '22', access: 'former-test' })).toBe('/student/overview?panel=tasks&course=22')
         expect(studentLoginReturn({ panel: 'tasks', course: '//outside.example' })).toBe('/student/overview?panel=tasks')

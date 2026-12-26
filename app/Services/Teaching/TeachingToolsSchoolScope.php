@@ -98,15 +98,43 @@ class TeachingToolsSchoolScope
             throw ValidationException::withMessages(['school_ids' => 'Für diese Schule ist kein bestätigtes Hopp-Konto mit Zugriff auf das Lehrertool verfügbar.']);
         }
 
-        // Verify the active account with the same session checks as the admin middleware.
-        // The target is verified by the durable Hopp link.
         if ($accounts->contains(fn (User $account): bool => $account->needsAuthenticatorSession())
-            && ! $security->authorizePrivilegedSession($request->session(), $active)
-            && ! $security->authorizeAdminPasswordSession($request->session(), $active)) {
+            && ! $this->hasActiveTimetableProof($request, $active, $security)) {
             throw new HttpResponseException(response()->json(['code' => 'linked_timetable_confirmation_required'], 403));
         }
 
         return $accounts;
+    }
+
+    /** @return array{Collection<int, User>, list<string>} */
+    public function calendarTimetableAccounts(Request $request, User $active, HopperAuthentication $authentication, ImpersonationSession $security): array
+    {
+        $request->validate(['school_ids' => ['prohibited']]);
+        if (! $authentication->isAuthorizedBrowser($request, $active)) {
+            return [collect([$active]), []];
+        }
+
+        $linked = $this->teachingAccounts($this->hopper->verifiedLinkedAccounts($active));
+        if ($linked->isEmpty()) {
+            return [collect([$active]), []];
+        }
+
+        $hasActiveProof = $this->hasActiveTimetableProof($request, $active, $security);
+        [$allowed, $awaiting] = $linked->partition(fn (User $account): bool => ! $account->needsAuthenticatorSession() || $hasActiveProof);
+
+        return [
+            $allowed->prepend($active)->values(),
+            $awaiting->unique('school_id')
+                ->map(fn (User $account): string => $account->selectedSchool->long_name ?: $account->selectedSchool->short_name)
+                ->values()
+                ->all(),
+        ];
+    }
+
+    private function hasActiveTimetableProof(Request $request, User $active, ImpersonationSession $security): bool
+    {
+        return $security->authorizePrivilegedSession($request->session(), $active)
+            || $security->authorizeAdminPasswordSession($request->session(), $active);
     }
 
     public function owner(User $active, int $schoolId, int $ownerId): User
@@ -138,17 +166,6 @@ class TeachingToolsSchoolScope
     {
         return $this->teachingAccounts($this->hopper->switchableAccountUsers($active, request()))
             ->prepend($active)->unique('id')->values();
-    }
-
-    /** @param Collection<int, User> $allowed */
-    public function schoolsAwaitingConfirmation(User $active, Collection $allowed): array
-    {
-        return $this->teachingAccounts($this->hopper->verifiedLinkedAccounts($active))
-            ->whereNotIn('id', $allowed->pluck('id'))
-            ->unique('school_id')
-            ->map(fn (User $account): string => $account->selectedSchool->long_name ?: $account->selectedSchool->short_name)
-            ->values()
-            ->all();
     }
 
     /** @param Collection<int, User> $accounts */

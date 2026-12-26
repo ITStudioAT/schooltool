@@ -51,7 +51,7 @@ class HopperAuthentication
             && $this->proofWithin($session, $target, self::PROTECTED_SWITCH_SECONDS) !== null;
     }
 
-    private function isAuthorizedBrowser(Request $request, User $source): bool
+    public function isAuthorizedBrowser(Request $request, User $source): bool
     {
         return $request->hasSession() && ! $request->bearerToken()
             && Auth::guard('web')->id() === $source->getKey()

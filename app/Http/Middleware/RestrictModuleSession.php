@@ -52,6 +52,7 @@ class RestrictModuleSession
                 'api/homepage/students-timetables/*',
             ],
             self::TEACHING => [
+                'homepage/nachhilfe', 'api/nachhilfe/*',
                 'student', 'student/*', 'api/homepage/student/*', 'api/homepage/notes', 'api/homepage/notes/*',
                 'api/number-systems/*', 'api/multiple-choice/*', 'multiple-choice', 'multiple-choice/*',
             ],

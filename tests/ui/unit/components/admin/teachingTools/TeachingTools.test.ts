@@ -1992,10 +1992,13 @@ describe('Teaching tools navigation', () => {
         ])
         expect(topics.find('[aria-pressed="true"]').exists()).toBe(false)
         await topicButtons[0].trigger('click')
+        await flushPromises()
         expect(topics.findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Tabellenentwurf inkl. Datentypen'])
         await topicButtons[2].trigger('click')
+        await flushPromises()
         expect(topics.findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Relationen'])
         await topicButtons[2].trigger('click')
+        await flushPromises()
         expect(topics.find('[aria-pressed="true"]').exists()).toBe(false)
         expect(workspace.findAll('p, nav, table, h2, a, [role="status"]')).toHaveLength(0)
         expect(wrapper.find('#database-lab-step, #workshop-title, .explanation-access, [role="dialog"], .explanation-tools button').exists()).toBe(false)
@@ -2038,7 +2041,7 @@ describe('Teaching tools navigation', () => {
     })
 
     it('shows the customers task and closed example schema for table choices in Skill Check', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases/skill-check')
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/databases/skill-check')
         const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
         const topicButton = (label: string) => workspace.get('[aria-label="Themen für den Skill Check"]')
             .findAll('button').find(button => button.text() === label)!
@@ -2047,9 +2050,10 @@ describe('Teaching tools navigation', () => {
 
         expect(workspace.find('[aria-label="Tabellen für den Tabellenentwurf"]').exists()).toBe(false)
         await topicButton('Tabellenentwurf inkl. Datentypen').trigger('click')
+        await flushPromises()
 
         expect(tables().findAll('button').map(button => button.text())).toEqual([
-            'Kunden', 'Artikel', 'Speisen', 'Nachrichten',
+            'Kunden', 'Artikel', 'Speisen', 'Beschwerden',
         ])
         expect(tables().findAll('button').every(button => button.attributes('aria-pressed') !== undefined)).toBe(true)
         expect(tables().findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Kunden'])
@@ -2084,21 +2088,171 @@ describe('Teaching tools navigation', () => {
         expect(rows[1]).toEqual(['kundennummer', 'VARCHAR(10)', 'In Kundennummern können auch Buchstaben verwendet werden.'])
         expect(rows.find(row => row[0] === 'plz')![2]).toContain('führende Nullen')
 
-        for (const label of ['Artikel', 'Speisen', 'Nachrichten']) {
+        for (const label of ['Speisen', 'Beschwerden']) {
             await tableButton(label).trigger('click')
+            await flushPromises()
             expect(tables().findAll('[aria-pressed="true"]').map(button => button.text())).toEqual([label])
             expect(workspace.find('section[aria-labelledby="skill-check-customers-title"]').exists()).toBe(false)
             expect(workspace.text()).not.toContain('Bekleidungsgeschäft')
         }
 
         await tableButton('Kunden').trigger('click')
+        await flushPromises()
         expect(workspace.text()).toContain('Bekleidungsgeschäft')
 
         await tableButton('Speisen').trigger('click')
+        await flushPromises()
         await topicButton('Relationen').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query).toMatchObject({ topic: 'relationen', table: 'speisen' })
         expect(workspace.find('[aria-label="Tabellen für den Tabellenentwurf"]').exists()).toBe(false)
         await topicButton('Tabellenentwurf inkl. Datentypen').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query).toMatchObject({ topic: 'tabellenentwurf', table: 'speisen' })
         expect(tables().get('[aria-pressed="true"]').text()).toBe('Speisen')
+    })
+
+    it('Skill Check shows the Artikel task with a closed schema that resets when switching exercises', async () => {
+        const skillCheckPath = '/admin/teaching-tools/explanations/databases/skill-check'
+        const { wrapper } = await renderTools(`${skillCheckPath}?topic=tabellenentwurf&table=artikel`)
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+        const articles = () => workspace.find('section[aria-labelledby="skill-check-articles-title"]')
+        const customers = () => workspace.find('section[aria-labelledby="skill-check-customers-title"]')
+        const tableButton = (label: string) => workspace.get('[aria-label="Tabellen für den Tabellenentwurf"]')
+            .findAll('button').find(button => button.text() === label)!
+
+        expect(articles().exists()).toBe(true)
+        expect(customers().exists()).toBe(false)
+        expect(articles().get('h2').text()).toBe('Artikel')
+        expect(articles().text()).toContain('mindestens 15 sinnvolle Datenfelder')
+
+        const disclosure = articles().get('details')
+        expect(disclosure.element.open).toBe(false)
+        expect(disclosure.get('summary').text()).toBe('Mögliche Lösung - Schema')
+        await disclosure.get('summary').trigger('click')
+        expect(disclosure.element.open).toBe(true)
+
+        const schemaTable = disclosure.get('table')
+        expect(schemaTable.get('thead').findAll('th').map(header => header.text()))
+            .toEqual(['Feld', 'MySQL-Datentyp', 'Zweck'])
+        const rows = schemaTable.get('tbody').findAll('tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(rows.length).toBeGreaterThanOrEqual(15)
+        expect(rows.every(([, , purpose]) => purpose.length > 0)).toBe(true)
+        expect(rows.map(([field, type]) => [field, type])).toEqual(expect.arrayContaining([
+            ['artikelnummer', 'VARCHAR(10)'],
+            ['verkaufspreis', 'DECIMAL(8,2)'],
+            ['lagerbestand', 'DECIMAL(8,2)'],
+            ['mindestbestand', 'DECIMAL(8,2)'],
+            ['im_sortiment_seit', 'DATE'],
+            ['aktiv', 'BOOLEAN'],
+        ]))
+
+        await tableButton('Kunden').trigger('click')
+        await flushPromises()
+        expect(articles().exists()).toBe(false)
+        expect(customers().get('details').element.open).toBe(false)
+
+        await tableButton('Artikel').trigger('click')
+        await flushPromises()
+        expect(customers().exists()).toBe(false)
+        expect(articles().get('details').element.open).toBe(false)
+    })
+
+    it('Skill Check shows the Speisen schema and restores the exercise on browser back', async () => {
+        const skillCheckPath = '/admin/teaching-tools/explanations/databases/skill-check'
+        const initialUrl = `${skillCheckPath}?topic=tabellenentwurf&table=speisen&quelle=kurs#pruefung`
+        const { wrapper, router } = await renderTools(initialUrl)
+        const workspace = () => wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+        const dishes = () => workspace().find('section[aria-labelledby="skill-check-dishes-title"]')
+        const topics = () => workspace().get('[aria-label="Themen für den Skill Check"]')
+        const tables = () => workspace().get('[aria-label="Tabellen für den Tabellenentwurf"]')
+        const pressedTopics = () => topics().findAll('[aria-pressed="true"]').map(button => button.text())
+        const pressedTables = () => tables().findAll('[aria-pressed="true"]').map(button => button.text())
+
+        expect(router.currentRoute.value.query).toEqual({ topic: 'tabellenentwurf', table: 'speisen', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#pruefung')
+        expect(pressedTopics()).toEqual(['Tabellenentwurf inkl. Datentypen'])
+        expect(pressedTables()).toEqual(['Speisen'])
+        expect(workspace().find('section[aria-labelledby="skill-check-customers-title"]').exists()).toBe(false)
+        expect(dishes().text()).toContain('Sie besitzen ein Restaurant')
+        expect(dishes().text()).toContain('mindestens 15 sinnvolle Datenfelder')
+        const disclosure = dishes().get('details')
+        expect(disclosure.element.open).toBe(false)
+        await disclosure.get('summary').trigger('click')
+        expect(disclosure.element.open).toBe(true)
+        const rows = disclosure.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(rows.length).toBeGreaterThanOrEqual(15)
+        expect(rows.every(([, , purpose]) => purpose.length > 0)).toBe(true)
+        expect(rows.map(([field, type]) => [field, type])).toEqual(expect.arrayContaining([
+            ['speisennummer', 'VARCHAR(10)'],
+            ['zubereitungszeit_minuten', 'SMALLINT UNSIGNED'],
+            ['verkaufspreis', 'DECIMAL(8,2)'],
+            ['auf_der_karte_seit', 'DATE'],
+            ['vegetarisch', 'BOOLEAN'],
+        ]))
+
+        await tables().findAll('button').find(button => button.text() === 'Artikel')!.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query).toEqual({ topic: 'tabellenentwurf', table: 'artikel', quelle: 'kurs' })
+        expect(router.currentRoute.value.hash).toBe('#pruefung')
+        expect(pressedTables()).toEqual(['Artikel'])
+        expect(pressedTopics()).toEqual(['Tabellenentwurf inkl. Datentypen'])
+        expect(dishes().exists()).toBe(false)
+
+        router.back()
+        await flushPromises()
+        await vi.waitFor(() => expect(pressedTables()).toEqual(['Speisen']))
+        expect(router.currentRoute.value.fullPath).toBe(initialUrl)
+        expect(dishes().get('details').element.open).toBe(false)
+    })
+
+    it.each(['beschwerden', 'nachrichten'])('Skill Check shows the hotline exercise and schema for %s links', async table => {
+        const path = '/admin/teaching-tools/explanations/databases/skill-check'
+        const { wrapper } = await renderTools(`${path}?topic=tabellenentwurf&table=${table}`)
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+        expect(workspace.get('[aria-label="Tabellen für den Tabellenentwurf"] [aria-pressed="true"]').text())
+            .toBe('Beschwerden')
+        const exercise = workspace.get('section[aria-labelledby="skill-check-complaints-title"]')
+        expect(exercise.text()).toContain('Kundenhotline')
+        expect(exercise.text()).toContain('mindestens 15 sinnvolle Datenfelder')
+
+        const disclosure = exercise.get('details')
+        expect(disclosure.element.open).toBe(false)
+        await disclosure.get('summary').trigger('click')
+        expect(disclosure.element.open).toBe(true)
+        const rows = disclosure.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
+        expect(rows.length).toBeGreaterThanOrEqual(15)
+        expect(rows.every(([, , purpose]) => purpose.length > 0)).toBe(true)
+        expect(rows.map(([field, type]) => [field, type])).toEqual(expect.arrayContaining([
+            ['rueckrufnummer', 'VARCHAR(30)'],
+            ['prioritaet', 'TINYINT UNSIGNED'],
+            ['gewuenschte_erstattung', 'DECIMAL(8,2)'],
+            ['rueckmeldung_bis', 'DATE'],
+            ['rueckruf_erbeten', 'BOOLEAN'],
+        ]))
+    })
+
+    it('Skill Check keeps an unknown topic query inactive without redirecting', async () => {
+        const url = '/admin/teaching-tools/explanations/databases/skill-check?topic=unbekannt&table=speisen&quelle=kurs#pruefung'
+        const { wrapper, router } = await renderTools(url)
+        await flushPromises()
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+
+        expect(router.currentRoute.value.fullPath).toBe(url)
+        expect(workspace.get('[aria-label="Themen für den Skill Check"]').find('[aria-pressed="true"]').exists()).toBe(false)
+        expect(workspace.find('[aria-label="Tabellen für den Tabellenentwurf"]').exists()).toBe(false)
+    })
+
+    it('Skill Check falls back to Kunden for an invalid table query with table design selected', async () => {
+        const { wrapper, router } = await renderTools(
+            '/admin/teaching-tools/explanations/databases/skill-check?topic=tabellenentwurf&table=unbekannt',
+        )
+        const workspace = wrapper.get('article[aria-labelledby="database-skill-check-title"]')
+
+        expect(router.currentRoute.value.query.topic).toBe('tabellenentwurf')
+        expect(workspace.get('[aria-label="Tabellen für den Tabellenentwurf"]')
+            .findAll('[aria-pressed="true"]').map(button => button.text())).toEqual(['Kunden'])
+        expect(workspace.get('section[aria-labelledby="skill-check-customers-title"] h2').text()).toBe('Kunden')
     })
 
     it.each([false, true])('previews the database lab in student mode and restores the teaching lesson (V4 = %s)', async (v4) => {

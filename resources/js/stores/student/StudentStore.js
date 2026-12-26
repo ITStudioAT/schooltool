@@ -12,6 +12,7 @@ export const useStudentStore = defineStore('StudentStudentStore', {
             data: {},
             user: null,
             viewer_type: null,
+            peerTutoringSchool: null,
         }
     },
 
@@ -152,10 +153,12 @@ export const useStudentStore = defineStore('StudentStudentStore', {
         },
 
         async getCurrentUser() {
+            this.peerTutoringSchool = null
             try {
                 const response = await axios.get('/api/homepage/student/user')
                 this.user = response.data?.user ?? null
                 this.viewer_type = response.data?.viewer_type ?? null
+                this.peerTutoringSchool = this.viewer_type === 'student' ? response.data?.peer_tutoring_school ?? null : null
                 return this.user !== null
             } catch (error) {
                 this.user = null
@@ -167,6 +170,7 @@ export const useStudentStore = defineStore('StudentStudentStore', {
         async logout() {
             try {
                 await axios.post('/api/homepage/logout')
+                this.peerTutoringSchool = null
                 this.user = null
                 this.data = {}
                 this.viewer_type = null

@@ -37,12 +37,15 @@ class PersonalTimetableController extends Controller
             'from' => [Rule::requiredIf(! $schoolyearRange), Rule::prohibitedIf($schoolyearRange), 'date_format:Y-m-d'],
             'until' => [Rule::requiredIf(! $schoolyearRange), Rule::prohibitedIf($schoolyearRange), 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
-        $accounts = $schoolyearRange
-            ? $scope->linkedTimetableAccounts($request, $request->user(), $authentication, $security)
-            : $scope->selected($request, $request->user());
-        $missingConfirmations = $request->input('school_scope') === 'all'
-            ? $scope->schoolsAwaitingConfirmation($request->user(), $accounts)
-            : [];
+        $active = $request->user();
+        $missingConfirmations = [];
+        if ($schoolyearRange) {
+            $accounts = $scope->linkedTimetableAccounts($request, $active, $authentication, $security);
+        } elseif ($request->input('school_scope') === 'all') {
+            [$accounts, $missingConfirmations] = $scope->calendarTimetableAccounts($request, $active, $authentication, $security);
+        } else {
+            $accounts = $scope->selected($request, $active);
+        }
         $appointmentsAvailable = ($schoolyearOverview || ! $schoolyearRange) && Schema::hasTable('teaching_personal_appointments');
 
         return response()->json(['data' => $accounts->map(function (User $account) use ($filters, $schoolyearOverview, $schoolyearRange, $schoolHours, $holidays, $appointmentsAvailable): array {

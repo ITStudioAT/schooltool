@@ -35,6 +35,12 @@
                 <v-list-item-subtitle>Klassenrunde und gespeicherte Abenteuer</v-list-item-subtitle>
             </v-list-item>
 
+            <v-list-item v-if="viewer_type === 'student' && peerTutoringSchool" prepend-icon="mdi-account-heart-outline"
+                :to="{ path: '/homepage/nachhilfe', query: { school: peerTutoringSchool } }" @click="drawerModel = false">
+                <v-list-item-title>Nachhilfe</v-list-item-title>
+                <v-list-item-subtitle>Angebote, Anfragen und Chats</v-list-item-subtitle>
+            </v-list-item>
+
             <v-list-item data-testid="student-drawer-change-child" v-if="viewer_type === 'parent'" prepend-icon="mdi-account-switch" @click="handleParentStudentChange">
                 <v-list-item-title>Kind wechseln</v-list-item-title>
                 <v-list-item-subtitle>Unterrichtsbereich eines anderen Kindes öffnen</v-list-item-subtitle>
@@ -106,7 +112,7 @@ export default {
     },
 
     computed: {
-        ...mapWritableState(useStudentStore, ['user', 'viewer_type']),
+        ...mapWritableState(useStudentStore, ['user', 'viewer_type', 'peerTutoringSchool']),
 
         drawerModel: {
             get() {
