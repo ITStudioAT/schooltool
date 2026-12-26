@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.59.2
+
+- Aktualisiert die PHP-Bibliotheken `amphp/http-client` und `nesbot/carbon`, um bekannte Sicherheitsprobleme zu beheben. Dieser Patch enthält auch die Änderungen aus 3.59.1.
+
 ## 3.59.1
 
 - Schulen können eine Nachhilfe-Börse aktivieren und dafür Betreuungspersonen festlegen. Schülerinnen und Schüler können Angebote einstellen, Kontakt anfragen und nach Annahme privat schreiben.
