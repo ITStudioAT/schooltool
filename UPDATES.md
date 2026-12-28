@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.3
+
+- Aktualisiert `nette/utils` auf die Sicherheitsversion 4.1.7. Enthält auch die Stundenplan- und Curriculum-Änderungen aus 3.60.2.
+
 ## 3.60.2
 
 - Ferientage der aktuellen Schule bleiben im Stundenplan grün, auch wenn eine Zweitschule eingeblendet ist. Das Stundenraster der aktuellen Schule bleibt erhalten und wird bei Bedarf um frühere oder spätere Termine ergänzt.
