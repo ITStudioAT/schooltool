@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.59.7
+
+- Aktualisiert die PHP-Bibliothek `fruitcake/laravel-debugbar` auf die Sicherheitsversion 4.4.6. Dieser Patch enthält auch die Änderungen aus 3.59.6.
+
 ## 3.59.6
 
 - Unter "Berechnung neu" lassen sich Teilnoten gruppieren und auf beiden Ebenen gewichten: innerhalb der Gruppe und für die Gesamtnote.
