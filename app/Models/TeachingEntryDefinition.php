@@ -503,11 +503,17 @@ class TeachingEntryDefinition extends Model
                 ->whereColumn('teaching_courses.user_id', 'teaching_entry_definitions.user_id')
                 ->where('teaching_entry_definitions.category', 'Benotung')
                 ->where(fn (Builder $query): Builder => $query
-                    ->whereHas('teachingCourseStudentEntries', fn (Builder $query): Builder => $query
-                        ->whereColumn('teaching_course_student_entries.type', 'teaching_entry_definitions.short_name'))
-                    ->orWhereHas('teachingCourseWorks', fn (Builder $query): Builder => $query
-                        ->whereColumn('teaching_course_works.type', 'teaching_entry_definitions.short_name'))),
+                    ->whereHas('teachingCourseStudentEntries', fn (Builder $query): Builder => self::matchesAssessment($query, 'teaching_course_student_entries'))
+                    ->orWhereHas('teachingCourseWorks', fn (Builder $query): Builder => self::matchesAssessment($query, 'teaching_course_works'))),
         ]);
+    }
+
+    private static function matchesAssessment(Builder $query, string $table): Builder
+    {
+        return $query->where(fn (Builder $query): Builder => $query
+            ->whereColumn("$table.teaching_entry_definition_id", 'teaching_entry_definitions.id')
+            ->orWhere(fn (Builder $query): Builder => $query->whereNull("$table.teaching_entry_definition_id")
+                ->whereColumn("$table.type", 'teaching_entry_definitions.short_name')));
     }
 
     public function isInUse(): bool

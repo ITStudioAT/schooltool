@@ -32,7 +32,36 @@ class TeachingStudentPerformancePdfService
                 .'_leistungen.pdf'
             : Str::slug($course->title !== '' ? $course->title : 'kurs', '_').'_alle_leistungen.pdf';
 
-        return Pdf::view('pdfs.teachingStudentPerformances', ['reports' => $reports])
+        return $this->performancePdf(['reports' => $reports], $filename);
+    }
+
+    /**
+     * @param  Collection<int, TeachingCourse>  $courses
+     */
+    public function downloadCourses(Collection $courses, bool $worksVisible): Responsable
+    {
+        $courseSections = $courses
+            ->map(fn (TeachingCourse $course): array => [
+                'reports' => $this->reportsForCourse($course, worksVisible: $worksVisible),
+                'title' => trim((string) $course->title),
+            ])
+            ->values()
+            ->all();
+
+        $firstCourse = $courses->first();
+
+        return $this->performancePdf([
+            'courseSections' => $courseSections,
+            'schoolName' => $firstCourse?->school?->long_name ?: $firstCourse?->school?->short_name,
+            'schoolyearName' => $firstCourse?->schoolyear?->name,
+            'generatedAt' => now()->format('d.m.Y H:i'),
+        ], 'alle_kurse_leistungen.pdf');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function performancePdf(array $data, string $filename): Responsable
+    {
+        return Pdf::view('pdfs.teachingStudentPerformances', $data)
             ->format(Format::A4)
             ->name($filename)
             ->download($filename);
@@ -136,6 +165,10 @@ class TeachingStudentPerformancePdfService
                 }
 
                 $typeParts = array_filter([$type, $workName, $workKind]);
+                $description = $entry->descriptionForPrint($detailed);
+                if (! $detailed && $entry->source === 'course_work' && mb_strlen(Str::squish($description)) > 120) {
+                    $description = 'Ausführliche Rückmeldung im Einzeldruck.';
+                }
 
                 return [
                     'date' => $entry->date?->format('d.m.'),
@@ -144,7 +177,7 @@ class TeachingStudentPerformancePdfService
                     'type_label' => implode(' - ', $typeParts),
                     'work_title' => trim((string) ($work?->title ?? '')),
                     'grade' => trim((string) ($entry->grade ?? '')),
-                    'description' => $entry->descriptionForPrint($detailed),
+                    'description' => $description,
                 ];
             })
             ->groupBy('semester')

@@ -1811,7 +1811,7 @@ class CourseWorkController extends Controller
 
                 $locked->update(['type' => $data['type'], 'maximum_plus' => $maximum]);
                 $locked->teachingCourseStudentEntries()->where('source', TeachingCourseWorkEntrySyncService::SOURCE_COURSE_WORK)
-                    ->update(['type' => $locked->type]);
+                    ->update(['type' => $locked->type, 'teaching_entry_definition_id' => $locked->teaching_entry_definition_id]);
 
                 return $locked;
             }

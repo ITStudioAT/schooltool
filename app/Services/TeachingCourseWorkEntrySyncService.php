@@ -68,9 +68,12 @@ class TeachingCourseWorkEntrySyncService
                 continue;
             }
             $identity = array_intersect_key($row, array_flip(['teaching_course_work_id', 'user_id', 'source']));
-            TeachingCourseStudentEntry::query()->updateOrCreate($identity, array_diff_key($row, $identity, [
-                'created_at' => true, 'updated_at' => true,
+            $entry = TeachingCourseStudentEntry::query()->firstOrNew($identity);
+            $entry->fill(array_diff_key($row, $identity, [
+                'created_at' => true, 'updated_at' => true, 'teaching_entry_definition_id' => true,
             ]));
+            $entry->teaching_entry_definition_id = $work->teaching_entry_definition_id;
+            $entry->save();
         }
         $this->syncGroupStudentIndex($work);
     }
@@ -564,6 +567,7 @@ class TeachingCourseWorkEntrySyncService
                 'date' => $entryDate,
                 'description' => $description,
                 'type' => $this->toNullableString($work->type),
+                'teaching_entry_definition_id' => $work->teaching_entry_definition_id,
                 'grade' => $grade,
                 'status' => null,
                 'source' => self::SOURCE_COURSE_WORK,
@@ -720,6 +724,7 @@ class TeachingCourseWorkEntrySyncService
                     'date' => $entryDate,
                     'description' => $description,
                     'type' => $this->toNullableString($work->type),
+                    'teaching_entry_definition_id' => $work->teaching_entry_definition_id,
                     'grade' => $grade,
                     'status' => null,
                     'source' => self::SOURCE_COURSE_WORK,

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Teaching\TeachingEntryDefinitionBinding;
 use App\Services\TeachingCourseService;
 use App\Support\SafeHtml;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -56,6 +57,12 @@ class TeachingCourse extends Model
 
     protected static function booted(): void
     {
+        static::updated(function (self $course): void {
+            if ($course->wasChanged(['teaching_entry_area_id', 'school_id', 'schoolyear_id', 'user_id'])) {
+                TeachingEntryDefinitionBinding::rebindCourse((int) $course->id);
+            }
+        });
+
         static::saved(function (self $course) {
             if ($course->pendingStudentsPayload === null && $course->pendingStudentsDeletedPayload === null) {
                 return;

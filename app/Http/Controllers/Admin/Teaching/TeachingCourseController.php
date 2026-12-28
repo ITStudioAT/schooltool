@@ -26,6 +26,7 @@ use App\Services\TeachingHolidaySyncService;
 use App\Services\TeachingService;
 use App\Services\TeachingStudentPerformancePdfService;
 use Illuminate\Contracts\Support\Responsable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -49,7 +50,7 @@ class TeachingCourseController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $coursesQuery = TeachingCourse::with([
+        $coursesQuery = $this->visibleCoursesQuery($auth_user)->with([
             'user:id,teaching_curricula_enabled',
             'teachingEntryArea:id,name,school_id,schoolyear_id,user_id,semester_count',
             'teachingCourseWorks:id,teaching_course_id,is_group_work,date_for_all_groups,groups',
@@ -88,13 +89,7 @@ class TeachingCourseController extends Controller
                 'teaching_curriculum_id',
                 'teaching_show_student_age',
                 'teaching_show_student_last_login',
-            ])
-            ->where('school_id', $auth_user->school_id)
-            ->where('schoolyear_id', $auth_user->schoolyear_id);
-
-        if ($auth_user->hasRole('teacher') && ! $auth_user->hasAnyRole(['admin', 'teaching_admin'])) {
-            $coursesQuery->where('user_id', $auth_user->id);
-        }
+            ]);
 
         $courses = $coursesQuery
             ->orderBy('title')
@@ -120,6 +115,18 @@ class TeachingCourseController extends Controller
             'entry_areas' => $authEntryAreas,
             'uses_entry_areas_for_grading_schema' => $this->usesEntryAreasForSchoolyear($auth_user->schoolyear_id),
         ]);
+    }
+
+    /** @return EloquentBuilder<TeachingCourse> */
+    private function visibleCoursesQuery(User $user): EloquentBuilder
+    {
+        return TeachingCourse::query()
+            ->where('school_id', $user->school_id)
+            ->where('schoolyear_id', $user->schoolyear_id)
+            ->when(
+                ! $user->hasAnyRole(['admin', 'teaching_admin']),
+                fn (EloquentBuilder $query) => $query->where('user_id', $user->id),
+            );
     }
 
     public function studentPerformancesPdf(
@@ -175,6 +182,21 @@ class TeachingCourseController extends Controller
         }
 
         return $service->downloadCourse($course, $courseStudent, $auth_user->teaching_show_works !== false);
+    }
+
+    public function allCoursePerformancesPdf(TeachingStudentPerformancePdfService $service): Responsable
+    {
+        if (! $authUser = $this->userHasRole(['admin', 'teaching_admin', 'teacher'])) {
+            abort(403, 'Sie haben keine Berechtigung');
+        }
+
+        $courses = $this->visibleCoursesQuery($authUser)
+            ->orderBy('title')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (TeachingCourse $course): bool => Gate::allows('view', $course));
+
+        return $service->downloadCourses($courses, $authUser->teaching_show_works !== false);
     }
 
     public function courseOverviewPdf(

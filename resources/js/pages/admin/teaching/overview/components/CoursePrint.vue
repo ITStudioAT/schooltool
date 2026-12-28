@@ -11,6 +11,7 @@
                     aria-labelledby="course-print-performances" class="mb-3">
                     <v-radio label="Alle Schüler:innen" value="all" />
                     <v-radio label="Eine Schüler:in" value="single" />
+                    <v-radio label="Alle Kurse" value="all-courses" />
                 </v-radio-group>
 
                 <v-select
@@ -22,6 +23,10 @@
                     item-value="value"
                     variant="outlined"
                     class="mb-3" />
+
+                <p v-if="print_scope === 'all-courses'" class="text-body-2 text-medium-emphasis mb-3">
+                    Alle Schüler:innen der Kurse im ausgewählten Schuljahr in einem PDF.
+                </p>
 
                 <div class="course-print-action d-flex" :class="{ 'justify-end': !v4Layout }">
                     <v-btn
@@ -75,6 +80,7 @@ import { teachingSemesterCount } from '@/helpers/teachingSemester'
 import { mapWritableState } from 'pinia'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import { allCoursePerformancesPdf, coursePerformancesPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 
 export default {
     components: { ItsGridBox },
@@ -105,6 +111,10 @@ export default {
 
             if (this.print_scope === 'single') {
                 return !!this.selected_course_student_id
+            }
+
+            if (this.print_scope === 'all-courses') {
+                return true
             }
 
             return this.studentOptions.length > 0
@@ -140,7 +150,7 @@ export default {
             },
         },
         print_scope(value) {
-            if (value === 'all') {
+            if (value !== 'single') {
                 this.selected_course_student_id = null
                 return
             }
@@ -160,19 +170,20 @@ export default {
     },
     methods: {
         performancesPdfUrl() {
+            if (this.print_scope === 'all-courses') {
+                return allCoursePerformancesPdf.url()
+            }
+
             const courseId = this.selected_course?.id
             if (!courseId) {
                 return null
             }
 
-            const params = new URLSearchParams()
-            if (this.print_scope === 'single' && this.selected_course_student_id) {
-                params.set('course_student_id', String(this.selected_course_student_id))
-            }
+            const query = this.print_scope === 'single' && this.selected_course_student_id
+                ? { course_student_id: this.selected_course_student_id }
+                : undefined
 
-            const query = params.toString()
-
-            return `/api/admin/teaching/courses/${courseId}/performances_pdf${query ? `?${query}` : ''}`
+            return coursePerformancesPdf.url(courseId, query ? { query } : undefined)
         },
         downloadPerformancesPdf() {
             const url = this.performancesPdfUrl()

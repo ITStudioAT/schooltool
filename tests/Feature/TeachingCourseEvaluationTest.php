@@ -18,6 +18,7 @@ use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Support\TeachingSignAdjustment;
 use Brick\Math\BigRational;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Spatie\Permission\Models\Role;
 
@@ -2022,4 +2023,125 @@ test('legacy total trace contributors expose effective and configured active par
             ['name' => 'Basisarbeit', 'value_exact' => '5', 'weight_exact' => '20', 'configured_weight_exact' => '2'],
             ['name' => 'Prüfung', 'value_exact' => '4', 'weight_exact' => '10', 'configured_weight_exact' => '1'],
         ]);
+});
+
+test('resolves definition IDs authoritatively in previous and proposed modes without dropping legacy code fallback', function () {
+    $this->part->update(['points_assessment_mode' => 'sum_percent']);
+    $first = evaluationDefinition($this, ['short_name' => 'ST', 'name' => 'Erster Typ', 'properties_mode' => 'points', 'maximum_points' => 10]);
+    $second = evaluationDefinition($this, ['short_name' => 'SN', 'name' => 'Zweiter Typ', 'properties_mode' => 'points', 'maximum_points' => 10]);
+    $other = evaluationDefinition($this, ['short_name' => 'SO', 'name' => 'Sonstiger Typ', 'properties_mode' => 'points', 'maximum_points' => 10]);
+    $outOfScope = evaluationDefinition($this, [
+        'short_name' => 'VR', 'category' => 'Verhalten', 'properties_mode' => 'points', 'maximum_points' => 10,
+    ]);
+    $foreignArea = TeachingEntryArea::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id,
+    ]);
+    $foreignAreaDefinition = evaluationDefinition($this, [
+        'short_name' => 'FA', 'teaching_entry_area_id' => $foreignArea->id, 'properties_mode' => 'points', 'maximum_points' => 10,
+    ]);
+
+    $linkDefinition = function (TeachingCourseStudentEntry $entry, ?int $definitionId): TeachingCourseStudentEntry {
+        $entry->forceFill(['teaching_entry_definition_id' => $definitionId])->save();
+
+        return $entry;
+    };
+
+    // Stale code "ST" belongs to $first, but explicit IDs route the first entry to $second.
+    $secondEntry = $linkDefinition(evaluationEntry($this, $first, '8'), $second->id);
+    $firstEntry = $linkDefinition(evaluationEntry($this, $other, '2'), $first->id);
+    $legacyEntry = $linkDefinition(evaluationEntry($this, $other, '5'), null);
+    $unscopedIdEntry = $linkDefinition(evaluationEntry($this, $other, '9'), $outOfScope->id);
+    $orphanIdEntry = $linkDefinition(evaluationEntry($this, $first, '9'), $foreignAreaDefinition->id);
+
+    $service = app(TeachingCourseEvaluationService::class);
+    $legacyReport = $service->report($this->course->fresh(), 1);
+    $legacy = $legacyReport['students'][0]['semesters'][0];
+    $types = collect($legacy['parts'])->flatMap(fn (array $part): array => $part['types'])->keyBy('id');
+
+    expect(array_column($types[$first->id]['entries'], 'id'))->toBe([$firstEntry->id])
+        ->and($types[$first->id]['trace']['sum_exact'])->toBe('2')
+        ->and(array_column($types[$second->id]['entries'], 'id'))->toBe([$secondEntry->id])
+        ->and($types[$second->id]['trace']['sum_exact'])->toBe('8')
+        ->and(array_column($types[$other->id]['entries'], 'id'))->toBe([$legacyEntry->id])
+        ->and($types[$other->id]['trace']['sum_exact'])->toBe('5')
+        ->and($legacy['result'])->toBe(4.0)
+        ->and(collect($legacy['excluded_entries'])->pluck('id')->all())->not->toContain($orphanIdEntry->id, $unscopedIdEntry->id);
+
+    $this->area->update(['partial_note_drafts' => [
+        ['id' => 'draft-second', 'name' => 'Neu', 'mode' => 'at_50', 'entry_definition_ids' => [$second->id]],
+        ['id' => 'draft-other', 'name' => 'Sonst', 'mode' => 'at_50', 'entry_definition_ids' => [$other->id]],
+    ]]);
+    $this->teacher->forceFill(['teaching_grade_columns_by_schoolyear' => ['calculation_mode' => 'proposed']])->save();
+
+    $proposedReport = $service->report($this->course->fresh(), 1, useConfiguredCalculation: true);
+    $proposedTypes = collect($proposedReport['students'][0]['semesters'][0]['parts'])->flatMap(fn (array $part): array => $part['types'])->keyBy('id');
+
+    expect($proposedReport['calculation_mode'])->toBe('proposed')
+        ->and($proposedReport['students'][0]['semesters'][0]['result_exact'])->toBe('3')
+        ->and($proposedReport['students'][0]['semesters'][0]['result'])->toBe(3)
+        ->and(array_column($proposedTypes[$first->id]['entries'], 'id'))->toBe([$firstEntry->id])
+        ->and(array_column($proposedTypes[$second->id]['entries'], 'id'))->toBe([$secondEntry->id])
+        ->and(array_column($proposedTypes[$other->id]['entries'], 'id'))->toBe([$legacyEntry->id])
+        ->and($orphanIdEntry->fresh()->type)->toBe('ST')
+        ->and($orphanIdEntry->fresh()->grade)->toBe('9')
+        ->and((int) $orphanIdEntry->fresh()->teaching_entry_definition_id)->toBe($foreignAreaDefinition->id)
+        ->and($legacyEntry->fresh()->teaching_entry_definition_id)->toBeNull()
+        ->and($unscopedIdEntry->fresh()->type)->toBe('SO')
+        ->and((int) $unscopedIdEntry->fresh()->teaching_entry_definition_id)->toBe($outOfScope->id);
+});
+
+test('simulation omits types and mirrored works by resolved definition ID', function () {
+    $target = evaluationDefinition($this, ['short_name' => 'EX', 'name' => 'Prüfung']);
+    $twin = evaluationDefinition($this, ['short_name' => 'ZP', 'name' => 'Zweite Prüfung']);
+    $other = evaluationDefinition($this, ['short_name' => 'MU', 'name' => 'Mündlich']);
+
+    $linkDefinition = function (TeachingCourseStudentEntry $entry, ?int $definitionId): TeachingCourseStudentEntry {
+        $entry->forceFill(['teaching_entry_definition_id' => $definitionId])->save();
+
+        return $entry;
+    };
+
+    $targetByIdOnly = $linkDefinition(evaluationEntry($this, $other, '5'), $target->id);
+    $targetLegacy = $linkDefinition(evaluationEntry($this, $target, '4'), null);
+    $twinById = $linkDefinition(evaluationEntry($this, $target, '2'), $twin->id);
+    $otherEntry = $linkDefinition(evaluationEntry($this, $other, '1'), null);
+
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'MU', 'title' => 'Prüfungsarbeit',
+        'date_for_all_groups' => '2026-10-01', 'finish_until_date' => '2026-10-01', 'groups' => [], 'status' => [],
+    ]);
+    $work->forceFill(['teaching_entry_definition_id' => $target->id])->save();
+    $mirrorAttributes = ['source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-10-01'];
+    $mirrorOne = $linkDefinition(evaluationEntry($this, $other, '3', $mirrorAttributes), $target->id);
+    $mirrorTwo = $linkDefinition(evaluationEntry($this, $other, '3', $mirrorAttributes), $target->id);
+
+    $service = app(TeachingCourseEvaluationService::class);
+    $baseline = $service->report($this->course->fresh(), 1);
+    $baselineSemester = $baseline['students'][0]['semesters'][0];
+    $typesFor = fn (array $semester): Collection => collect($semester['parts'])->flatMap(fn (array $part): array => $part['types'])->keyBy('id');
+    $baselineTypes = $typesFor($baselineSemester);
+
+    expect(array_column($baselineTypes[$target->id]['entries'], 'id'))->toEqualCanonicalizing([$targetByIdOnly->id, $targetLegacy->id, $mirrorOne->id])
+        ->and(array_column($baselineTypes[$twin->id]['entries'], 'id'))->toBe([$twinById->id])
+        ->and(array_column($baselineTypes[$other->id]['entries'], 'id'))->toBe([$otherEntry->id])
+        ->and(collect($baselineSemester['excluded_entries'])->firstWhere('id', $mirrorTwo->id)['issues'][0]['code'])->toBe('duplicate_work');
+
+    $byType = $service->report($this->course->fresh(), 1, simulation: true, withoutAssessment: 'type:'.$target->id);
+    $byTypeSemester = $byType['without_assessment']['students'][0]['semesters'][0];
+    $byTypeTypes = $typesFor($byTypeSemester);
+
+    expect($byType['students'])->toEqual($baseline['students'])
+        ->and(array_column($byType['assessment_options'], 'value'))->toContain('type:'.$target->id, 'work:'.$work->id)
+        ->and($byTypeTypes[$target->id]['entries'])->toBe([])
+        ->and(array_column($byTypeTypes[$twin->id]['entries'], 'id'))->toBe([$twinById->id])
+        ->and(array_column($byTypeTypes[$other->id]['entries'], 'id'))->toBe([$otherEntry->id]);
+
+    $byWork = $service->report($this->course->fresh(), 1, simulation: true, withoutAssessment: 'work:'.$work->id);
+    $byWorkSemester = $byWork['without_assessment']['students'][0]['semesters'][0];
+    $byWorkTypes = $typesFor($byWorkSemester);
+
+    expect(array_column($byWorkTypes[$target->id]['entries'], 'id'))->toEqualCanonicalizing([$targetByIdOnly->id, $targetLegacy->id])
+        ->and(collect($byWorkSemester['issues'])->where('code', 'duplicate_work'))->toBeEmpty()
+        ->and($work->fresh()->teachingCourseStudentEntries)->toHaveCount(2)
+        ->and($this->roster->fresh()->sem_grade)->toBe('4');
 });

@@ -955,6 +955,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::delete('/admin/teaching/backups/{backup}', [TeachingBackupController::class, 'destroy'])->middleware(StartSession::class);
         Route::get('/admin/teaching/backups/{backup}/download', [TeachingBackupController::class, 'download'])
             ->middleware(StartSession::class);
+        Route::get('/admin/teaching/courses/performances_pdf', [TeachingCourseController::class, 'allCoursePerformancesPdf'])
+            ->name('teaching.courses.all-performances-pdf');
         Route::get('/admin/teaching/courses/{course}/performances_pdf', [TeachingCourseController::class, 'coursePerformancesPdf']);
         Route::get('/admin/teaching/courses/{course}/grades_pdf', [TeachingCourseController::class, 'courseGradesPdf']);
         Route::get('/admin/teaching/courses/{course}/overview_pdf', [TeachingCourseController::class, 'courseOverviewPdf']);

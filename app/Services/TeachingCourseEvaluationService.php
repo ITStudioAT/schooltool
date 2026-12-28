@@ -172,8 +172,11 @@ class TeachingCourseEvaluationService
                 $filteredEntries = $entries->reject(fn (TeachingCourseStudentEntry $entry): bool => $entry->teaching_course_work_id !== null && (int) $entry->teaching_course_work_id === $workId);
             } else {
                 $typeId = (int) substr($withoutAssessment, 5);
-                $shortName = $definitions->firstWhere('id', $typeId)?->short_name;
-                $filteredEntries = $entries->reject(fn (TeachingCourseStudentEntry $entry): bool => $entry->type === $shortName);
+                $filteredEntries = $entries->reject(function (TeachingCourseStudentEntry $entry) use ($definitions, $typeId): bool {
+                    $definition = $this->definitionForEntry($entry, $definitions);
+
+                    return $definition !== null && (int) $definition->id === $typeId;
+                });
             }
             $result['without_assessment'] = ['value' => $withoutAssessment, 'students' => $buildStudents($filteredEntries)];
         }
@@ -206,7 +209,7 @@ class TeachingCourseEvaluationService
     /** @param list<int> $unprocessedWorkIds */
     private function semester(int $semester, int $semesterCount, Schoolyear $year, Collection $definitions, Collection $parts, Collection $entries, ?TeachingEntryArea $area, array $unprocessedWorkIds, bool $simulation = false): array
     {
-        $included = collect();
+        $entriesByDefinitionId = [];
         $excluded = [];
         $seenWorks = [];
         $issues = [];
@@ -215,7 +218,8 @@ class TeachingCourseEvaluationService
             $issues[] = $this->issue('invalid_period', 'Schuljahreszeitraum oder Semestergrenze ist nicht gültig festgelegt.');
         }
         foreach ($entries as $entry) {
-            if (! $definitions->contains('short_name', $entry->type)) {
+            $definition = $this->definitionForEntry($entry, $definitions);
+            if ($definition === null) {
                 continue;
             }
             if ($entry->source === 'course_work'
@@ -227,7 +231,7 @@ class TeachingCourseEvaluationService
                     $work = $entry->teachingCourseWork;
                     $courseBoundWork = $work !== null && (int) $work->teaching_course_id === (int) $entry->teaching_course_id ? $work : null;
                     $excludedEntry['work_title'] = $courseBoundWork?->title !== null ? (string) $courseBoundWork->title : null;
-                    $excludedEntry['type_name'] = $definitions->firstWhere('short_name', $entry->type)?->name;
+                    $excludedEntry['type_name'] = $definition->name;
                 }
                 $excluded[] = $excludedEntry;
 
@@ -253,9 +257,9 @@ class TeachingCourseEvaluationService
             if ($entry->source === 'course_work' && $entry->teaching_course_work_id) {
                 $seenWorks[$entry->teaching_course_work_id] = true;
             }
-            $included->push($entry);
+            $entriesByDefinitionId[(int) $definition->id][] = $entry;
         }
-        $types = $definitions->mapWithKeys(fn ($definition): array => [$definition->id => $this->type($definition, $included->where('type', $definition->short_name), $parts->firstWhere('id', $definition->teaching_entry_grading_part_id))]);
+        $types = $definitions->mapWithKeys(fn ($definition): array => [$definition->id => $this->type($definition, collect($entriesByDefinitionId[(int) $definition->id] ?? []), $parts->firstWhere('id', $definition->teaching_entry_grading_part_id))]);
         $partReports = $parts->map(function ($part) use ($definitions, $types, $issues, $semesterCount): array {
             $partDefinitions = $definitions->where('teaching_entry_grading_part_id', $part->id);
             $hasConfiguredSignScale = $partDefinitions->contains(fn (TeachingEntryDefinition $definition): bool => $definition->properties_mode === 'plus_minus' && $definition->signScale() !== null);
@@ -298,6 +302,16 @@ class TeachingCourseEvaluationService
         }
 
         return $entries->every(fn (TeachingCourseStudentEntry $entry): bool => blank($entry->grade) && blank($entry->status));
+    }
+
+    /** @param  Collection<int, TeachingEntryDefinition>  $definitions */
+    private function definitionForEntry(TeachingCourseStudentEntry $entry, Collection $definitions): ?TeachingEntryDefinition
+    {
+        if ($entry->teaching_entry_definition_id !== null) {
+            return $definitions->firstWhere('id', (int) $entry->teaching_entry_definition_id);
+        }
+
+        return $definitions->firstWhere('short_name', (string) $entry->type);
     }
 
     private function isPendingManualResult(TeachingCourseStudentEntry $entry): bool

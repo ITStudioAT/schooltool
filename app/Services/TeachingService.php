@@ -134,6 +134,7 @@ class TeachingService
         $courseIds = TeachingCourse::where('user_id', $user->id)
             ->where('schoolyear_id', $schoolyearId)
             ->where('teaching_schema_id', $schemaId)
+            ->whereNull('teaching_entry_area_id')
             ->pluck('id');
 
         if ($courseIds->isEmpty()) {

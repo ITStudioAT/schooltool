@@ -2482,7 +2482,37 @@ test('removing or reweighting used scale codes is refused without rewriting reco
         ->and($usedZero->fresh()->grade)->toBe('0');
 });
 
-test('identity changes on configured scale are refused when recorded grades exist in scope', function (string $scenario) {
+test('renaming a used grading type preserves its identity for works and entries in its course area only', function () {
+    $definition = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, ['short_name' => 'OLD']);
+    $other = teachingEntryFor($this->teacher, $this->schoolyear, $this->otherArea, ['short_name' => 'OLD']);
+    $course = definitionCourseFor($this->teacher, $this->schoolyear, $this->area);
+    $otherCourse = definitionCourseFor($this->teacher, $this->schoolyear, $this->otherArea);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $work = TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'type' => 'OLD']);
+    $otherWork = TeachingCourseWork::factory()->create(['teaching_course_id' => $otherCourse->id, 'type' => 'OLD']);
+    $entry = definitionStudentEntryFor($course, $student, 'OLD', '2');
+    $legacy = definitionStudentEntryFor($course, $student, 'OLD', '3');
+
+    expect($work->teachingEntryDefinition->id)->toBe($definition->id)
+        ->and($entry->teachingEntryDefinition->id)->toBe($definition->id);
+    DB::table('teaching_course_student_entries')->where('id', $legacy->id)->update(['teaching_entry_definition_id' => null]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_definitions/{$definition->id}", validEntryPayload($this->area, ['short_name' => 'NEW']))
+        ->assertOk()->assertJsonPath('data.id', $definition->id)->assertJsonPath('data.is_in_use', true);
+
+    foreach ([$work, $entry, $legacy] as $assessment) {
+        expect($assessment->fresh()->type)->toBe('NEW')
+            ->and($assessment->fresh()->teaching_entry_definition_id)->toBe($definition->id);
+    }
+
+    expect($otherWork->fresh()->type)->toBe('OLD')
+        ->and($otherWork->fresh()->teaching_entry_definition_id)->toBe($other->id)
+        ->and($entry->fresh()->grade)->toBe('2')
+        ->and($legacy->fresh()->grade)->toBe('3');
+});
+
+test('a configured scale may be renamed without changing recorded grade values but not moved or repurposed', function (string $scenario) {
     $this->actingAs($this->teacher, 'sanctum');
     $id = $this->postJson('/api/admin/teaching/entry_definitions', validEntryPayload($this->area, [
         'short_name' => 'PM', 'properties_mode' => 'plus_minus', 'fixed_properties' => [],
@@ -2502,13 +2532,21 @@ test('identity changes on configured scale are refused when recorded grades exis
         'category' => ['category' => 'Weitere'],
     };
 
-    $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
+    $response = $this->putJson("/api/admin/teaching/entry_definitions/{$id}", validEntryPayload($this->area, [
         'short_name' => 'PM', 'properties_mode' => 'plus_minus',
         ...$overrides,
-    ]))->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+    ]));
 
-    expect($entry->fresh()->getAttributes())->toBe($before)
-        ->and($studentEntry->fresh()->grade)->toBe($scenario === 'anchor-only grade' ? '+' : 'X');
+    if (isset($overrides['short_name'])) {
+        $response->assertOk()->assertJsonPath('data.short_name', 'PN');
+        expect($studentEntry->fresh()->type)->toBe('PN')
+            ->and($studentEntry->fresh()->teaching_entry_definition_id)->toBe($entry->id);
+    } else {
+        $response->assertUnprocessable()->assertJsonValidationErrors('sign_scale');
+        expect($entry->fresh()->getAttributes())->toBe($before);
+    }
+
+    expect($studentEntry->fresh()->grade)->toBe($scenario === 'anchor-only grade' ? '+' : 'X');
 })->with(['short name', 'area', 'properties_mode', 'category', 'anchor-only grade']);
 
 test('scale code protection only considers matching area school schoolyear teacher type and non-null grades', function (string $scenario) {
@@ -2672,11 +2710,11 @@ test('identity changes without student rows check raw work grades only for non-e
     }
     expect($work->fresh()->groups)->toEqual($groups);
 })->with([
-    'group grade short name' => ['group grade', 'short_name', true],
+    'group grade short name' => ['group grade', 'short_name', false],
     'group grade area' => ['group grade', 'area', true],
     'group grade mode' => ['group grade', 'properties_mode', true],
     'group grade category' => ['group grade', 'category', true],
-    'per-student grade only short name' => ['per-student grade only', 'short_name', true],
+    'per-student grade only short name' => ['per-student grade only', 'short_name', false],
     'per-student grade only mode' => ['per-student grade only', 'properties_mode', true],
     'empty or null grades allowed' => ['empty or null grades only', 'short_name', false],
     'out of scope work grade allowed' => ['out of scope area', 'short_name', false],

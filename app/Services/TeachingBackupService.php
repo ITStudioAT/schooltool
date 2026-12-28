@@ -10,6 +10,7 @@ use App\Models\TeachingCurriculumDocument;
 use App\Models\TeachingEntryArea;
 use App\Models\User;
 use App\Services\Teaching\CurriculumUnitFileService;
+use App\Services\Teaching\TeachingEntryDefinitionBinding;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -1859,6 +1860,7 @@ class TeachingBackupService
             $oldWorkId = (int) ($row['id'] ?? 0);
             $workIdMap[$oldWorkId] = $this->insertRestoredRow('teaching_course_works', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
+                'teaching_entry_definition_id' => $this->restoredDefinitionId($courseIdMap[$oldCourseId], $row, true),
                 'status' => null,
             ]);
             DB::table('teaching_course_works')->where('id', $workIdMap[$oldWorkId])->update([
@@ -1927,6 +1929,7 @@ class TeachingBackupService
 
             $entryId = $this->insertRestoredRow('teaching_course_student_entries', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
+                'teaching_entry_definition_id' => $this->restoredDefinitionId($courseIdMap[$oldCourseId], $row, false),
                 'user_id' => $userIdMap[$oldUserId] ?? null,
                 'teaching_course_work_id' => $workIdMap[$oldWorkId] ?? null,
                 'sokrates_pdf_path' => null,
@@ -2251,6 +2254,7 @@ class TeachingBackupService
             $oldWorkId = (int) ($row['id'] ?? 0);
             $workIdMap[$oldWorkId] = $this->insertRestoredRow('teaching_course_works', $row, [
                 'teaching_course_id' => $newCourseId,
+                'teaching_entry_definition_id' => $this->restoredDefinitionId($newCourseId, $row, true),
                 'status' => null,
             ]);
             DB::table('teaching_course_works')->where('id', $workIdMap[$oldWorkId])->update([
@@ -2270,6 +2274,7 @@ class TeachingBackupService
             $oldWorkId = (int) ($row['teaching_course_work_id'] ?? 0);
             $entryId = $this->insertRestoredRow('teaching_course_student_entries', $row, [
                 'teaching_course_id' => $newCourseId,
+                'teaching_entry_definition_id' => $this->restoredDefinitionId($newCourseId, $row, false),
                 'user_id' => $entryUserId,
                 'teaching_course_work_id' => $workIdMap[$oldWorkId] ?? null,
                 'sokrates_pdf_path' => null,
@@ -4303,6 +4308,22 @@ class TeachingBackupService
         }
 
         return null;
+    }
+
+    /**
+     * Never reuse archive definition IDs across destinations; rebind by exact code in the restored course scope.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function restoredDefinitionId(int $newCourseId, array $row, bool $gradingOnly): ?int
+    {
+        $type = $row['type'] ?? null;
+
+        return TeachingEntryDefinitionBinding::definitionIdForCourse(
+            $newCourseId,
+            is_string($type) ? $type : null,
+            $gradingOnly,
+        );
     }
 
     /**

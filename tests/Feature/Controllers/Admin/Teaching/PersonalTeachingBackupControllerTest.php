@@ -466,6 +466,8 @@ test('personal restore reinstates all rows references files and settings while p
         }
         expect($actual)->toEqual($expectedRow);
     }
+    expect((int) $graph['work']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id)
+        ->and((int) $graph['entry']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id);
     expect($graph['courseStudent']->fresh()->special_information)->toBe('Vertrauliche persönliche Notiz');
     expect(Storage::disk('local')->get($graph['document']->fresh()->file_path))->toBe('Einheitsdatei');
     expect(Storage::disk('local')->get($graph['upload']->fresh()->file_path))->toBe('Hochgeladenes Dokument');
@@ -483,6 +485,46 @@ test('personal restore reinstates all rows references files and settings while p
         ->and($schoolHoliday->fresh()->reason)->toBe('Schulfrei');
     $this->assertDatabaseMissing('teaching_courses', ['id' => $addedCourse->id]);
     Mail::assertNothingSent();
+});
+
+test('personal restore derives legacy and untrusted definition IDs from restored scope and nulls orphans', function () {
+    $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
+    expect((int) $graph['work']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id)
+        ->and((int) $graph['entry']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id);
+
+    $service = app(PersonalTeachingBackupService::class);
+    $backup = $service->create($this->owner);
+    $payload = $backup->payload;
+    $foreignDefinitionId = TeachingEntryDefinition::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->peer->id,
+    ])->id;
+    $orphanId = (int) DB::table('teaching_course_student_entries')->max('id') + 1000;
+    foreach ($payload['tables']['teaching_course_student_entries'] as &$savedEntry) {
+        if ((int) $savedEntry['id'] === (int) $graph['entry']->id) {
+            $savedEntry['teaching_entry_definition_id'] = $foreignDefinitionId;
+        }
+    }
+    unset($savedEntry);
+    foreach ($payload['tables']['teaching_course_works'] as &$savedWork) {
+        if ((int) $savedWork['id'] === (int) $graph['work']->id) {
+            // Legacy archive row without the column must still bind to the restored matching definition.
+            unset($savedWork['teaching_entry_definition_id']);
+        }
+    }
+    unset($savedWork);
+    $orphanRow = collect($payload['tables']['teaching_course_student_entries'])->firstWhere('id', $graph['entry']->id);
+    $orphanRow['id'] = $orphanId;
+    $orphanRow['type'] = 'UNBEKANNT';
+    $orphanRow['teaching_entry_definition_id'] = $foreignDefinitionId;
+    $payload['tables']['teaching_course_student_entries'][] = $orphanRow;
+    $backup->forceFill(['payload' => $payload])->save();
+
+    $service->restore($this->owner, $backup->fresh());
+
+    expect($graph['definition']->fresh())->not->toBeNull()
+        ->and((int) $graph['work']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id)
+        ->and((int) $graph['entry']->fresh()->teaching_entry_definition_id)->toBe($graph['definition']->id)
+        ->and(DB::table('teaching_course_student_entries')->where('id', $orphanId)->value('teaching_entry_definition_id'))->toBeNull();
 });
 
 test('personal backup listing download and restore stay isolated from other administrators', function (bool $sameSchool) {

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Teaching\TeachingEntryDefinitionBinding;
 use App\Support\SafeHtml;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -45,6 +46,7 @@ class TeachingCourseWork extends Model
     ];
 
     protected $casts = [
+        'teaching_entry_definition_id' => 'integer',
         'date_for_all_groups' => 'date:Y-m-d',
         'finish_until_date' => 'date:Y-m-d',
         'is_group_work' => 'boolean',
@@ -54,6 +56,17 @@ class TeachingCourseWork extends Model
         'groups' => 'array',
         'status' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(TeachingEntryDefinitionBinding::bind(...));
+    }
+
+    /** @return BelongsTo<TeachingEntryDefinition, $this> */
+    public function teachingEntryDefinition(): BelongsTo
+    {
+        return $this->belongsTo(TeachingEntryDefinition::class);
+    }
 
     /** @return BelongsTo<TeachingCourse, $this> */
     public function teachingCourse(): BelongsTo

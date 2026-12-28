@@ -12,6 +12,7 @@ use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
+use App\Services\Teaching\TeachingEntryDefinitionBinding;
 use App\Services\TeachingCourseStudentEntryService;
 use App\Support\TeachingGradingGroupTypes;
 use Illuminate\Database\Eloquent\Builder;
@@ -122,6 +123,9 @@ class TeachingEntryDefinitionController extends Controller
 
             $this->ensureSignScalePreservesRecordedValues($entryDefinition, $payload);
 
+            $scopeChanged = (int) $payload['teaching_entry_area_id'] !== (int) $entryDefinition->teaching_entry_area_id
+                || $payload['category'] !== $entryDefinition->category;
+
             $nextPartId = array_key_exists('teaching_entry_grading_part_id', $payload)
                 ? $payload['teaching_entry_grading_part_id']
                 : $entryDefinition->teaching_entry_grading_part_id;
@@ -133,7 +137,16 @@ class TeachingEntryDefinitionController extends Controller
                     : null,
             ]);
 
+            $previousCode = $entryDefinition->short_name;
+            if ($scopeChanged) {
+                TeachingEntryDefinitionBinding::detach($entryDefinition);
+            }
             $entryDefinition->update($payload);
+            if ($scopeChanged) {
+                TeachingEntryDefinitionBinding::retag($entryDefinition, $entryDefinition->short_name);
+            } elseif ($entryDefinition->short_name !== $previousCode) {
+                TeachingEntryDefinitionBinding::retag($entryDefinition, $previousCode);
+            }
             $entryDefinition->refresh();
             $entryDefinition->setAttribute('is_in_use', $entryDefinition->isInUse());
 
@@ -289,10 +302,10 @@ class TeachingEntryDefinitionController extends Controller
             return;
         }
 
-        $identityChanged = $payload['short_name'] !== $entryDefinition->short_name
-            || (int) $payload['teaching_entry_area_id'] !== (int) $entryDefinition->teaching_entry_area_id
+        $identityChanged = (int) $payload['teaching_entry_area_id'] !== (int) $entryDefinition->teaching_entry_area_id
             || $payload['category'] !== $entryDefinition->category
-            || $payload['properties_mode'] !== $entryDefinition->properties_mode;
+            || $payload['properties_mode'] !== $entryDefinition->properties_mode
+            || ($payload['short_name'] !== $entryDefinition->short_name && $nextScale !== $currentScale);
 
         if ($identityChanged) {
             if ($this->hasScopedStudentEntries($entryDefinition) || $this->hasScopedWorkGrades($entryDefinition)) {
@@ -371,7 +384,8 @@ class TeachingEntryDefinitionController extends Controller
 
         $works = TeachingCourseWork::query()
             ->select('groups')
-            ->where('type', $entryDefinition->short_name)
+            ->where(fn (Builder $query) => $query->where('teaching_entry_definition_id', $entryDefinition->id)
+                ->orWhere(fn (Builder $query) => $query->whereNull('teaching_entry_definition_id')->where('type', $entryDefinition->short_name)))
             ->whereIn('teaching_course_id', $scopedCourses)
             ->cursor();
 
@@ -406,7 +420,8 @@ class TeachingEntryDefinitionController extends Controller
             ->where('teaching_courses.schoolyear_id', $entryDefinition->schoolyear_id)
             ->where('teaching_courses.user_id', $entryDefinition->user_id)
             ->whereHas('teachingCourseStudentEntries', fn (Builder $query): Builder => $query
-                ->where('type', $entryDefinition->short_name)
+                ->where(fn (Builder $query) => $query->where('teaching_entry_definition_id', $entryDefinition->id)
+                    ->orWhere(fn (Builder $query) => $query->whereNull('teaching_entry_definition_id')->where('type', $entryDefinition->short_name)))
                 ->whereNotNull('grade')
                 ->when($grades !== null, fn (Builder $query): Builder => $query->whereIn('grade', $grades)))
             ->exists();

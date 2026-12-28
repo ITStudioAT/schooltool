@@ -63,7 +63,11 @@ class PersonalTeachingBackupService
         'teaching_entry_definitions' => ['teaching_entry_area_id' => 'teaching_entry_areas', 'teaching_entry_grading_part_id' => 'teaching_entry_grading_parts'],
         'teaching_courses' => ['teaching_entry_area_id' => 'teaching_entry_areas', 'teaching_curriculum_id' => 'teaching_curricula'],
         'teaching_imported_curricula' => ['adopted_curriculum_id' => 'teaching_curricula'],
-        'teaching_course_student_entries' => ['teaching_course_work_id' => 'teaching_course_works'],
+        'teaching_course_works' => ['teaching_entry_definition_id' => 'teaching_entry_definitions'],
+        'teaching_course_student_entries' => [
+            'teaching_course_work_id' => 'teaching_course_works',
+            'teaching_entry_definition_id' => 'teaching_entry_definitions',
+        ],
         'teaching_course_work_group_students' => ['teaching_course_id' => 'teaching_courses'],
         'teaching_course_date_material_attachments' => ['source_teaching_curriculum_document_id' => 'teaching_curriculum_documents'],
     ];
@@ -216,6 +220,7 @@ class PersonalTeachingBackupService
             $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $source);
             $current = $this->currentTables($lockedUser, lock: true);
             $current = $this->includeOrphanedSnapshotRows($lockedUser, $payload, $current);
+            $this->bindRestoredEntryDefinitions($payload['tables']);
             $this->validatePayload($lockedUser, $payload, $current, $source['tables']);
             $tables = $payload['tables'];
             $this->assertNoExternalDependents($current, $tables);
@@ -280,6 +285,79 @@ class PersonalTeachingBackupService
         }
 
         return $tables;
+    }
+
+    /**
+     * Derive definition links from restored courses and exact codes so legacy archives gain matching IDs
+     * while untrusted, ambiguous or orphaned references become null instead of crossing scope.
+     *
+     * @param  array<string, array<int, array<string, mixed>>>  $tables
+     */
+    private function bindRestoredEntryDefinitions(array &$tables): void
+    {
+        $bindings = [
+            'teaching_course_works' => true,
+            'teaching_course_student_entries' => false,
+        ];
+        $tablesToBind = [];
+        foreach ($bindings as $table => $gradingOnly) {
+            if (in_array('teaching_entry_definition_id', Schema::getColumnListing($table), true)) {
+                $tablesToBind[$table] = $gradingOnly;
+            }
+        }
+        if ($tablesToBind === []) {
+            return;
+        }
+
+        $coursesById = [];
+        foreach ($tables['teaching_courses'] ?? [] as $course) {
+            $coursesById[(int) $course['id']] = $course;
+        }
+        $definitionsByArea = [];
+        foreach ($tables['teaching_entry_definitions'] ?? [] as $definition) {
+            $areaId = (int) ($definition['teaching_entry_area_id'] ?? 0);
+            if ($areaId > 0) {
+                $definitionsByArea[$areaId][] = $definition;
+            }
+        }
+
+        foreach ($tablesToBind as $table => $gradingOnly) {
+            foreach (array_keys($tables[$table] ?? []) as $index) {
+                $row = $tables[$table][$index];
+                $course = $coursesById[(int) ($row['teaching_course_id'] ?? 0)] ?? null;
+                $tables[$table][$index]['teaching_entry_definition_id'] = $course === null
+                    ? null
+                    : $this->restoredDefinitionIdForCourse($course, $row, $definitionsByArea, $gradingOnly);
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $course
+     * @param  array<string, mixed>  $row
+     * @param  array<int, array<int, array<string, mixed>>>  $definitionsByArea
+     */
+    private function restoredDefinitionIdForCourse(array $course, array $row, array $definitionsByArea, bool $gradingOnly): ?int
+    {
+        $areaId = (int) ($course['teaching_entry_area_id'] ?? 0);
+        $shortName = $row['type'] ?? null;
+        if ($areaId <= 0 || ! is_string($shortName) || $shortName === '') {
+            return null;
+        }
+
+        $matches = [];
+        foreach ($definitionsByArea[$areaId] ?? [] as $definition) {
+            if ((int) ($definition['user_id'] ?? 0) !== (int) ($course['user_id'] ?? 0)
+                || (int) ($definition['school_id'] ?? 0) !== (int) ($course['school_id'] ?? 0)
+                || (int) ($definition['schoolyear_id'] ?? 0) !== (int) ($course['schoolyear_id'] ?? 0)
+                || ($definition['short_name'] ?? null) !== $shortName
+                || ($gradingOnly && ($definition['category'] ?? null) !== 'Benotung')) {
+                continue;
+            }
+            $matches[(int) $definition['id']] = true;
+        }
+
+        return count($matches) === 1 ? (int) array_key_first($matches) : null;
     }
 
     /**

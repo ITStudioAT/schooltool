@@ -1667,6 +1667,67 @@ describe('course overview pdf', function () {
 });
 
 describe('student performances pdf', function () {
+    test('exports all courses in the selected teaching context grouped with their active students', function () {
+        config(['laravel-pdf.driver' => 'dompdf']);
+
+        $courseAttributes = [
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'teaching_schema_id' => $this->schemaId,
+        ];
+        $art = TeachingCourse::factory()->create(['title' => 'Bildnerische Erziehung'] + $courseAttributes);
+        $science = TeachingCourse::factory()->create(['title' => 'Biologie'] + $courseAttributes);
+        TeachingCourse::factory()->create(['title' => 'Kurs ohne Teilnehmende'] + $courseAttributes);
+
+        $otherYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+        TeachingCourse::factory()->create(['title' => 'Fremder Lehrer', 'user_id' => $this->admin->id] + $courseAttributes);
+        TeachingCourse::factory()->create(['title' => 'Anderes Schuljahr', 'schoolyear_id' => $otherYear->id] + $courseAttributes);
+        TeachingCourse::factory()->create([
+            'title' => 'Andere Schule',
+            'school_id' => $this->otherSchool->id,
+            'schoolyear_id' => $this->otherSchoolyear->id,
+        ] + $courseAttributes);
+
+        foreach ([
+            [$art, 'Beispiel Anna', 'Skizzenaufgabe', null],
+            [$art, 'Beispiel Paul', 'Farbenlehre', null],
+            [$science, 'Beispiel Mira', 'Mikroskopie', null],
+            [$science, 'Abgemeldet Alex', 'Verborgene Leistung', now()],
+        ] as [$course, $name, $description, $canceledAt]) {
+            [$lastName, $firstName] = explode(' ', $name);
+            $student = User::factory()->create([
+                'first_name' => $firstName, 'last_name' => $lastName,
+                'school_id' => $course->school_id, 'schoolyear_id' => $course->schoolyear_id,
+            ]);
+            $course->teachingCourseStudents()->create(['user_id' => $student->id, 'canceled_at' => $canceledAt]);
+            $course->teachingCourseStudentEntries()->create([
+                'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'MA',
+                'source' => 'manual', 'description' => $description,
+            ]);
+        }
+
+        $this->actingAs($this->teacher, 'sanctum');
+        $response = $this->get(route('teaching.courses.all-performances-pdf', ['user_id' => $this->admin->id]))
+            ->assertOk()
+            ->assertDownload('alle_kurse_leistungen.pdf');
+
+        $pages = (new Parser)->parseContent($response->getContent())->getPages();
+        expect($pages)->toHaveCount(3);
+        expect($pages[0]->getText())->toContain('Alle Kurse', 'Bildnerische Erziehung', 'Beispiel Anna', 'Beispiel Paul', 'Skizzenaufgabe', 'Farbenlehre')
+            ->not->toContain('Biologie', 'Mikroskopie');
+        expect($pages[1]->getText())->toContain('Biologie', 'Beispiel Mira', 'Mikroskopie')
+            ->not->toContain('Abgemeldet Alex', 'Verborgene Leistung', 'Skizzenaufgabe');
+        expect($pages[2]->getText())->toContain('Kurs ohne Teilnehmende', 'Keine Schüler:innen vorhanden.');
+        expect(implode("\n", array_map(fn ($page): string => $page->getText(), $pages)))
+            ->not->toContain('Fremder Lehrer', 'Anderes Schuljahr', 'Andere Schule');
+    });
+
+    test('requires teaching access to download all course performances', function () {
+        $this->actingAs($this->regularUser, 'sanctum');
+        $this->getJson(route('teaching.courses.all-performances-pdf'))->assertForbidden();
+    });
+
     test('exports course details and honours work visibility in both teaching PDFs', function (bool $worksVisible) {
         $this->admin->forceFill(['teaching_show_works' => $worksVisible, 'teaching_show_attendance' => true])->save();
         $this->actingAs($this->admin, 'sanctum');
@@ -1690,9 +1751,11 @@ describe('student performances pdf', function () {
         $work = TeachingCourseWork::factory()->create([
             'teaching_course_id' => $course->id, 'title' => 'Netzwerkprojekt', 'type' => 'A5',
         ]);
+        $workFeedback = "Projektfeedback: Die Anforderungen wurden vollständig erfüllt.\n"
+            .'Detaillierte Begründung: Die einzelnen Schritte sind nachvollziehbar und die Ergebnisse wurden sorgfältig dokumentiert.';
         $course->teachingCourseStudentEntries()->create([
             'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'A5',
-            'teaching_course_work_id' => $work->id, 'source' => 'course_work', 'grade' => '4.75', 'description' => 'Projektfeedback',
+            'teaching_course_work_id' => $work->id, 'source' => 'course_work', 'grade' => '4.75', 'description' => $workFeedback,
         ]);
         $course->teachingCourseStudentEntries()->create([
             'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'MA',
@@ -1726,9 +1789,16 @@ describe('student performances pdf', function () {
                     expect($html)->toContain('Netzwerkgrundlagen', 'Abwesend');
                 }
                 if ($worksVisible) {
-                    expect($html)->toContain('Netzwerkprojekt', '4.75', 'Projektfeedback');
+                    expect($html)->toContain('Netzwerkprojekt', '4.75');
+                    if (! $detailed && str_ends_with($route, '/performances_pdf')) {
+                        expect($html)->toContain('Ausführliche Rückmeldung im Einzeldruck.')
+                            ->not->toContain('Projektfeedback', 'Detaillierte Begründung');
+                    } else {
+                        expect($html)->toContain('Projektfeedback', 'Detaillierte Begründung')
+                            ->not->toContain('Ausführliche Rückmeldung im Einzeldruck.');
+                    }
                 } else {
-                    expect($html)->not->toContain('Netzwerkprojekt', '4.75', 'Projektfeedback');
+                    expect($html)->not->toContain('Netzwerkprojekt', '4.75', 'Projektfeedback', 'Ausführliche Rückmeldung im Einzeldruck.');
                 }
 
                 return true;

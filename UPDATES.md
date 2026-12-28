@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.60.0
+
+- Im Unterricht lassen sich bereits verwendete Leistungskürzel umbenennen, ohne dass erfasste Bewertungen ihre Zuordnung verlieren.
+- Im Kursdruck fasst „Alle Kurse“ die Leistungsübersichten der sichtbaren Kurse im ausgewählten Schuljahr in einem PDF zusammen.
+
 ## 3.59.9
 
 - Die Grundeinstellungen im Unterricht sind neu angeordnet. Lehrkräfte können für die automatisch berechneten Kursnoten zwischen „Berechnung“ und „Berechnung neu“ wählen. Die Auswahl gilt pro Schulkonto; manuell eingetragene Noten bleiben unverändert.

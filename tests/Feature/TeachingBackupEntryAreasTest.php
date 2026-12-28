@@ -6,6 +6,8 @@ use App\Models\Schoolyear;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\TeachingCourse;
+use App\Models\TeachingCourseStudentEntry;
+use App\Models\TeachingCourseWork;
 use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
@@ -228,6 +230,19 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
             'mode' => 'over_50',
         ],
     ]]);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $work = TeachingCourseWork::query()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Mündliche Arbeit',
+        'groups' => [], 'status' => [],
+    ]);
+    $entry = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $this->course->id, 'teaching_course_work_id' => $work->id,
+        'user_id' => $student->id, 'type' => 'MA', 'date' => '2026-10-01',
+        'description' => 'Mitarbeit bewertet', 'grade' => '2', 'status' => [],
+    ]);
+    $originalDefinitionId = (int) $this->definition->id;
+    expect((int) $work->fresh()->teaching_entry_definition_id)->toBe($originalDefinitionId)
+        ->and((int) $entry->fresh()->teaching_entry_definition_id)->toBe($originalDefinitionId);
     $otherArea->update(['partial_note_drafts' => [
         [
             'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c953',
@@ -254,6 +269,8 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
         }
         unset($row);
     }
+    // An untrusted source definition ID from another area must never attach to the restored course.
+    $payload['tables']['teaching_course_student_entries'][0]['teaching_entry_definition_id'] = $otherDefinition->id;
 
     $backup = saveTeachingEntryBackupPayload($payload, $this->teacher);
     $proof = TeachingBackupProvenanceFixture::authorize($backup);
@@ -268,9 +285,19 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
         ->sole();
     $restoredOtherArea = TeachingEntryArea::query()->where('name', 'Zweiter Bereich')->sole();
     $otherRestoredDefinition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $restoredOtherArea->id)->sole();
+    $restoredWork = TeachingCourseWork::query()->where('title', 'Mündliche Arbeit')->sole();
+    $restoredEntry = TeachingCourseStudentEntry::query()->where('description', 'Mitarbeit bewertet')->sole();
 
     expect($result['restored'])->toBeTrue()
         ->and($course->id)->not->toBe($this->course->id)
+        ->and((int) $restoredWork->teaching_course_id)->toBe((int) $course->id)
+        ->and((int) $restoredEntry->teaching_course_id)->toBe((int) $course->id)
+        ->and((int) $restoredWork->teaching_entry_definition_id)->toBe((int) $definition->id)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->toBe((int) $definition->id)
+        ->and((int) $restoredWork->teaching_entry_definition_id)->not->toBe($originalDefinitionId)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->not->toBe($originalDefinitionId)
+        ->and((int) $restoredWork->teaching_entry_definition_id)->not->toBe((int) $otherRestoredDefinition->id)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->not->toBe((int) $otherRestoredDefinition->id)
         ->and($area->id)->not->toBe($this->area->id)
         ->and($part->id)->not->toBe($this->part->id)
         ->and($definition->id)->not->toBe($this->definition->id)
@@ -332,6 +359,17 @@ test('partial teaching restore clones entry settings without changing another co
         ],
     ];
     $this->area->update(['partial_note_drafts' => $sourceDrafts]);
+    $student = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $work = TeachingCourseWork::query()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Originalarbeit',
+        'groups' => [], 'status' => [],
+    ]);
+    $entry = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $this->course->id, 'user_id' => $student->id, 'type' => 'SA',
+        'date' => '2026-10-02', 'description' => 'Originalschularbeit', 'grade' => '3', 'status' => [],
+    ]);
+    expect((int) $work->fresh()->teaching_entry_definition_id)->toBe((int) $this->definition->id)
+        ->and((int) $entry->fresh()->teaching_entry_definition_id)->toBe((int) $secondDefinition->id);
 
     $backup = $this->service->createForUser($this->teacher);
     $payload = app(TeachingBackupArchiveReader::class)->readStorage($backup->disk, $backup->path);
@@ -339,6 +377,10 @@ test('partial teaching restore clones entry settings without changing another co
     $payload['tables']['teaching_courses'][0]['id'] = 90001;
     $payload['tables']['teaching_courses'][0]['title'] = 'Wiederhergestellter Kurs';
     $payload['tables']['teaching_entry_definitions'][0]['name'] = 'Frühere Mitarbeit';
+    foreach (['teaching_course_works', 'teaching_course_student_entries'] as $childTable) {
+        $payload['tables'][$childTable][0]['teaching_course_id'] = 90001;
+    }
+    $payload['tables']['teaching_course_student_entries'][0]['teaching_entry_definition_id'] = $this->definition->id;
 
     $backup = saveTeachingEntryBackupPayload($payload, $this->teacher);
     $result = $this->service->restoreSelection($backup, $this->teacher, ['courses' => [90001]] + TeachingBackupProvenanceFixture::authorize($backup));
@@ -352,8 +394,18 @@ test('partial teaching restore clones entry settings without changing another co
         ->where('teaching_entry_area_id', $clonedArea->id)
         ->where('short_name', 'SA')
         ->sole();
+    $restoredWork = TeachingCourseWork::query()->where('title', 'Originalarbeit')->where('teaching_course_id', $course->id)->sole();
+    $restoredEntry = TeachingCourseStudentEntry::query()->where('description', 'Originalschularbeit')->where('teaching_course_id', $course->id)->sole();
 
-    expect($result['restored']['courses'])->toHaveCount(1)
+    expect((int) $restoredWork->teaching_entry_definition_id)->toBe((int) $definition->id)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->toBe((int) $secondClonedDefinition->id)
+        ->and((int) $restoredWork->teaching_entry_definition_id)->not->toBe((int) $this->definition->id)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->not->toBe((int) $this->definition->id)
+        ->and((int) $restoredEntry->teaching_entry_definition_id)->not->toBe((int) $secondDefinition->id)
+        ->and((int) $work->fresh()->teaching_course_id)->toBe((int) $this->course->id)
+        ->and((int) $work->fresh()->teaching_entry_definition_id)->toBe((int) $this->definition->id)
+        ->and((int) $entry->fresh()->teaching_entry_definition_id)->toBe((int) $secondDefinition->id)
+        ->and($result['restored']['courses'])->toHaveCount(1)
         ->and((int) $course->teaching_entry_area_id)->not->toBe($this->area->id)
         ->and((int) $this->course->fresh()->teaching_entry_area_id)->toBe($this->area->id)
         ->and($this->definition->fresh()->name)->toBe('Mitarbeit')

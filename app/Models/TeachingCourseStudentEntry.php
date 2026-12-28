@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Teaching\TeachingEntryDefinitionBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,11 +30,23 @@ class TeachingCourseStudentEntry extends Model
     ];
 
     protected $casts = [
+        'teaching_entry_definition_id' => 'integer',
         'date' => 'date',
         'eduflow_info' => 'boolean',
         'has_pending_notification_confirmation' => 'boolean',
         'status' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(TeachingEntryDefinitionBinding::bind(...));
+    }
+
+    /** @return BelongsTo<TeachingEntryDefinition, $this> */
+    public function teachingEntryDefinition(): BelongsTo
+    {
+        return $this->belongsTo(TeachingEntryDefinition::class);
+    }
 
     public function getHasSokratesPdfAttribute(): bool
     {

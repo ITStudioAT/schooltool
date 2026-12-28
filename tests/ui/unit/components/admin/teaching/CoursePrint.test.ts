@@ -44,6 +44,70 @@ describe('CoursePrint', () => {
         expect(canPrint).toBe(true)
     })
 
+    it('builds the all-courses performances pdf url without course or student ids', () => {
+        const ctx = {
+            selected_course: { id: 5 },
+            print_scope: 'all-courses',
+            selected_course_student_id: 17,
+        }
+
+        const url = (CoursePrint as any).methods.performancesPdfUrl.call(ctx)
+
+        expect(url).toBe('/api/admin/teaching/courses/performances_pdf')
+    })
+
+    it('enables all-courses printing without students in the selected course', () => {
+        const ctx = {
+            selected_course: { id: 5, students_info: [] },
+            print_scope: 'all-courses',
+            selected_course_student_id: null,
+        }
+        ctx.studentOptions = (CoursePrint as any).computed.studentOptions.call(ctx)
+
+        expect(ctx.studentOptions).toEqual([])
+        expect((CoursePrint as any).computed.canPrint.call(ctx)).toBe(true)
+    })
+
+    it('keeps all-courses printing disabled without a selected course', () => {
+        const ctx = {
+            selected_course: null,
+            print_scope: 'all-courses',
+            selected_course_student_id: null,
+            studentOptions: [],
+        }
+
+        expect((CoursePrint as any).computed.canPrint.call(ctx)).toBe(false)
+    })
+
+    it('clears the selected student when switching to all-courses', () => {
+        const ctx = {
+            selected_course_student_id: 17,
+            studentOptions: [{ title: 'Alpha, Anna', value: 17 }],
+        }
+
+        ;(CoursePrint as any).watch.print_scope.call(ctx, 'all-courses')
+
+        expect(ctx.selected_course_student_id).toBeNull()
+    })
+
+    it('opens the combined all-courses pdf without ids even when the course has no students', () => {
+        const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+
+        const ctx = {
+            selected_course: { id: 5, students_info: [] },
+            print_scope: 'all-courses',
+            selected_course_student_id: null,
+            canPrint: true,
+            performancesPdfUrl: (CoursePrint as any).methods.performancesPdfUrl,
+        }
+
+        ;(CoursePrint as any).methods.downloadPerformancesPdf.call(ctx)
+
+        expect(open).toHaveBeenCalledWith('/api/admin/teaching/courses/performances_pdf', '_blank', 'noopener')
+
+        open.mockRestore()
+    })
+
     it('excludes canceled and deleted students from print options', () => {
         const ctx = {
             selected_course: {
