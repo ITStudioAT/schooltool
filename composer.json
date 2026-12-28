@@ -231,9 +231,6 @@
                 "ignore-id": {
                     "GHSA-9gpg-4h23-3w4q": "Upstream fixed this in 3.7.0 (predis/predis#1735). The pinned 3.8.0 release includes the fix. Remove this exception when the affected range is corrected."
                 }
-            },
-            "cooldown": {
-                "period": "24 hours"
             }
         },
         "allow-plugins": {

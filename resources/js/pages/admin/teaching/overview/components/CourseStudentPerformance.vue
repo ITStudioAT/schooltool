@@ -287,7 +287,7 @@ const gradingPartSummaries = computed(() => {
                     value: complete ? String(Math.round(semester.result)) : 'Nicht berechenbar', incomplete: !complete,
                     gradeColor: complete ? standardPercentageGrades.find((band) => band.grade === Math.round(semester.result))?.color : undefined,
                     calculatedGrade: complete, detail: complete && semester.result_exact != null ? formatExactResult(semester.result_exact) : '',
-                    hint: complete ? 'Berechnete Semesternote' : (semester.issues || []).filter((issue) => issue.severity === 'error').map((issue) => issue.message).filter(Boolean).join(' ') || 'Eine vollständige berechenbare Semesterbewertung fehlt.',
+                    hint: complete ? calculatedGradeHint(report, semester, 'Berechnete Semesternote') : (semester.issues || []).filter((issue) => issue.severity === 'error').map((issue) => issue.message).filter(Boolean).join(' ') || 'Eine vollständige berechenbare Semesterbewertung fehlt.',
                 })
             }
             return cards
@@ -299,11 +299,16 @@ const gradingPartSummaries = computed(() => {
             name: 'Gesamtnote', label: 'Gesamtnote', value: complete ? String(Math.round(year.result)) : 'Nicht berechenbar', incomplete: !complete,
             gradeColor: complete ? standardPercentageGrades.find((band) => band.grade === Math.round(year.result))?.color : undefined,
             calculatedGrade: complete, detail: complete && year.result_exact != null ? formatExactResult(year.result_exact) : '',
-            hint: complete ? 'Berechnete Gesamtnote nach den Semester-Einstellungen' : (year?.issues || []).filter((issue) => issue.severity === 'error').map((issue) => issue.message).filter(Boolean).join(' ') || 'Vollständige Semesternoten und die Semestergewichtung fehlen.',
+            hint: complete ? calculatedGradeHint(report, year, 'Berechnete Gesamtnote nach den Semester-Einstellungen') : (year?.issues || []).filter((issue) => issue.severity === 'error').map((issue) => issue.message).filter(Boolean).join(' ') || 'Vollständige Semesternoten und die Semestergewichtung fehlen.',
         })
     }
     return cards
 })
+
+function calculatedGradeHint(report, result, legacyHint) {
+    if (report.calculation_mode !== 'proposed') return legacyHint
+    return result.trace?.exam_decision || result.trace?.rule_label || 'Berechnung neu'
+}
 
 const gradingPartColumns = computed(() => [...new Set(gradingPartSummaries.value.map((part) => String(part.id)))]
     .sort((left, right) => left === 'calculated-semester-grade' ? 1 : right === 'calculated-semester-grade' ? -1 : 0))

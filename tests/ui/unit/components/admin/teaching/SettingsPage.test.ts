@@ -454,7 +454,7 @@ describe('Teaching settings page', () => {
         expect(source).toContain('import Entries from \'./components/Entries.vue\'')
         expect(source).toContain('<v-window-item value="entries">')
         expect(source).toContain('<Entries :key="config?.selected_schoolyear?.id || \'no-schoolyear\'" />')
-        expect(source).toContain("{ id: 'entries', label: 'Einträge', icon: 'mdi-format-list-bulleted-type' }")
+        expect(source).toContain("{ id: 'entries', label: 'Noten & Einträge', icon: 'mdi-format-list-bulleted-type' }")
         expect(source).toContain('prepend-icon="mdi-restore"')
         expect(source).toContain('@click="openSchemaResetDialog"')
         expect(source).toContain('prepend-icon="mdi-import"')

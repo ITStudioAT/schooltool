@@ -20,6 +20,8 @@ use Illuminate\Validation\ValidationException;
 
 class TeachingCourseEvaluationService
 {
+    public function __construct(private TeachingProposedGradeCalculator $proposedGradeCalculator) {}
+
     private const PERCENTAGE_GRADE_RATIOS = [1 => '0.875', 2 => '0.75', 3 => '0.625', 4 => '0.5'];
 
     /**
@@ -53,8 +55,14 @@ class TeachingCourseEvaluationService
         return $boundaries;
     }
 
-    public function report(TeachingCourse $course, int $semester, bool $studentView = false, bool $simulation = false, ?string $withoutAssessment = null): array
-    {
+    public function report(
+        TeachingCourse $course,
+        int $semester,
+        bool $studentView = false,
+        bool $simulation = false,
+        ?string $withoutAssessment = null,
+        bool $useConfiguredCalculation = false,
+    ): array {
         abort_unless($course->calculationsEnabled(), 403, 'Berechnungen sind ausgeschaltet.');
 
         $course->loadMissing(['user', 'teachingCourseStudents.user', 'teachingCourseStudents.import116']);
@@ -85,6 +93,26 @@ class TeachingCourseEvaluationService
             'rounding' => ($area?->grading_part_groups ?? []) !== [] || $area?->grading_level_weights !== null || $parts->contains(fn ($part): bool => in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true)) ? 'half_up' : false, 'issues' => $area ? [] : [$this->issue('missing_area', 'Dem Kurs ist kein gültiger eigener Eintragsbereich zugeordnet.')], 'students' => $buildStudents($entries)];
 
         if (! $simulation) {
+            if ($useConfiguredCalculation && ! $studentView && $course->user?->teachingGradeCalculationMode() === 'proposed') {
+                $result['calculation_mode'] = 'proposed';
+                $result['rounding'] = 'half_up';
+                $configuration = [...$grading, 'partial_note_drafts' => $area?->partial_note_drafts ?? []];
+                $entryDefinitions = $definitions->values()->toArray();
+                foreach ($result['students'] as $studentIndex => $student) {
+                    $proposed = $this->proposedGradeCalculator->calculate(
+                        $student['semesters'],
+                        $configuration,
+                        $entryDefinitions,
+                        $semesterCount === 1 || $semester === 3,
+                    );
+                    foreach ($proposed['periods'] as $index => $evaluation) {
+                        $student['semesters'][$index] = [...$student['semesters'][$index], ...$evaluation];
+                    }
+                    $student['year'] = $proposed['year'];
+                    $result['students'][$studentIndex] = $student;
+                }
+            }
+
             return $result;
         }
 

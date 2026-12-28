@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.59.9
+
+- Die Grundeinstellungen im Unterricht sind neu angeordnet. Lehrkräfte können für die automatisch berechneten Kursnoten zwischen „Berechnung“ und „Berechnung neu“ wählen. Die Auswahl gilt pro Schulkonto; manuell eingetragene Noten bleiben unverändert.
+- Aktualisiert `league/commonmark` auf die Sicherheitsversion 2.12.0. Die zusätzliche 24-Stunden-Wartefrist für Composer-Updates entfällt; der Sicherheitscheck bleibt aktiv.
+
 ## 3.59.8
 
 - Unter Unterricht → Einstellungen → Einträge → Simulation lassen sich die bisherige und die neue Notenberechnung für einen Kurs vergleichen. Pro Person und Modell sind die Gesamtnote, die Punktequote und der Rechenweg sichtbar. Die Simulation speichert keine Noten.

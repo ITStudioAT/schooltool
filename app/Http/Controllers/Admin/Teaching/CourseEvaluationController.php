@@ -29,6 +29,12 @@ class CourseEvaluationController extends Controller
             throw ValidationException::withMessages(['without_assessment' => ['Die Auswertung ohne Bewertung ist nur im Simulationsmodus verfügbar.']]);
         }
 
-        return response()->json(['data' => $service->report($course, $semester, simulation: $simulation, withoutAssessment: $withoutAssessment)]);
+        return response()->json(['data' => $service->report(
+            $course,
+            $semester,
+            simulation: $simulation,
+            withoutAssessment: $withoutAssessment,
+            useConfiguredCalculation: ! $simulation,
+        )]);
     }
 }

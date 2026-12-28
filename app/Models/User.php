@@ -403,6 +403,13 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         return $this->hasMany(TeachingSchema::class);
     }
 
+    public function teachingGradeCalculationMode(): string
+    {
+        return data_get($this->teaching_grade_columns_by_schoolyear, 'calculation_mode') === 'proposed'
+            ? 'proposed'
+            : 'legacy';
+    }
+
     public function schoolUserLicences(): HasMany
     {
         return $this->hasMany(SchoolUserLicence::class);

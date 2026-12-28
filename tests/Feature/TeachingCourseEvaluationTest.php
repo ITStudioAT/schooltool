@@ -819,6 +819,54 @@ test('calculation switch blocks reports and preserves settings and entries when 
     $this->getJson($url)->assertOk()->assertJsonPath('data.students.0.semesters.0.result', 2);
 });
 
+test('switches course grades for the owner without changing assigned grades or the simulation baseline', function () {
+    $points = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 100]);
+    $exam = evaluationDefinition($this, [
+        'name' => 'Prüfung', 'short_name' => 'PR', 'teaching_entry_grading_part_id' => null,
+    ]);
+    $this->part->update(['points_assessment_mode' => 'sum_percent']);
+    $this->area->update([
+        'semester_count' => 1,
+        'exclude_unassigned_from_grade' => true,
+        'partial_note_drafts' => [
+            ['id' => 'points', 'name' => 'Aufträge', 'mode' => 'at_50', 'entry_definition_ids' => [$points->id]],
+            ['id' => 'exam', 'name' => 'Abschluss', 'mode' => 'direct_grade', 'entry_definition_ids' => [$exam->id], 'weight' => 99],
+        ],
+    ]);
+    $this->roster->update(['sem_grade' => '2']);
+    evaluationEntry($this, $points, '25');
+    $examEntry = evaluationEntry($this, $exam, '1');
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations";
+
+    $this->getJson('/api/admin/teaching/load_settings')->assertOk()->assertJsonPath('settings.teaching_grade_calculation_mode', 'legacy');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.students.0.year.result', 5);
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_grade_calculation_mode' => 'invalid'])
+        ->assertUnprocessable()->assertJsonValidationErrors('teaching_grade_calculation_mode');
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_grade_calculation_mode' => 'proposed'])
+        ->assertOk()->assertJsonPath('settings.teaching_grade_calculation_mode', 'proposed');
+    $this->getJson('/api/admin/teaching/load_settings')->assertOk()->assertJsonPath('settings.teaching_grade_calculation_mode', 'proposed');
+
+    $this->getJson($url)->assertOk()
+        ->assertJsonPath('data.calculation_mode', 'proposed')
+        ->assertJsonPath('data.students.0.semesters.0.result', 3)
+        ->assertJsonPath('data.students.0.year.result', 3)
+        ->assertJsonPath('data.students.0.year.result_exact', null);
+    $this->getJson("$url?simulation=1")->assertOk()
+        ->assertJsonMissingPath('data.calculation_mode')
+        ->assertJsonPath('data.students.0.year.result', 5);
+    expect($this->roster->fresh()->sem_grade)->toBe('2')
+        ->and($examEntry->fresh()->grade)->toBe('1');
+
+    $this->area->update(['partial_note_drafts' => []]);
+    $this->getJson($url)->assertOk()
+        ->assertJsonPath('data.students.0.year.status', 'incomplete')
+        ->assertJsonPath('data.students.0.year.result', null);
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_grade_calculation_mode' => 'legacy'])
+        ->assertOk()->assertJsonPath('settings.teaching_grade_calculation_mode', 'legacy');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.students.0.year.result', 5);
+});
+
 test('uses authoritative area semester weights and work completion date', function () {
     $definition = evaluationDefinition($this);
     evaluationEntry($this, $definition, '1');

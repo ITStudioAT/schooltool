@@ -85,6 +85,25 @@ describe('Course evaluations report', () => {
         wrapper.unmount()
     })
 
+    it('shows the selected calculation and not the legacy weighting alongside it', async () => {
+        const report = reportFixture()
+        const student = report.students[0]
+        const year = {
+            result: 3, status: 'complete',
+            trace: { rule_label: 'Prüfungsnote 1 → Gesamtnote 3' }, issues: [],
+        }
+        vi.mocked(axios.get).mockResolvedValue({
+            data: { data: { ...report, calculation_mode: 'proposed', students: [{ ...student, year }] } },
+        })
+        const wrapper = mountReport()
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('Berechnung neu')
+        expect(wrapper.text()).toContain('Prüfungsnote 1 → Gesamtnote 3')
+        expect(wrapper.text()).not.toContain('Gewichteter Mittelwert')
+        wrapper.unmount()
+    })
+
     it('discards stale responses after changing semester', async () => {
         let resolveOld: any
         vi.mocked(axios.get).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))

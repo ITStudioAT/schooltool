@@ -21,16 +21,10 @@
     </v-col>
 
     <v-col cols="12" :md="fullWidthPanel ? 12 : 6" :lg="fullWidthPanel ? 12 : 7" :xl="fullWidthPanel ? 12 : 4">
-        <section :class="{ 'teaching-settings-content-shell': !['backup', 'display'].includes(active_panel) }">
+        <section :class="{ 'teaching-settings-content-shell': !['basic', 'backup', 'display'].includes(active_panel) }">
             <v-window v-model="active_panel" class="w-100" :touch="false">
                 <v-window-item value="basic">
-                    <v-row class="w-100 ma-0" dense>
-                        <v-col cols="12" class="teaching-settings-panel-col">
-                            <ItsGridBox variant="overview" color="primary" title="Grundeinstellungen" icon="mdi-cog-outline" class="w-100">
-                                <BasicSettings />
-                            </ItsGridBox>
-                        </v-col>
-                    </v-row>
+                    <BasicSettings />
                 </v-window-item>
 
                 <v-window-item v-if="usesLegacyTeachingSettings && showBehaviourEnabled" value="behaviour">
@@ -398,7 +392,7 @@ export default {
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'action']),
         fullWidthPanel() {
-            return ['entries', 'backup', 'display', 'my_holidays'].includes(this.active_panel)
+            return ['basic', 'entries', 'backup', 'display', 'my_holidays'].includes(this.active_panel)
         },
         canManageSchoolBackups() {
             return this.config?.roles?.some((role) => ['admin', 'teaching_admin', 'super_admin'].includes(role)) === true

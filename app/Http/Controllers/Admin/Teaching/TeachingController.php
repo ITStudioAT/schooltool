@@ -204,6 +204,7 @@ class TeachingController extends Controller
             'teaching_show_games' => ['sometimes', 'boolean'],
             'teaching_show_evening_school' => ['sometimes', 'boolean'],
             'teaching_calculations_enabled' => ['sometimes', 'boolean'],
+            'teaching_grade_calculation_mode' => ['sometimes', 'required', 'string', 'in:legacy,proposed'],
             'teaching_show_calculated_grade' => ['sometimes', 'boolean'],
             'teaching_student_grade_columns' => ['sometimes', 'array:show_semester_grade,show_behaviour_grade,show_points_progress,show_stars'],
             'teaching_student_grade_columns.show_semester_grade' => ['sometimes', 'boolean'],
@@ -284,9 +285,14 @@ class TeachingController extends Controller
         if (array_key_exists('teaching_show_attendance', $validated)) {
             $auth_user->teaching_show_attendance = (bool) $validated['teaching_show_attendance'];
         }
-        if (array_key_exists('teaching_calculations_enabled', $validated)) {
+        if (array_key_exists('teaching_calculations_enabled', $validated) || isset($validated['teaching_grade_calculation_mode'])) {
             $gradeColumns = is_array($auth_user->teaching_grade_columns_by_schoolyear) ? $auth_user->teaching_grade_columns_by_schoolyear : [];
-            $gradeColumns['calculations_enabled'] = (bool) $validated['teaching_calculations_enabled'];
+            if (array_key_exists('teaching_calculations_enabled', $validated)) {
+                $gradeColumns['calculations_enabled'] = (bool) $validated['teaching_calculations_enabled'];
+            }
+            if (isset($validated['teaching_grade_calculation_mode'])) {
+                $gradeColumns['calculation_mode'] = $validated['teaching_grade_calculation_mode'];
+            }
             $auth_user->teaching_grade_columns_by_schoolyear = $gradeColumns;
         }
         if (array_key_exists('teaching_show_calculated_grade', $validated)) {
@@ -707,6 +713,7 @@ class TeachingController extends Controller
             'teaching_show_evening_school' => (bool) $user->teaching_show_evening_school,
             'teaching_course_rows_available' => Schema::hasColumns('users', ['teaching_show_works', 'teaching_show_games']),
             'teaching_calculations_enabled' => data_get($user->teaching_grade_columns_by_schoolyear, 'calculations_enabled', true) !== false,
+            'teaching_grade_calculation_mode' => $user->teachingGradeCalculationMode(),
             'teaching_show_attendance_available' => Schema::hasColumn('users', 'teaching_show_attendance'),
             'teaching_show_calculated_grade' => (bool) data_get($user->teaching_grade_columns_by_schoolyear, "{$user->schoolyear_id}.show_calculated_grade", false),
             'teaching_show_calculated_grade_by_course' => (object) data_get($user->teaching_grade_columns_by_schoolyear, "{$user->schoolyear_id}.show_calculated_grade_by_course", []),

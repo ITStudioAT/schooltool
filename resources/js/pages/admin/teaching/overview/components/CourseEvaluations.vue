@@ -3,7 +3,8 @@
         <div class="d-flex flex-wrap align-center ga-3 mb-4">
             <div>
                 <h2 class="text-h6">Auswertungen</h2>
-                <p class="text-body-2 text-medium-emphasis">Berechnung aus den gespeicherten Einträgen und Bewertungseinstellungen. Ergebnisse ohne Rundung.</p>
+                <p v-if="report?.calculation_mode === 'proposed'" class="text-body-2 text-medium-emphasis">Berechnung neu · Teilnoten und Prüfungsregel aus den Bewertungseinstellungen.</p>
+                <p v-else class="text-body-2 text-medium-emphasis">Berechnung aus den gespeicherten Einträgen und Bewertungseinstellungen. Ergebnisse ohne Rundung.</p>
             </div>
             <v-spacer />
             <v-btn-toggle v-if="report?.semester_count !== 1" :model-value="activeSemester" mandatory density="compact" color="primary"
@@ -36,7 +37,7 @@
                         <p v-if="semester.trace?.rule_label" class="text-body-2">{{ semester.trace.rule_label }}</p>
                         <p v-for="line in traceLines(semester.trace)" :key="line" class="text-caption">{{ line }}</p>
                         <p v-for="(issue, index) in semester.issues || []" :key="index"  :class="issue.severity === 'error' ? 'text-error' : 'text-medium-emphasis'">{{ issue.message }}</p>
-                        <div v-for="part in semester.parts || []" :key="part.id" class="evaluation-part mt-3 pa-3">
+                        <div v-for="part in detailedParts(semester)" :key="part.id" class="evaluation-part mt-3 pa-3">
                             <h4 class="text-subtitle-1 font-weight-bold">{{ part.name }} · {{ resultLabel(part) }}</h4>
                             <p v-if="part.trace?.rule_label" class="text-body-2">{{ part.trace.rule_label }}</p>
                             <p v-for="line in configurationLines(part.config)" :key="line" class="text-caption">{{ line }}</p>
@@ -67,7 +68,7 @@
                                 </div>
                             </details>
                         </div>
-                        <section v-if="semester.unassigned_types?.length" class="mt-3">
+                        <section v-if="report.calculation_mode !== 'proposed' && semester.unassigned_types?.length" class="mt-3">
                             <h4 class="text-subtitle-2 text-error">Nicht zugeordnete Eintragstypen</h4>
                             <p v-for="type in semester.unassigned_types" :key="type.id">{{ type.short_name }} · {{ type.name }}<span v-for="(issue, index) in type.issues || []" :key="index"> — {{ issue.message }}</span></p>
                         </section>
@@ -156,6 +157,9 @@ export default {
             if (this.report?.semester_count === 1) return student.semesters?.[0]
             return this.activeSemester === 3 ? student.year : student.semesters?.find((semester) => semester.semester === this.activeSemester)
         },
+        detailedParts(semester) {
+            return this.report?.calculation_mode === 'proposed' ? [] : semester.parts || []
+        },
         displayValue(value) {
             return value === null || value === undefined || value === '' ? '—' : String(value).replace('.', ',')
         },
@@ -208,6 +212,9 @@ export default {
         },
         traceLines(trace, types = []) {
             if (!trace) return []
+            if (trace.method?.startsWith('proposed_')) {
+                return [...new Set([trace.calculation, trace.exam_decision, ...(trace.details || [])].filter(Boolean))]
+            }
             const labels = { count: 'Anzahl', sum: 'Summe', sum_exact: 'Exakte Summe', maximum: 'Maximum', deficit: 'Defizit', deficit_exact: 'Exaktes Defizit', balance: 'Plus/Minus-Saldo', percentage: 'Anteil (%)', weighted_sum: 'Gewichtete Summe', weight_sum: 'Summe der Gewichte', numerator: 'Zähler', denominator: 'Nenner' }
             const lines = Object.entries(labels).filter(([key]) => trace[key] !== null && trace[key] !== undefined)
                 .map(([key, label]) => `${label}: ${this.displayValue(trace[key])}`)
