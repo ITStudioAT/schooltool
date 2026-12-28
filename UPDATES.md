@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.1
+
+- Aktualisiert die PHP-Bibliotheken `egulias/email-validator` auf 4.0.7 und `masterminds/html5` auf 2.13.1, um bekannte Sicherheitslücken zu schließen. Enthält auch die Änderungen aus 3.60.0.
+
 ## 3.60.0
 
 - Im Unterricht lassen sich bereits verwendete Leistungskürzel umbenennen, ohne dass erfasste Bewertungen ihre Zuordnung verlieren.
