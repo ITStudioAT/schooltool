@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.59.6
+
+- Unter "Berechnung neu" lassen sich Teilnoten gruppieren und auf beiden Ebenen gewichten: innerhalb der Gruppe und für die Gesamtnote.
+- Plus/Minus-Bewertungen können eine eigene Teilnote ergeben oder einer anderen Teilnote als Anpassung zugeordnet werden. Die Übersicht unter "Gesamtnote" zeigt die gespeicherte Zuordnung.
+
 ## 3.59.5
 
 - Stellt die bisherige Schulauswahl und die bisherige Darstellung der Unterrichts-Anmeldung wieder her. Das neue Lichtglas-Design wird erst mit Version 4 öffentlich freigegeben.

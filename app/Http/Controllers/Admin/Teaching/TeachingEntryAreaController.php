@@ -74,6 +74,17 @@ class TeachingEntryAreaController extends Controller
     {
         $user = $this->authorizedUser();
         $this->ensureAreaBelongsToUser($entryArea, $user);
+        if ($request->has('partial_note_group')) {
+            $this->savePartialNoteGroup($entryArea, $user, $request->validated('partial_note_group'));
+
+            return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+        }
+        if ($request->has('partial_note_weights')) {
+            $this->savePartialNoteWeights($entryArea, $user, $request->validated('partial_note_weights'));
+
+            return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+        }
+
         $createdParts = [];
         $createdEntryIds = [];
         DB::transaction(function () use ($request, $entryArea, $user, &$createdParts, &$createdEntryIds): void {
@@ -322,13 +333,114 @@ class TeachingEntryAreaController extends Controller
         return $resource;
     }
 
+    /** @param list<array{id: string, weight: int|float|string}> $weights */
+    private function savePartialNoteWeights(TeachingEntryArea $entryArea, User $user, array $weights): void
+    {
+        abort_unless(Schema::hasColumn('teaching_entry_areas', 'partial_note_drafts'), 409, 'Der Speicher für Teilnoten-Entwürfe ist noch nicht eingerichtet.');
+
+        DB::transaction(function () use ($entryArea, $user, $weights): void {
+            $area = TeachingEntryArea::query()->whereKey($entryArea->id)->lockForUpdate()->firstOrFail();
+            $this->ensureAreaBelongsToUser($area, $user);
+            $drafts = $area->partial_note_drafts ?? [];
+            $byId = array_column($weights, 'weight', 'id');
+            $expectedIds = collect($drafts)
+                ->filter(fn (mixed $draft): bool => is_array($draft) && is_string($draft['id'] ?? null)
+                    && in_array($draft['mode'] ?? null, [...SaveTeachingPartialNoteDraftRequest::OWN_GRADE_MODES, TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE], true))
+                ->pluck('id')
+                ->sort(SORT_STRING)
+                ->values()
+                ->all();
+
+            $submittedIds = array_keys($byId);
+            sort($submittedIds, SORT_STRING);
+            if ($expectedIds !== $submittedIds) {
+                throw ValidationException::withMessages([
+                    'partial_note_weights' => 'Bitte gewichte ausschließlich alle aktuellen eigenen Teilnoten und Gruppennoten dieses Bereichs.',
+                ]);
+            }
+
+            $area->update(['partial_note_drafts' => array_map(
+                fn (mixed $draft): mixed => is_array($draft) && is_string($draft['id'] ?? null) && isset($byId[$draft['id']])
+                    ? [...$draft, 'weight' => (float) $byId[$draft['id']]]
+                    : $draft,
+                $drafts,
+            )]);
+        });
+    }
+
+    /** @param array{id?: string, name?: string, member_ids: list<string>} $configuration */
+    private function savePartialNoteGroup(TeachingEntryArea $entryArea, User $user, array $configuration): void
+    {
+        abort_unless(Schema::hasColumn('teaching_entry_areas', 'partial_note_drafts'), 409, 'Der Speicher für Teilnoten-Entwürfe ist noch nicht eingerichtet.');
+
+        DB::transaction(function () use ($entryArea, $user, $configuration): void {
+            $area = TeachingEntryArea::query()->whereKey($entryArea->id)->lockForUpdate()->firstOrFail();
+            $this->ensureAreaBelongsToUser($area, $user);
+            $drafts = $area->partial_note_drafts ?? [];
+            $groupId = $configuration['id'] ?? null;
+            $groupIndex = $groupId === null ? null : array_find_key(
+                $drafts,
+                fn (mixed $draft): bool => is_array($draft) && ($draft['mode'] ?? null) === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE
+                    && ($draft['id'] ?? null) === $groupId,
+            );
+            abort_if($groupId !== null && $groupIndex === null, 404);
+
+            $memberIds = $configuration['member_ids'];
+            if ($memberIds === []) {
+                unset($drafts[$groupIndex]);
+                $area->update(['partial_note_drafts' => array_values($drafts)]);
+
+                return;
+            }
+
+            $ownedDraftIds = collect($drafts)
+                ->filter(fn (mixed $draft): bool => is_array($draft)
+                    && in_array($draft['mode'] ?? null, SaveTeachingPartialNoteDraftRequest::OWN_GRADE_MODES, true))
+                ->pluck('id')
+                ->all();
+            $occupiedIds = collect($drafts)
+                ->filter(fn (mixed $draft): bool => is_array($draft) && ($draft['mode'] ?? null) === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE
+                    && ($draft['id'] ?? null) !== $groupId)
+                ->flatMap(fn (array $draft): array => (array) ($draft['member_ids'] ?? []))
+                ->all();
+            if (count($memberIds) < 2 || array_diff($memberIds, $ownedDraftIds) !== [] || array_intersect($memberIds, $occupiedIds) !== []) {
+                throw ValidationException::withMessages([
+                    'partial_note_group.member_ids' => 'Wähle mindestens zwei eigene Teilnoten aus diesem Bereich, die keiner anderen Gruppe angehören.',
+                ]);
+            }
+            if ($groupIndex === null && count($drafts) >= self::MAX_PARTIAL_NOTE_DRAFTS) {
+                throw ValidationException::withMessages([
+                    'partial_note_group' => 'In diesem Bereich können höchstens 100 Teilnoten und Gruppennoten gespeichert werden.',
+                ]);
+            }
+
+            $group = [
+                'id' => $groupId ?? (string) Str::uuid(),
+                'name' => $configuration['name'],
+                'entry_definition_ids' => [],
+                'mode' => TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE,
+                'member_ids' => $memberIds,
+                'weight' => $groupIndex !== null ? ($drafts[$groupIndex]['weight'] ?? 1) : 1,
+            ];
+            if ($groupIndex === null) {
+                $drafts[] = $group;
+            } else {
+                $drafts[$groupIndex] = $group;
+            }
+            $area->update(['partial_note_drafts' => array_values($drafts)]);
+        });
+    }
+
     public function savePartialNoteDraft(SaveTeachingPartialNoteDraftRequest $request, TeachingEntryArea $entryArea): TeachingEntryAreaResource
     {
         $user = $this->authorizedUser();
         $this->ensureAreaBelongsToUser($entryArea, $user);
         abort_unless(Schema::hasColumn('teaching_entry_areas', 'partial_note_drafts'), 409, 'Der Speicher für Teilnoten-Entwürfe ist noch nicht eingerichtet.');
 
-        $payload = $request->safe()->only(['id', 'name', 'entry_definition_ids', 'mode', 'thresholds']);
+        $payload = $request->safe()->only([
+            'id', 'name', 'entry_definition_ids', 'mode', 'thresholds',
+            'target_partial_note_id', 'adjustment_method', 'adjustment_percent',
+        ]);
 
         DB::transaction(function () use ($entryArea, $user, $payload): void {
             $area = TeachingEntryArea::query()->whereKey($entryArea->id)->lockForUpdate()->firstOrFail();
@@ -348,15 +460,9 @@ class TeachingEntryAreaController extends Controller
 
             $name = trim((string) $payload['name']);
             $mode = (string) $payload['mode'];
-            $isCustomMode = in_array($mode, SaveTeachingPartialNoteDraftRequest::CUSTOM_MODES, true);
-            $expectedEntryTypeGroup = in_array($mode, SaveTeachingPartialNoteDraftRequest::SIGN_MODES, true) ? 'signs' : 'points';
-            $thresholds = $isCustomMode
-                ? [
-                    '1' => (float) $payload['thresholds']['1'],
-                    '2' => (float) $payload['thresholds']['2'],
-                    '3' => (float) $payload['thresholds']['3'],
-                    '4' => (float) $payload['thresholds']['4'],
-                ]
+            $expectedEntryTypeGroup = $this->partialNoteEntryTypeGroup($mode);
+            $thresholds = in_array($mode, SaveTeachingPartialNoteDraftRequest::THRESHOLD_MODES, true)
+                ? array_map(fn (mixed $value): int|float => $mode === 'sign_grade' ? (int) $value : (float) $value, $payload['thresholds'])
                 : null;
 
             $draftId = isset($payload['id']) && is_string($payload['id']) && $payload['id'] !== '' ? $payload['id'] : null;
@@ -386,9 +492,7 @@ class TeachingEntryAreaController extends Controller
             }
 
             if ($targetIndex !== null) {
-                $existingDraftTypeGroup = in_array($drafts[$targetIndex]['mode'] ?? null, SaveTeachingPartialNoteDraftRequest::SIGN_MODES, true)
-                    ? 'signs'
-                    : 'points';
+                $existingDraftTypeGroup = $this->partialNoteEntryTypeGroup($drafts[$targetIndex]['mode'] ?? '');
                 if ($existingDraftTypeGroup !== $expectedEntryTypeGroup) {
                     throw ValidationException::withMessages([
                         'entry_definition_ids' => 'Der Leistungsartentyp eines bestehenden Teilnoten-Entwurfs kann nicht geändert werden.',
@@ -415,11 +519,15 @@ class TeachingEntryAreaController extends Controller
                 ->keyBy('id');
 
             if ($entries->count() !== count($submittedIds)
-                || ! $entries->every(fn (TeachingEntryDefinition $entry): bool => TeachingEntryGradingPart::entryTypeGroup($entry) === $expectedEntryTypeGroup)) {
+                || ! $entries->every(fn (TeachingEntryDefinition $entry): bool => $mode === 'direct_grade'
+                    ? TeachingEntryGradingPart::isStandardGradeType($entry)
+                    : TeachingEntryGradingPart::entryTypeGroup($entry) === $expectedEntryTypeGroup)) {
                 throw ValidationException::withMessages([
-                    'entry_definition_ids' => $expectedEntryTypeGroup === 'signs'
-                        ? 'Nur Plus-/Minus-Leistungsarten der Benotung aus diesem Bereich können für diesen Modus verwendet werden.'
-                        : 'Nur Punkte-Leistungsarten der Benotung aus diesem Bereich können verwendet werden.',
+                    'entry_definition_ids' => match ($expectedEntryTypeGroup) {
+                        'signs' => 'Nur Plus-/Minus-Leistungsarten der Benotung aus diesem Bereich können für diesen Modus verwendet werden.',
+                        'grades' => 'Wähle eine Leistungsart mit Standardnoten von 1 bis 5 aus diesem Bereich.',
+                        default => 'Nur Punkte-Leistungsarten der Benotung aus diesem Bereich können verwendet werden.',
+                    },
                 ]);
             }
 
@@ -489,14 +597,56 @@ class TeachingEntryAreaController extends Controller
                 }
             }
 
+            $editedDraftId = $targetIndex !== null ? (string) $drafts[$targetIndex]['id'] : null;
+            $targetPartialNoteId = $payload['target_partial_note_id'] ?? null;
+            if ($targetPartialNoteId !== null) {
+                $targetDraft = collect($drafts)->first(fn (array $draft): bool => $draft['id'] === $targetPartialNoteId);
+                if ($targetPartialNoteId === $editedDraftId || ! in_array($targetDraft['mode'] ?? null, SaveTeachingPartialNoteDraftRequest::OWN_GRADE_MODES, true)) {
+                    throw ValidationException::withMessages([
+                        'target_partial_note_id' => 'Wähle eine andere Teilnote mit eigener Note aus diesem Bereich.',
+                    ]);
+                }
+
+                if ($payload['adjustment_method'] === SaveTeachingPartialNoteDraftRequest::EARNED_POINTS_PERCENT
+                    && ! in_array($targetDraft['mode'], SaveTeachingPartialNoteDraftRequest::POINT_GRADE_MODES, true)) {
+                    throw ValidationException::withMessages([
+                        'adjustment_method' => 'Diese Anpassung braucht eine Teilnote mit Punkten als Ziel.',
+                    ]);
+                }
+
+                if ($editedDraftId !== null && collect($drafts)->contains(
+                    fn (array $draft): bool => ($draft['mode'] ?? null) === 'sign_adjust'
+                        && ($draft['target_partial_note_id'] ?? null) === $editedDraftId
+                )) {
+                    throw ValidationException::withMessages([
+                        'mode' => 'Diese Teilnote wird bereits von einer anderen Teilnote beeinflusst und muss eine eigene Note bleiben.',
+                    ]);
+                }
+                if ($editedDraftId !== null && collect($drafts)->contains(
+                    fn (array $draft): bool => ($draft['mode'] ?? null) === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE
+                        && in_array($editedDraftId, (array) ($draft['member_ids'] ?? []), true)
+                )) {
+                    throw ValidationException::withMessages([
+                        'mode' => 'Diese Teilnote gehört zu einer Gruppennote. Entferne sie zuerst aus der Gruppe.',
+                    ]);
+                }
+            }
+
             $draft = [
-                'id' => $targetIndex !== null ? (string) $drafts[$targetIndex]['id'] : (string) Str::uuid(),
+                'id' => $editedDraftId ?? (string) Str::uuid(),
                 'name' => $name,
                 'entry_definition_ids' => $submittedIds,
                 'mode' => $mode,
             ];
             if ($thresholds !== null) {
                 $draft['thresholds'] = $thresholds;
+            }
+            if ($targetPartialNoteId !== null) {
+                $draft['target_partial_note_id'] = $targetPartialNoteId;
+                $draft['adjustment_method'] = $payload['adjustment_method'];
+                $draft['adjustment_percent'] = (float) $payload['adjustment_percent'];
+            } elseif ($targetIndex !== null && isset($drafts[$targetIndex]['weight'])) {
+                $draft['weight'] = $drafts[$targetIndex]['weight'];
             }
 
             if ($targetIndex !== null) {
@@ -509,6 +659,16 @@ class TeachingEntryAreaController extends Controller
         });
 
         return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+    }
+
+    private function partialNoteEntryTypeGroup(string $mode): ?string
+    {
+        return match ($mode) {
+            'direct_grade' => 'grades',
+            'sign_grade', 'sign_adjust' => 'signs',
+            'at_50', 'over_50', 'custom_percent', 'custom_points' => 'points',
+            default => null,
+        };
     }
 
     public function destroy(TeachingEntryArea $entryArea): JsonResponse|Response

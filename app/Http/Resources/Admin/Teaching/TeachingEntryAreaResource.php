@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Admin\Teaching;
 
+use App\Models\TeachingEntryArea;
 use App\Support\TeachingGradingAdjustmentStructure;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -74,15 +75,28 @@ class TeachingEntryAreaResource extends JsonResource
                         'entry_definition_ids' => array_values(array_map('intval', $draft['entry_definition_ids'])),
                         'mode' => (string) $draft['mode'],
                     ];
-                    if (in_array($item['mode'], ['custom_percent', 'custom_points'], true)
+                    if ($item['mode'] !== 'sign_adjust' && is_numeric($draft['weight'] ?? null)
+                        && (float) $draft['weight'] > 0 && (float) $draft['weight'] <= 1000) {
+                        $item['weight'] = (float) $draft['weight'];
+                    }
+                    if ($item['mode'] === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE) {
+                        $item['member_ids'] = array_values(array_filter((array) ($draft['member_ids'] ?? []), 'is_string'));
+                    }
+                    if ($item['mode'] === 'sign_adjust' && is_string($draft['target_partial_note_id'] ?? null)) {
+                        $item['target_partial_note_id'] = $draft['target_partial_note_id'];
+                        if (is_string($draft['adjustment_method'] ?? null) && is_numeric($draft['adjustment_percent'] ?? null)) {
+                            $item['adjustment_method'] = $draft['adjustment_method'];
+                            $item['adjustment_percent'] = (float) $draft['adjustment_percent'];
+                        }
+                    }
+                    if (in_array($item['mode'], ['custom_percent', 'custom_points', 'sign_grade'], true)
                         && is_array($draft['thresholds'] ?? null)
                         && isset($draft['thresholds']['1'], $draft['thresholds']['2'], $draft['thresholds']['3'], $draft['thresholds']['4'])) {
-                        $item['thresholds'] = (object) [
-                            '1' => (float) $draft['thresholds']['1'],
-                            '2' => (float) $draft['thresholds']['2'],
-                            '3' => (float) $draft['thresholds']['3'],
-                            '4' => (float) $draft['thresholds']['4'],
-                        ];
+                        $thresholds = array_intersect_key($draft['thresholds'], array_flip([1, 2, 3, 4]));
+                        $item['thresholds'] = (object) array_map(
+                            fn (mixed $value): int|float => $item['mode'] === 'sign_grade' ? (int) $value : (float) $value,
+                            $thresholds,
+                        );
                     }
 
                     return $item;

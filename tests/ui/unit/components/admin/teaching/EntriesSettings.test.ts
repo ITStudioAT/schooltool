@@ -786,6 +786,55 @@ describe('Teaching entries settings', () => {
         expect(button, `Expected button "${text}"`).toBeTruthy()
         return button
     }
+    const contributorButtonByName = (scope: any, name: string) => {
+        const button = scope.findAll('button.grading-overall-contributor')
+            .find((candidate: any) => candidate.get('.grading-overall-contributor-name').text() === name)
+        expect(button, `Expected contributor button "${name}"`).toBeTruthy()
+        return button
+    }
+    const targetCardSection = (dialog: any) => dialog.get('section[aria-labelledby="partial-note-target-title"]')
+    const targetCardButtons = (dialog: any) => targetCardSection(dialog).findAll('button.partial-note-target-option')
+    const targetCardByName = (dialog: any, name: string) => {
+        const button = targetCardButtons(dialog)
+            .find((candidate: any) => candidate.get('.grading-group-option-name').text() === name)
+        expect(button, `Expected target card "${name}"`).toBeTruthy()
+        return button
+    }
+    const adjustmentSection = (dialog: any) => dialog.find('section[aria-labelledby="partial-note-adjustment-title"]')
+    const adjustmentMethodCard = (dialog: any) => {
+        const section = adjustmentSection(dialog)
+        expect(section.exists(), 'Expected adjustment section').toBe(true)
+        const cards = section.findAll('button.partial-note-adjustment-option')
+        expect(cards).toHaveLength(1)
+        return cards[0]
+    }
+    const adjustmentPercentInput = (dialog: any) => dialog.find<HTMLInputElement>('input[aria-label="Pro Zeichen"]')
+    const adjustmentPercentPencil = (dialog: any) => adjustmentSection(dialog).find('button[aria-label="Prozentsatz bearbeiten"]')
+    const adjustmentPercentValue = (dialog: any) => adjustmentSection(dialog).find('.partial-note-adjustment-value')
+    const expectDraftWeightLabel = (button: any, weightText: string | null) => {
+        expect(button.find('.grading-overall-contributor-role-weight').exists()).toBe(false)
+        expect(button.text()).not.toContain('Gewicht')
+        const row = button.element.closest('.grading-overall-weighted-row') as HTMLElement | null
+        if (weightText === null) {
+            expect(row).toBeNull()
+            return
+        }
+        expect(row).not.toBeNull()
+        const weightButton = row!.querySelector('button.grading-overall-weight-button')
+        expect(weightButton).not.toBeNull()
+        expect(weightButton!.textContent?.trim()).toBe(weightText)
+        expect(button.element.contains(weightButton)).toBe(false)
+        expect(weightButton!.getAttribute('aria-label')).toContain(button.get('.grading-overall-contributor-name').text())
+        const connector = row!.querySelector('.grading-overall-weight-connector')
+        expect(connector).not.toBeNull()
+        expect(connector!.getAttribute('aria-hidden')).toBe('true')
+    }
+    const rowControl = (scope: any, name: string, selector: string) => {
+        const item = contributorButtonByName(scope, name).element.closest('li') as HTMLElement
+        const matches = scope.findAll(selector).filter((candidate: any) => candidate.element.closest('li') === item)
+        expect(matches, `Expected "${selector}" in row "${name}"`).toHaveLength(1)
+        return matches[0]
+    }
     const groupOptionByName = (dialog: any, name: string) => {
         const row = dialog.findAll('button.grading-group-option')
             .find((candidate: any) => candidate.get('.grading-group-option-name').text() === name)
@@ -1949,7 +1998,7 @@ describe('Teaching entries settings', () => {
         })
         let wrapper = mountDraft()
         const open = async () => buttonWithText(wrapper.get('.grading-available-panel'), '(Teil-)Note erstellen').trigger('click')
-        const openSaved = async () => buttonWithText(wrapper.get('.grading-overall'), 'Aufträge').trigger('click')
+        const openSaved = async () => contributorButtonByName(wrapper.get('.grading-overall'), 'Aufträge').trigger('click')
         const checkbox = (id: number) => wrapper.get<HTMLInputElement>(`.grading-available-panel input[value="${id}"]`)
         const dialog = () => wrapper.get('[role="dialog"]')
         const entryToggle = (name: string) => buttonWithText(dialog().get('[aria-labelledby="partial-note-entries-title"] [role="group"]'), name)
@@ -1976,6 +2025,8 @@ describe('Teaching entries settings', () => {
             await checkbox(101).setValue(true)
             browserDraft = JSON.stringify({ mode: 'custom_percent', percent: 40 })
             await open()
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(dialog().find('button[aria-label="Berechnungsregel bearbeiten"]').exists()).toBe(false)
             expect(percentage().element.value).toBe('40')
             expect(percentGrade(3).element.value).toBe('55')
             expect(percentGrade(2).element.value).toBe('70')
@@ -1992,6 +2043,7 @@ describe('Teaching entries settings', () => {
             browserDraft = null
             await open()
             expect(dialog().attributes('data-persistent')).toBe('true')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
             const nameInput = dialog().get<HTMLInputElement>('input[aria-label="Name der Teilnote"]')
             expect(nameInput.element.value).toBe('')
             expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
@@ -2048,7 +2100,7 @@ describe('Teaching entries settings', () => {
                 mode: 'custom_percent',
                 thresholds: { 1: 93, 2: 82.5, 3: 67.5, 4: 52.5 },
             })
-            expect(buttonWithText(wrapper.get('.grading-overall'), 'Aufträge')).toBeTruthy()
+            expect(contributorButtonByName(wrapper.get('.grading-overall'), 'Aufträge')).toBeTruthy()
             expect(wrapper.get('.grading-overall').text()).not.toContain('Teilnoten für die neue Berechnung vorbereitet.')
             expect(wrapper.get('.grading-overall-contributor-entries').text()).toBe('Auftrag A · Auftrag B')
             expect(wrapper.find('.grading-available-list input[value="101"]').exists()).toBe(false)
@@ -2056,7 +2108,30 @@ describe('Teaching entries settings', () => {
 
             wrapper.unmount()
             wrapper = mountDraft()
+            const ruleSummary = () => dialog().get('section[aria-labelledby="partial-note-rule-summary-title"]')
+            const rulePencil = () => ruleSummary().get('button[aria-label="Berechnungsregel bearbeiten"]')
             await openSaved()
+            expect(dialog().text()).toContain('Typ: Punkte')
+            expect(ruleSummary().get('h3').text()).toBe('Positiv ab eigener Prozentgrenze')
+            expect(ruleSummary().findAll('dl > div').map((row) => [row.get('dt').text(), row.get('dd').text()])).toEqual([
+                ['Note 1', 'ab 93 %'],
+                ['Note 2', 'ab 82,5 %'],
+                ['Note 3', 'ab 67,5 %'],
+                ['Note 4', 'ab 52,5 %'],
+                ['Note 5', 'unter 52,5 %'],
+            ])
+            expect(ruleSummary().findAll('button')).toHaveLength(1)
+            const modeRadios = dialog().findAll<HTMLInputElement>('input[name="partial-note-mode"]')
+            expect(modeRadios).toHaveLength(4)
+            expect(modeRadios.every((radio) => !radio.element.disabled)).toBe(true)
+            expect(mode('Positiv ab eigener Prozentgrenze').element.checked).toBe(true)
+            const radiosElement = dialog().get('[aria-label="Variante der Notengrenzen"]').element
+            expect(radiosElement.compareDocumentPosition(ruleSummary().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+            expect(dialog().text()).not.toContain('Rest berechnen')
+            expect(dialog().find('[aria-label="Positivgrenze in Prozent"]').exists()).toBe(false)
+            expect(dialog().get<HTMLInputElement>('input[aria-label="Name der Teilnote"]').element.disabled).toBe(false)
+            await rulePencil().trigger('click')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
             expect(mode('Positiv ab eigener Prozentgrenze').element.checked).toBe(true)
             expect(percentGrade(1).element.value).toBe('93')
             expect(percentGrade(2).element.value).toBe('82,5')
@@ -2065,9 +2140,13 @@ describe('Teaching entries settings', () => {
             await percentage().setValue('65')
             await buttonWithText(dialog(), 'Abbrechen').trigger('click')
             await openSaved()
+            expect(ruleSummary().findAll('dd').map((item) => item.text())[3]).toBe('ab 52,5 %')
+            expect(dialog().find('[aria-label="Positivgrenze in Prozent"]').exists()).toBe(false)
+            await rulePencil().trigger('click')
             expect(percentage().element.value).toBe('52,5')
             await entryToggle('Auftrag A').trigger('click')
             await entryToggle('Auftrag B').trigger('click')
+            expect(dialog().text()).toContain('Typ: Punkte')
             expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
             await entryToggle('Auftrag A').trigger('click')
             await entryToggle('Aufgabe C').trigger('click')
@@ -2107,9 +2186,18 @@ describe('Teaching entries settings', () => {
             })
             expect(wrapper.get('.grading-overall-contributor-entries').text()).toBe('Aufgabe C · Auftrag A')
             await openSaved()
-            expect(mode('Eigene Punktegrenzen').element.checked).toBe(true)
+            expect(ruleSummary().get('h3').text()).toBe('Eigene Punktegrenzen')
+            expect(ruleSummary().findAll('dt').map((item) => item.text())).toEqual(['Note 1', 'Note 2', 'Note 3', 'Note 4', 'Note 5'])
+            expect(ruleSummary().findAll('dd').map((item) => item.text())).toEqual([
+                'ab 24,5 Punkte', 'ab 21 Punkte', 'ab 18 Punkte', 'ab 14 Punkte', 'unter 14 Punkte',
+            ])
             expect(entryToggle('Auftrag B').attributes('aria-pressed')).toBe('false')
             expect(entryToggle('Aufgabe C').attributes('aria-pressed')).toBe('true')
+            expect(dialog().findAll('input[name="partial-note-mode"]')).toHaveLength(4)
+            expect(mode('Eigene Punktegrenzen').element.checked).toBe(true)
+            expect(dialog().find('[aria-label="Untergrenze für Note 1 in Punkten"]').exists()).toBe(false)
+            await rulePencil().trigger('click')
+            expect(mode('Eigene Punktegrenzen').element.checked).toBe(true)
             expect(points(1).element.value).toBe('24,5')
             expect(points(4).element.value).toBe('14')
             await buttonWithText(dialog(), 'Abbrechen').trigger('click')
@@ -2128,20 +2216,27 @@ describe('Teaching entries settings', () => {
     it('offers and persists the two Plus-Minus roles without showing percentage settings or other entry types', async () => {
         setActivePinia(createPinia())
         const draftId = 'c48c7783-151b-4f4c-ab07-d9f851a86746'
-        const put = vi.fn(async (_url, payload) => ({
-            data: { data: { id: 10, partial_note_drafts: [{ ...payload, id: draftId }] } },
-        }))
+        const targetDraft = { id: 'target-role-note', name: 'Bestehende Zielnote', entry_definition_ids: [104], mode: 'at_50' }
+        const serverDrafts: any[] = [{ ...targetDraft }]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload, id: payload.id ?? draftId }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
         vi.stubGlobal('axios', { put })
         const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
         const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
             data: () => ({
                 activeCategory: 'Berechnung neu',
                 activeAreaId: 10,
-                areas: [{ id: 10, name: 'Unterstufe' }],
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
                 entries: [
                     entryFixture({ id: 101, name: 'Mitarbeit', properties_mode: 'plus_minus' }),
                     entryFixture({ id: 102, name: 'Typewriter', properties_mode: 'free', fixed_properties: ['+', '−', '0'] }),
                     entryFixture({ id: 103, name: 'Punkteauftrag', properties_mode: 'points', maximum_points: 10 }),
+                    entryFixture({ id: 104, name: 'Basisaufgabe', properties_mode: 'points', maximum_points: 20 }),
                 ],
             }),
             global: {
@@ -2168,20 +2263,2791 @@ describe('Teaching entries settings', () => {
             expect(roles().findAll('label').map((label) => label.text())).toEqual(['Eigene Note', 'Beeinflusst andere Note'])
             expect(dialog().text()).not.toContain('Punkteauftrag')
             expect(dialog().text()).not.toContain('Positiv ab 50 %')
+            expect(dialog().find('#partial-note-target-title').exists()).toBe(false)
             await dialog().get('input[aria-label="Name der Teilnote"]').setValue('Mitarbeitsregel')
             await roles().get('input[value="sign_adjust"]').setValue(true)
+            expect(dialog().get('#partial-note-target-title').text()).toBe('Welche Note soll beeinflusst werden?')
+            expect(dialog().find('input[name="partial-note-target"]').exists()).toBe(false)
+            const targetCard = () => targetCardByName(dialog(), 'Bestehende Zielnote')
+            expect(targetCardSection(dialog()).get('[role="group"]').classes()).toContain('grading-group-options')
+            expect(targetCard().element.tagName).toBe('BUTTON')
+            expect(targetCard().attributes('type')).toBe('button')
+            expect(targetCard().attributes('aria-pressed')).toBe('false')
+            expect(targetCard().get('.grading-group-option-icon').attributes('icon')).toBe('mdi-target')
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await targetCard().trigger('click')
+            expect(targetCard().attributes('aria-pressed')).toBe('true')
+            expect(targetCard().classes()).toContain('grading-group-option--selected')
+            expect(targetCard().get('.grading-group-option-icon').attributes('icon')).toBe('mdi-check')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(dialog().text()).not.toContain('18 von 30')
+            expect(dialog().text()).not.toContain('Der Saldo wirkt')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
             await buttonWithText(dialog(), 'Speichern').trigger('click')
 
             const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
-            const draft = { name: 'Mitarbeitsregel', entry_definition_ids: [101, 102], mode: 'sign_adjust' }
+            const draft = {
+                name: 'Mitarbeitsregel',
+                entry_definition_ids: [101, 102],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-role-note',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            }
             await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
             expect(put).toHaveBeenLastCalledWith(endpoint, draft)
-            await buttonWithText(wrapper.get('.grading-overall'), 'Mitarbeitsregel').trigger('click')
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Mitarbeitsregel').trigger('click')
+            expect(dialog().text()).toContain('Typ: Plus/Minus')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(dialog().find('button[aria-label="Berechnungsregel bearbeiten"]').exists()).toBe(false)
             expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(true)
+            expect(targetCard().attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
             await roles().get('input[value="sign_grade"]').setValue(true)
+            expect(dialog().find('#partial-note-target-title').exists()).toBe(false)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await dialog().get('input[name="partial-note-sign-method"][value="balance_thresholds"]').setValue(true)
+            expect(dialog().text()).not.toContain('Beispiel mit +1/-1:')
+            for (const [grade, value] of [[1, '5'], [2, '4'], [3, '3'], [4, '2']] as const) {
+                await dialog().get(`input[aria-label="Untergrenze für Note ${grade} im Saldo"]`).setValue(value)
+            }
+            expect(dialog().text()).toContain('Beispiel mit +1/-1: 3 Plus und 2 Minus → Saldo +1 · Note 5')
+            await dialog().get('input[aria-label="Untergrenze für Note 4 im Saldo"]').setValue('1')
+            expect(dialog().text()).toContain('Beispiel mit +1/-1: 3 Plus und 2 Minus → Saldo +1 · Note 4')
             await buttonWithText(dialog(), 'Speichern').trigger('click')
             await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
-            expect(put).toHaveBeenLastCalledWith(endpoint, { ...draft, id: draftId, mode: 'sign_grade' })
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: draftId,
+                name: 'Mitarbeitsregel',
+                entry_definition_ids: [101, 102],
+                mode: 'sign_grade',
+                thresholds: { 1: 5, 2: 4, 3: 3, 4: 1 },
+            })
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_method')
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_percent')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('requires selecting Saldo mit Notengrenzen and only edits saved thresholds after clicking the pencil', async () => {
+        setActivePinia(createPinia())
+        const draftId = 'a6d23c80-3d0e-4d58-8b79-1f62f41f0d11'
+        const legacyDraft = { id: 'legacy-sign', name: 'Alte Saldo-Regel', entry_definition_ids: [101], mode: 'sign_grade' }
+        const targetDraft = {
+            id: 'target-saldo-note',
+            name: 'Saldo Zielnote',
+            entry_definition_ids: [103],
+            mode: 'sign_grade',
+            thresholds: { 1: 4, 2: 2, 3: 0, 4: -2 },
+        }
+        const pointTargetDraft = {
+            id: 'target-point-note',
+            name: 'Punkt Zielnote',
+            entry_definition_ids: [104],
+            mode: 'at_50',
+        }
+        const serverDrafts: any[] = [{ ...legacyDraft }, targetDraft, pointTargetDraft]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload, id: payload.id ?? draftId }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Mitarbeit', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Typewriter', properties_mode: 'free', fixed_properties: ['+', '−', '0'] }),
+                    entryFixture({ id: 103, name: 'Kursplus', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 104, name: 'Punktaufgabe', properties_mode: 'points', maximum_points: 20 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const roles = () => dialog().get('[aria-label="Rolle der Plus-Minus-Bewertung"]')
+        const saldoChoice = () => dialog().find<HTMLInputElement>('input[name="partial-note-sign-method"][value="balance_thresholds"]')
+        const saldoSection = () => dialog().find('section[aria-labelledby="partial-note-sign-thresholds-title"]')
+        const saldoSummary = () => dialog().get('section[aria-labelledby="partial-note-rule-summary-title"]')
+        const saldoSummaryPencil = () => saldoSummary().get('button[aria-label="Berechnungsregel bearbeiten"]')
+        const openSaved = () => contributorButtonByName(wrapper.get('.grading-overall'), 'Alte Saldo-Regel').trigger('click')
+        const saldo = (grade: number) => dialog().get<HTMLInputElement>(`input[aria-label="Untergrenze für Note ${grade} im Saldo"]`)
+        const saveButton = () => buttonWithText(dialog(), 'Speichern')
+        const fillSaldo = async (values: string[]) => {
+            for (const [index, value] of values.entries()) {
+                await saldo(index + 1).setValue(value)
+            }
+        }
+
+        try {
+            // Existing drafts without thresholds require a method selection before opening the fields.
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Alte Saldo-Regel').trigger('click')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(dialog().text()).toContain('Typ: Plus/Minus')
+            expect(roles().get<HTMLInputElement>('input[value="sign_grade"]').element.checked).toBe(true)
+            expect(saldoChoice().element.checked).toBe(false)
+            expect(saldoSection().exists()).toBe(false)
+            expect(dialog().text()).toContain('Wähle eine Berechnungsart für die eigene Note.')
+            expect(saveButton().element.disabled).toBe(true)
+
+            // A sign_grade target stays visible and selectable, but blocks the earned-points method and saving.
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+            expect(saldoChoice().exists()).toBe(false)
+            const saldoTargetCard = () => targetCardByName(dialog(), 'Saldo Zielnote')
+            const pointTargetCard = () => targetCardByName(dialog(), 'Punkt Zielnote')
+            expect(saldoTargetCard().attributes('aria-pressed')).toBe('false')
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            await saldoTargetCard().trigger('click')
+            expect(saldoTargetCard().attributes('aria-pressed')).toBe('true')
+            expect(adjustmentSection(dialog()).exists()).toBe(true)
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(true)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(adjustmentSection(dialog()).text()).not.toContain('Nur mit einer Punkte-Teilnote als Ziel.')
+            expect(dialog().text().split('Nur mit einer Punkte-Teilnote als Ziel.').length - 1).toBe(1)
+            expect(dialog().get('p.form-error').text()).toBe('Nur mit einer Punkte-Teilnote als Ziel.')
+            expect(saveButton().element.disabled).toBe(true)
+            await (wrapper.vm as any).savePartialNote()
+            expect(put).not.toHaveBeenCalled()
+
+            // A point target enables the explicitly selectable adjustment method and saves without thresholds.
+            await pointTargetCard().trigger('click')
+            expect(pointTargetCard().attributes('aria-pressed')).toBe('true')
+            expect(saldoTargetCard().attributes('aria-pressed')).toBe('false')
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(false)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: 'legacy-sign',
+                name: 'Alte Saldo-Regel',
+                entry_definition_ids: [101],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-point-note',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            })
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('thresholds')
+
+            // Saved sign_adjust never shows a summary; switching back to sign_grade lets the user choose the balance method.
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Alte Saldo-Regel').trigger('click')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(dialog().find('button[aria-label="Berechnungsregel bearbeiten"]').exists()).toBe(false)
+            expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(true)
+            expect(pointTargetCard().attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            await roles().get('input[value="sign_grade"]').setValue(true)
+            expect(dialog().find('#partial-note-target-title').exists()).toBe(false)
+            expect(saldoChoice().element.checked).toBe(false)
+            await saldoChoice().setValue(true)
+            expect(saldoSection().exists()).toBe(true)
+
+            // Missing, equal, wrongly ordered and non-integer boundaries block saving.
+            expect(saveButton().element.disabled).toBe(true)
+            await fillSaldo(['3', '0', '-1', ''])
+            expect(dialog().text()).toContain('Bitte alle vier Saldo-Grenzen eingeben.')
+            expect(saveButton().element.disabled).toBe(true)
+            await fillSaldo(['3', '0', '0', '-1'])
+            expect(dialog().text()).toContain('mehr Saldo')
+            expect(saveButton().element.disabled).toBe(true)
+            await fillSaldo(['1', '3', '0', '-1'])
+            expect(saveButton().element.disabled).toBe(true)
+            await fillSaldo(['3', '1,5', '0', '-1'])
+            expect(dialog().text()).toContain('ganze Saldo-Zahlen')
+            expect(saveButton().element.disabled).toBe(true)
+
+            // Valid negative and zero values pass and survive role switches inside the dialog.
+            await fillSaldo(['3', '0', '-1', '-3'])
+            expect(saveButton().element.disabled).toBe(false)
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+            expect(saldoSection().exists()).toBe(false)
+            await roles().get('input[value="sign_grade"]').setValue(true)
+            expect(saldo(1).element.value).toBe('3')
+            expect(saldo(2).element.value).toBe('0')
+            expect(saldo(3).element.value).toBe('-1')
+            expect(saldo(4).element.value).toBe('-3')
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: 'legacy-sign',
+                name: 'Alte Saldo-Regel',
+                entry_definition_ids: [101],
+                mode: 'sign_grade',
+                thresholds: { 1: 3, 2: 0, 3: -1, 4: -3 },
+            })
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('target_partial_note_id')
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_method')
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_percent')
+
+            // Saved Saldo summary sits below the unchanged role radios and hides only method/fields until pencil click.
+            await openSaved()
+            expect(dialog().text()).toContain('Typ: Plus/Minus')
+            expect(saldoSummary().get('h3').text()).toBe('Saldo mit Notengrenzen')
+            expect(roles().get<HTMLInputElement>('input[value="sign_grade"]').element.checked).toBe(true)
+            expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(false)
+            expect(roles().element.compareDocumentPosition(saldoSummary().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+            expect(saldoChoice().exists()).toBe(false)
+            expect(saldoSection().exists()).toBe(false)
+            expect(saldoSummary().findAll('dd').map((item) => item.text())).toEqual(['ab +3', 'ab 0', 'ab -1', 'ab -3', 'unter -3'])
+
+            await saldoSummaryPencil().trigger('click')
+            expect(roles().get<HTMLInputElement>('input[value="sign_grade"]').element.checked).toBe(true)
+            expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(false)
+            expect(saldoChoice().element.checked).toBe(true)
+            expect(saldoSection().exists()).toBe(true)
+            expect(saldo(1).element.value).toBe('3')
+            expect(saldo(2).element.value).toBe('0')
+            expect(saldo(3).element.value).toBe('-1')
+            expect(saldo(4).element.value).toBe('-3')
+            await saldo(1).setValue('4')
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            await openSaved()
+            expect(saldoSummary().findAll('dd')[0].text()).toBe('ab +4')
+            expect(saldoSection().exists()).toBe(false)
+
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+            expect(dialog().find('#partial-note-target-title').exists()).toBe(true)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            expect(saldoTargetCard().attributes('aria-pressed')).toBe('false')
+            await saldoTargetCard().trigger('click')
+            expect(saldoTargetCard().attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(true)
+            expect(saveButton().element.disabled).toBe(true)
+            await pointTargetCard().trigger('click')
+            expect(pointTargetCard().attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(saveButton().element.disabled).toBe(true)
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(saveButton().element.disabled).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: 'legacy-sign',
+                name: 'Alte Saldo-Regel',
+                entry_definition_ids: [101],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-point-note',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            })
+
+            // Creating a new Plus-Minus note defaults to Eigene Note, but does not choose a calculation method.
+            const available = wrapper.get('.grading-available-panel')
+            await available.get('input[value="102"]').setValue(true)
+            await buttonWithText(available, '(Teil-)Note erstellen').trigger('click')
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(roles().get<HTMLInputElement>('input[value="sign_grade"]').element.checked).toBe(true)
+            expect(saldoChoice().element.checked).toBe(false)
+            expect(saldoSection().exists()).toBe(false)
+            await saldoChoice().setValue(true)
+            for (const grade of [1, 2, 3, 4]) {
+                expect(saldo(grade).element.value).toBe('')
+            }
+            expect(saveButton().element.disabled).toBe(true)
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it.each([
+        { mode: 'at_50', typeLabel: 'Punkte', propertiesMode: 'points', otherMode: 'over_50' },
+        { mode: 'over_50', typeLabel: 'Punkte', propertiesMode: 'points', otherMode: 'at_50' },
+        { mode: 'sign_adjust', typeLabel: 'Plus/Minus', propertiesMode: 'plus_minus', otherMode: 'sign_adjust' },
+    ])('keeps saved partial note mode $mode directly selectable without summary or pencil', async ({ mode, typeLabel, propertiesMode, otherMode }) => {
+        setActivePinia(createPinia())
+        const draft = { id: `static-${mode}`, name: 'Statische Regel', entry_definition_ids: [101], mode }
+        const serverDrafts: any[] = [{ ...draft }, {
+            id: 'static-target-note',
+            name: 'Statische Zielnote',
+            entry_definition_ids: [103],
+            mode: 'at_50',
+        }]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload, id: payload.id ?? draft.id }
+            const index = serverDrafts.findIndex((item) => item.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((item) => ({ ...item })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Auftrag A', properties_mode: propertiesMode, maximum_points: 10 }),
+                    entryFixture({ id: 102, name: 'Auftrag B', properties_mode: propertiesMode, maximum_points: 20 }),
+                    entryFixture({ id: 103, name: 'Zielaufgabe', properties_mode: 'points', maximum_points: 20 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const openSaved = () => contributorButtonByName(wrapper.get('.grading-overall'), 'Statische Regel').trigger('click')
+        const expectNoSummaryOrThresholds = () => {
+            expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+            expect(dialog().find('button[aria-label="Berechnungsregel bearbeiten"]').exists()).toBe(false)
+            expect(dialog().findAll('input:not([type="radio"])').map((input) => input.attributes('aria-label'))).toEqual(['Name der Teilnote'])
+            expect(dialog().text()).not.toContain('Rest berechnen')
+        }
+
+        try {
+            await openSaved()
+            expect(dialog().text()).toContain('Teilnote bearbeiten')
+            expect(dialog().text()).toContain(`Typ: ${typeLabel}`)
+            const radios = dialog().findAll<HTMLInputElement>('input[name="partial-note-mode"]')
+            expect(radios.length).toBe(propertiesMode === 'points' ? 4 : 2)
+            expect(radios.every((radio) => !radio.element.disabled)).toBe(true)
+            expect(radios.find((radio) => radio.element.checked)?.attributes('value')).toBe(mode)
+            expectNoSummaryOrThresholds()
+
+            // Radios stay directly selectable without pencil and save unchanged payloads without thresholds.
+            if (otherMode !== mode) {
+                await dialog().get(`input[name="partial-note-mode"][value="${otherMode}"]`).setValue(true)
+            } else {
+                // Legacy sign_adjust without a target stays visible but requires choosing a target and adjustment method before saving.
+                expect(dialog().get('#partial-note-target-title').text()).toBe('Welche Note soll beeinflusst werden?')
+                expect(adjustmentSection(dialog()).exists()).toBe(false)
+                expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+                // Sign roles stay directly switchable and never summarize sign_adjust.
+                await dialog().get('input[name="partial-note-mode"][value="sign_grade"]').setValue(true)
+                expect(dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]').exists()).toBe(false)
+                expect(dialog().find('#partial-note-target-title').exists()).toBe(false)
+                expect(adjustmentSection(dialog()).exists()).toBe(false)
+                await dialog().get(`input[name="partial-note-mode"][value="${mode}"]`).setValue(true)
+                expect(dialog().find('#partial-note-target-title').exists()).toBe(true)
+                await targetCardByName(dialog(), 'Statische Zielnote').trigger('click')
+                expect(targetCardByName(dialog(), 'Statische Zielnote').attributes('aria-pressed')).toBe('true')
+                expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+                expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+                expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+                expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+                await adjustmentMethodCard(dialog()).trigger('click')
+                expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+                expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+                expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+                expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
+            }
+            expectNoSummaryOrThresholds()
+            await buttonWithText(dialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: draft.id,
+                name: 'Statische Regel',
+                entry_definition_ids: [101],
+                mode: otherMode,
+                ...(otherMode === 'sign_adjust'
+                    ? {
+                        target_partial_note_id: 'static-target-note',
+                        adjustment_method: 'earned_points_percent',
+                        adjustment_percent: 5,
+                    }
+                    : {}),
+            })
+            if (otherMode !== 'sign_adjust') {
+                expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_method')
+                expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_percent')
+            }
+
+            await openSaved()
+            const reopenedChecked = dialog().findAll<HTMLInputElement>('input[name="partial-note-mode"]')
+                .find((radio) => radio.element.checked)
+            expect(reopenedChecked?.attributes('value')).toBe(otherMode)
+            expectNoSummaryOrThresholds()
+            if (otherMode === 'sign_adjust') {
+                expect(targetCardByName(dialog(), 'Statische Zielnote').attributes('aria-pressed')).toBe('true')
+                expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+                expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            } else {
+                expect(adjustmentSection(dialog()).exists()).toBe(false)
+            }
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('zeigt eine einzelne Zielnote ohne Vorauswahl, speichert sie wieder ausgewählt und lässt sie bei eigener Note weg', async () => {
+        setActivePinia(createPinia())
+        const targetDraft = {
+            id: 'target-uuid-1',
+            name: 'Notenfundament',
+            entry_definition_ids: [103],
+            mode: 'at_50',
+        }
+        const serverDrafts: any[] = [{ ...targetDraft }]
+        let resolveFirstPut: (() => void) | null = null
+        const put = vi.fn((_url: string, payload: any) => {
+            const saved = { ...payload, id: payload.id ?? 'created-adjust-note' }
+            const applySaved = () => {
+                const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+                if (index >= 0) serverDrafts.splice(index, 1, saved)
+                else serverDrafts.push(saved)
+                return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+            }
+            if (!resolveFirstPut) {
+                return new Promise((resolve) => {
+                    resolveFirstPut = () => resolve(applySaved())
+                })
+            }
+            return Promise.resolve(applySaved())
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Mitarbeit Basis', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Bonusplus', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 103, name: 'Punktfundament', properties_mode: 'points', maximum_points: 20 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const vm = wrapper.vm as any
+        const roles = () => dialog().get('[aria-label="Rolle der Plus-Minus-Bewertung"]')
+        const targetSection = () => dialog().find('section[aria-labelledby="partial-note-target-title"]')
+        const targetOptions = () => dialog().findAll<HTMLButtonElement>('section[aria-labelledby="partial-note-target-title"] button.partial-note-target-option')
+        const saveButton = () => buttonWithText(dialog(), 'Speichern')
+
+        try {
+            await wrapper.get('.grading-available-panel input[value="102"]').setValue(true)
+            await buttonWithText(wrapper.get('.grading-available-panel'), '(Teil-)Note erstellen').trigger('click')
+            await dialog().get('input[aria-label="Name der Teilnote"]').setValue('Notenanpassung Kurs')
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+
+            // Heading and wide target cards sit directly below the unchanged role radios; a single option is not preselected.
+            expect(roles().attributes('role')).toBe('radiogroup')
+            expect(targetSection().exists()).toBe(true)
+            expect(roles().element.compareDocumentPosition(targetSection().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+            expect(targetSection().get('h3').text()).toBe('Welche Note soll beeinflusst werden?')
+            const targetGroup = targetSection().get('[role="group"]')
+            expect(targetGroup.classes()).toContain('grading-group-options')
+            expect(targetSection().find('[role="radiogroup"]').exists()).toBe(false)
+            expect(targetSection().find('.partial-note-option').exists()).toBe(false)
+            expect(dialog().find('input[name="partial-note-target"]').exists()).toBe(false)
+            expect(targetOptions()).toHaveLength(1)
+            expect(targetOptions()[0].element.tagName).toBe('BUTTON')
+            expect(targetOptions()[0].attributes('type')).toBe('button')
+            expect(targetOptions()[0].classes()).toContain('grading-group-option')
+            expect(targetOptions()[0].get('.grading-group-option-name').text()).toBe('Notenfundament')
+            expect(targetOptions()[0].attributes('aria-pressed')).toBe('false')
+            expect(targetOptions()[0].element.disabled).toBe(false)
+            expect(targetSection().text()).toContain('Notenfundament')
+
+            // Missing target blocks saving via button and method guard.
+            expect(saveButton().element.disabled).toBe(true)
+            expect(dialog().text()).toContain('Wähle aus, welche Note beeinflusst werden soll.')
+            await vm.savePartialNote()
+            expect(put).not.toHaveBeenCalled()
+
+            await targetOptions()[0].trigger('click')
+            expect(vm.partialNoteForm.targetPartialNoteId).toBe('target-uuid-1')
+            expect(targetOptions()[0].attributes('aria-pressed')).toBe('true')
+            expect(adjustmentSection(dialog()).exists()).toBe(true)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentSection(dialog()).findAll('button')).toHaveLength(1)
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            const percentPencil = adjustmentPercentPencil(dialog())
+            expect(percentPencil.attributes('icon')).toBe('mdi-pencil-outline')
+            expect(percentPencil.attributes('variant')).toBe('tonal')
+            expect(percentPencil.attributes('color')).toBe('primary')
+            expect(percentPencil.attributes('width')).toBe('44')
+            expect(percentPencil.attributes('height')).toBe('44')
+            expect(percentPencil.element.disabled).toBe(false)
+            expect(saveButton().element.disabled).toBe(false)
+
+            // Switching to own grade hides the target UI; switching back preserves the chosen target and method.
+            await roles().get('input[value="sign_grade"]').setValue(true)
+            expect(targetSection().exists()).toBe(false)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(dialog().text()).not.toContain('Welche Note soll beeinflusst werden?')
+            await roles().get('input[value="sign_adjust"]').setValue(true)
+            expect(targetOptions()[0].attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+
+            // While saving, target and method buttons are disabled and ignore further clicks.
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(vm.isSavingPartialNote).toBe(true))
+            expect(targetOptions().every((button) => button.element.disabled)).toBe(true)
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(true)
+            expect(adjustmentPercentPencil(dialog()).element.disabled).toBe(true)
+            await vm.selectPartialNoteTarget('other-target-id')
+            expect(vm.partialNoteForm.targetPartialNoteId).toBe('target-uuid-1')
+            await vm.selectPartialNoteAdjustmentMethod('other-method')
+            expect(vm.partialNoteForm.adjustmentMethod).toBe('earned_points_percent')
+            await vm.editPartialNoteAdjustmentPercent()
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            resolveFirstPut!()
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+
+            expect(put).toHaveBeenNthCalledWith(1, endpoint, {
+                name: 'Notenanpassung Kurs',
+                entry_definition_ids: [102],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-uuid-1',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            })
+            expect(typeof put.mock.calls[0][1].target_partial_note_id).toBe('string')
+            expect(typeof put.mock.calls[0][1].adjustment_percent).toBe('number')
+
+            // Reloading the saved partial note restores target_partial_note_id and compact adjustment method/value.
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Notenanpassung Kurs').trigger('click')
+            expect(roles().get<HTMLInputElement>('input[value="sign_adjust"]').element.checked).toBe(true)
+            expect(targetSection().get('h3').text()).toBe('Welche Note soll beeinflusst werden?')
+            expect(targetOptions()).toHaveLength(1)
+            expect(targetOptions()[0].attributes('aria-pressed')).toBe('true')
+            expect(targetOptions()[0].get('.grading-group-option-name').text()).toBe('Notenfundament')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(false)
+
+            // Switching to own grade (sign_grade) shows Saldo rules instead and saves without target or adjustment fields.
+            await roles().get('input[value="sign_grade"]').setValue(true)
+            expect(targetSection().exists()).toBe(false)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(targetOptions()).toHaveLength(0)
+            await dialog().get('input[name="partial-note-sign-method"][value="balance_thresholds"]').setValue(true)
+            for (const [grade, value] of [[1, '4'], [2, '2'], [3, '0'], [4, '-2']] as const) {
+                await dialog().get(`input[aria-label="Untergrenze für Note ${grade} im Saldo"]`).setValue(value)
+            }
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: 'created-adjust-note',
+                name: 'Notenanpassung Kurs',
+                entry_definition_ids: [102],
+                mode: 'sign_grade',
+                thresholds: { 1: 4, 2: 2, 3: 0, 4: -2 },
+            })
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('target_partial_note_id')
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_method')
+            expect(put.mock.calls.at(-1)?.[1]).not.toHaveProperty('adjustment_percent')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('zeigt als Zielnote nur zulässige gespeicherte Teilnoten des aktiven Bereichs ohne sich selbst oder andere sign_adjust', async () => {
+        setActivePinia(createPinia())
+        const serverDrafts: any[] = [
+            { id: 'self-adjust-draft', name: 'Selbstregel Plus', entry_definition_ids: [101], mode: 'sign_adjust', target_partial_note_id: 'target-at-50' },
+            { id: 'other-adjust-draft', name: 'Andere Anpassung', entry_definition_ids: [102], mode: 'sign_adjust', target_partial_note_id: 'target-at-50' },
+            { id: 'target-at-50', name: 'Ziel At 50', entry_definition_ids: [201], mode: 'at_50' },
+            { id: 'target-over-50', name: 'Ziel Over 50', entry_definition_ids: [202], mode: 'over_50' },
+            { id: 'target-custom-percent', name: 'Ziel Eigene Prozente', entry_definition_ids: [203], mode: 'custom_percent', thresholds: { 1: 90, 2: 75, 3: 60, 4: 40 } },
+            { id: 'target-custom-points', name: 'Ziel Eigene Punkte', entry_definition_ids: [204], mode: 'custom_points', thresholds: { 1: 20, 2: 15, 3: 10, 4: 5 } },
+            { id: 'target-sign-grade', name: 'Ziel Eigene Saldonote', entry_definition_ids: [103], mode: 'sign_grade', thresholds: { 1: 5, 2: 3, 3: 1, 4: -1 } },
+            { id: 'disallowed-sum-draft', name: 'Summenmodus Note', entry_definition_ids: [205], mode: 'sum_percent' },
+        ]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload, id: payload.id ?? 'new-adjust-draft' }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [
+                    { id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts },
+                    { id: 11, name: 'Oberstufe', partial_note_drafts: [
+                        { id: 'foreign-area-draft', name: 'Fremdbereich Zielnote', entry_definition_ids: [301], mode: 'at_50' },
+                    ] },
+                ],
+                gradingParts: [
+                    { id: 20, teaching_entry_area_id: 10, name: 'Gesamtnote Schriftlich', points_assessment_mode: 'sum_percent', allowed_entry_types: 'points', weight: 1 },
+                ],
+                entries: [
+                    entryFixture({ id: 101, name: 'Eigene Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Fremde Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 103, name: 'Saldo Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 201, name: 'Punktaufgabe A', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 202, name: 'Punktaufgabe B', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 203, name: 'Punktaufgabe C', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 204, name: 'Punktaufgabe D', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 205, name: 'Punktaufgabe E', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 105, name: 'Gruppenleistung', properties_mode: 'points', maximum_points: 20, teaching_entry_grading_part_id: 20 }),
+                    entryFixture({ id: 106, name: 'Freie Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 301, name: 'Fremdbereich Plus', properties_mode: 'plus_minus', teaching_entry_area_id: 11 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const targetLabels = () => targetCardButtons(dialog()).map((card: any) => card.get('.grading-group-option-name').text())
+        const pressedTargets = () => targetCardSection(dialog()).findAll('button[aria-pressed="true"]')
+        const expectedTargets = [
+            'Ziel At 50', 'Ziel Over 50', 'Ziel Eigene Prozente', 'Ziel Eigene Punkte', 'Ziel Eigene Saldonote',
+        ]
+
+        try {
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Selbstregel Plus').trigger('click')
+            expect(dialog().get('input[name="partial-note-mode"][value="sign_adjust"]').element.checked).toBe(true)
+            expect(targetCardByName(dialog(), 'Ziel At 50').attributes('aria-pressed')).toBe('true')
+            expect(pressedTargets()).toHaveLength(1)
+            expect(targetLabels()).toEqual(expectedTargets)
+            for (const forbidden of [
+                'Selbstregel Plus', 'Andere Anpassung', 'Gesamtnote Schriftlich', 'Freie Plusleistung', 'Summenmodus Note', 'Fremdbereich Zielnote',
+            ]) {
+                expect(targetCardSection(dialog()).text()).not.toContain(forbidden)
+            }
+
+            // Exclusive aria-pressed on target buttons.
+            await targetCardByName(dialog(), 'Ziel Over 50').trigger('click')
+            expect(pressedTargets()).toHaveLength(1)
+            expect(targetCardByName(dialog(), 'Ziel Over 50').attributes('aria-pressed')).toBe('true')
+            expect(targetCardByName(dialog(), 'Ziel At 50').attributes('aria-pressed')).toBe('false')
+            await targetCardByName(dialog(), 'Ziel At 50').trigger('click')
+            expect(targetCardByName(dialog(), 'Ziel At 50').attributes('aria-pressed')).toBe('true')
+
+            // Legacy sign_adjust without a stored rule needs an explicit method choice; default 5 % can then be saved directly.
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
+            await buttonWithText(dialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                id: 'self-adjust-draft',
+                name: 'Selbstregel Plus',
+                entry_definition_ids: [101],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-at-50',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            })
+
+            // A new dialog starts without preselected target and still excludes sign_adjust drafts and unassigned entries as targets.
+            await wrapper.get('.grading-available-panel input[value="106"]').setValue(true)
+            await buttonWithText(wrapper.get('.grading-available-panel'), '(Teil-)Note erstellen').trigger('click')
+            expect(buttonWithText(dialog().get('[aria-labelledby="partial-note-entries-title"] [role="group"]'), 'Freie Plusleistung')).toBeTruthy()
+            await dialog().get('input[name="partial-note-mode"][value="sign_adjust"]').setValue(true)
+            expect(targetLabels()).toEqual(expectedTargets)
+            expect(pressedTargets()).toHaveLength(0)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('lässt ältere Teilnoten ohne Zielnote sichtbar, verlangt eine Auswahl und zeigt bei leerem Zielbestand einen Hinweis', async () => {
+        setActivePinia(createPinia())
+        const legacyAdjust = { id: 'legacy-adjust-no-target', name: 'Unvollständige Anpassung', entry_definition_ids: [101], mode: 'sign_adjust' }
+        const onlyTarget = {
+            id: 'only-target-note',
+            name: 'Retter Note',
+            entry_definition_ids: [102],
+            mode: 'custom_points',
+            thresholds: { 1: 18, 2: 14, 3: 10, 4: 6 },
+        }
+        const serverDrafts: any[] = [{ ...legacyAdjust }, onlyTarget]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const mountWithDrafts = (drafts: any[]) => shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: drafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Plusleistung Eins', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Plusleistung Zwei', properties_mode: 'plus_minus' }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        let wrapper = mountWithDrafts(serverDrafts)
+        try {
+            // Legacy sign_adjust without target stays visible in Gesamtnote with hint and must be given a target before saving again.
+            expect(wrapper.get('.grading-overall').text()).toContain('Keine gültige Zielnote zugeordnet')
+            expect(contributorButtonByName(wrapper.get('.grading-overall'), 'Unvollständige Anpassung').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note')
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Unvollständige Anpassung').trigger('click')
+            const dialog = () => wrapper.get('[role="dialog"]')
+            expect(dialog().get('input[name="partial-note-mode"][value="sign_adjust"]').element.checked).toBe(true)
+            expect(targetCardButtons(dialog())).toHaveLength(1)
+            expect(targetCardByName(dialog(), 'Retter Note').attributes('aria-pressed')).toBe('false')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await (wrapper.vm as any).savePartialNote()
+            expect(put).not.toHaveBeenCalled()
+
+            await targetCardByName(dialog(), 'Retter Note').trigger('click')
+            expect(targetCardByName(dialog(), 'Retter Note').attributes('aria-pressed')).toBe('true')
+            expect(adjustmentSection(dialog()).exists()).toBe(true)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            expect(dialog().get('p.form-error').text()).toBe('Wähle eine Anpassung aus.')
+            await (wrapper.vm as any).savePartialNote()
+            expect(put).not.toHaveBeenCalled()
+
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
+            await buttonWithText(dialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                id: 'legacy-adjust-no-target',
+                name: 'Unvollständige Anpassung',
+                entry_definition_ids: [101],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'only-target-note',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 5,
+            })
+            expect(wrapper.get('.grading-overall').text()).not.toContain('Keine gültige Zielnote zugeordnet')
+            expect(contributorButtonByName(wrapper.get('.grading-overall'), 'Unvollständige Anpassung').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±5 % der Punkte')
+            wrapper.unmount()
+
+            // Empty state: only self and other sign_adjust exist -> hint instead of an empty target button group, saving blocked.
+            serverDrafts.splice(0, serverDrafts.length,
+                { ...legacyAdjust },
+                { id: 'other-only-adjust', name: 'Zweitanpassung', entry_definition_ids: [102], mode: 'sign_adjust', target_partial_note_id: 'legacy-adjust-no-target' },
+            )
+            wrapper = mountWithDrafts(serverDrafts)
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Unvollständige Anpassung').trigger('click')
+            const emptyDialog = wrapper.get('[role="dialog"]')
+            const targetSection = emptyDialog.get('section[aria-labelledby="partial-note-target-title"]')
+            expect(targetSection.get('h3').text()).toBe('Welche Note soll beeinflusst werden?')
+            expect(targetSection.find('.partial-note-options').exists()).toBe(false)
+            expect(targetSection.find('.grading-group-options').exists()).toBe(false)
+            expect(targetSection.find('[role="radiogroup"]').exists()).toBe(false)
+            expect(targetSection.find('[role="group"]').exists()).toBe(false)
+            expect(targetSection.find('p.text-body-2').text()).toContain('keine andere Teilnote')
+            expect(targetSection.findAll('button').length).toBe(0)
+            expect(emptyDialog.findAll('input[name="partial-note-target"]')).toHaveLength(0)
+            expect(buttonWithText(emptyDialog, 'Speichern').element.disabled).toBe(true)
+            await (wrapper.vm as any).savePartialNote()
+            expect(put).toHaveBeenCalledTimes(1)
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('ordnet gespeicherte sign_adjust-Teilnote unter der gültigen Zielnote ein und zeigt fehlerhafte Ziele sichtbar', async () => {
+        setActivePinia(createPinia())
+        const serverDrafts: any[] = [
+            { id: 'target-a', name: 'Basis Zielnote', entry_definition_ids: [201], mode: 'at_50' },
+            {
+                id: 'adjust-1', name: 'Anpassung Eins', entry_definition_ids: [101], mode: 'sign_adjust',
+                target_partial_note_id: 'target-a', adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+            { id: 'adjust-2', name: 'Anpassung Zwei', entry_definition_ids: [102], mode: 'sign_adjust', target_partial_note_id: 'target-a' },
+            { id: 'own-saldo', name: 'Eigene Saldo Teilnote', entry_definition_ids: [105], mode: 'sign_grade', thresholds: { 1: 5, 2: 3, 3: 1, 4: -1 } },
+            { id: 'adjust-missing', name: 'Anpassung ohne Ziel', entry_definition_ids: [103], mode: 'sign_adjust' },
+            { id: 'adjust-self', name: 'Anpassung Selbstziel', entry_definition_ids: [104], mode: 'sign_adjust', target_partial_note_id: 'adjust-self' },
+            { id: 'adjust-on-adjust', name: 'Anpassung auf Anpassung', entry_definition_ids: [106], mode: 'sign_adjust', target_partial_note_id: 'adjust-1' },
+            {
+                id: 'adjust-unknown', name: 'Anpassung Unbekanntes Ziel', entry_definition_ids: [107], mode: 'sign_adjust',
+                target_partial_note_id: 'missing-target-id', adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+            { id: 'target-sum-mode', name: 'Alter Summenmodus', entry_definition_ids: [202], mode: 'sum_percent' },
+            { id: 'adjust-bad-mode', name: 'Anpassung Unzulaessiger Modus', entry_definition_ids: [108], mode: 'sign_adjust', target_partial_note_id: 'target-sum-mode' },
+        ]
+        const put = vi.fn(async (_url: string, payload: any) => {
+            const saved = { ...payload }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                gradingParts: [
+                    { id: 20, teaching_entry_area_id: 10, name: 'Klassenarbeit', points_assessment_mode: 'sum_percent', allowed_entry_types: 'points', weight: 1 },
+                ],
+                entries: [
+                    entryFixture({ id: 101, name: 'Plus Alpha', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Plus Beta', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 103, name: 'Plus Gamma', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 104, name: 'Plus Delta', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 105, name: 'Plus Epsilon', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 106, name: 'Plus Zeta', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 107, name: 'Plus Eta', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 108, name: 'Plus Theta', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 201, name: 'Aufgabe Basis', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 202, name: 'Aufgabe Summe', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 301, name: 'Schularbeit A', properties_mode: 'points', maximum_points: 20, teaching_entry_grading_part_id: 20 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const vm = wrapper.vm as any
+        const overall = () => wrapper.get('.grading-overall')
+        const rootList = () => overall().get('ul.grading-overall-contributors')
+        const directItems = (list: any) => list.findAll('li').filter((item: any) => item.element.parentElement === list.element)
+        const itemByName = (list: any, name: string) => {
+            const item = directItems(list).find((candidate: any) => {
+                const button = candidate.find('button.grading-overall-contributor')
+                return button.exists() && button.get('.grading-overall-contributor-name').text() === name
+            })
+            expect(item, `Expected top-level contributor item "${name}"`).toBeTruthy()
+            return item
+        }
+        const buttonsNamed = (name: string) => overall().findAll('button.grading-overall-contributor')
+            .filter((button: any) => button.get('.grading-overall-contributor-name').text() === name)
+        const childNamesOf = (targetName: string) => {
+            const targetItem = itemByName(rootList(), targetName)
+            const subList = targetItem.find('ul.grading-overall-subcontributors')
+            if (!subList.exists()) return []
+            return directItems(subList).map((item: any) => item.get('button.grading-overall-contributor .grading-overall-contributor-name').text())
+        }
+        const dialog = () => wrapper.get('[role="dialog"]')
+
+        try {
+            // Valid saved assignments sit in one semantic sublist under their target in original order, once each.
+            expect(childNamesOf('Basis Zielnote')).toEqual(['Anpassung Eins', 'Anpassung Zwei'])
+            expectDraftWeightLabel(itemByName(rootList(), 'Basis Zielnote').get('button.grading-overall-contributor'), 'Gewicht 1')
+            expect(buttonsNamed('Anpassung Eins')).toHaveLength(1)
+            expect(buttonsNamed('Anpassung Zwei')).toHaveLength(1)
+            for (const name of ['Anpassung Eins', 'Anpassung Zwei']) {
+                const expectedEntry = name === 'Anpassung Eins' ? 'Plus Alpha' : 'Plus Beta'
+                const item = directItems(itemByName(rootList(), 'Basis Zielnote').get('ul.grading-overall-subcontributors'))
+                    .find((candidate: any) => candidate.get('button.grading-overall-contributor .grading-overall-contributor-name').text() === name)
+                expect(item.get('v-icon.grading-overall-subitem-arrow').attributes('icon')).toBe('mdi-arrow-up-left')
+                expect(item.get('v-icon.grading-overall-subitem-arrow').attributes('aria-hidden')).toBe('true')
+                expect(item.text()).not.toContain('Beeinflusst diese Note')
+                expect(item.get('.grading-overall-contributor-entries').text()).toBe(expectedEntry)
+                expect(item.find('.grading-overall-weight').exists()).toBe(false)
+                expect(item.find('.grading-overall-contributor-hint').exists()).toBe(false)
+                const button = item.get('button.grading-overall-contributor')
+                const copy = button.get('.grading-overall-contributor-copy').element
+                expect(copy.children).toHaveLength(2)
+                expect(copy.children[0].classList.contains('grading-overall-contributor-name')).toBe(true)
+                expect(copy.children[1].classList.contains('grading-overall-contributor-role')).toBe(true)
+                if (name === 'Anpassung Eins') {
+                    expect(button.get('.grading-overall-contributor-role').text()).toBe('Beeinflusst andere Note · ±5 % der Punkte')
+                    expect(button.get('.grading-overall-contributor-adjustment').text()).toBe('· ±5 % der Punkte')
+                } else {
+                    expect(button.get('.grading-overall-contributor-role').text()).toBe('Beeinflusst andere Note')
+                    expect(button.find('.grading-overall-contributor-adjustment').exists()).toBe(false)
+                }
+            }
+
+            // Invalid targets (missing, self, other sign_adjust, unknown id, disallowed mode) stay editable at top level with hint.
+            const invalidNames = [
+                'Anpassung ohne Ziel', 'Anpassung Selbstziel', 'Anpassung auf Anpassung', 'Anpassung Unbekanntes Ziel', 'Anpassung Unzulaessiger Modus',
+            ]
+            for (const name of invalidNames) {
+                expect(buttonsNamed(name)).toHaveLength(1)
+                const item = itemByName(rootList(), name)
+                expect(item.get('.grading-overall-contributor-hint').text()).toBe('Keine gültige Zielnote zugeordnet')
+                expect(item.get('button.grading-overall-contributor .grading-overall-contributor-role').text()).toBe('Beeinflusst andere Note')
+                expect(item.find('ul.grading-overall-subcontributors').exists()).toBe(false)
+            }
+            expect(overall().findAll('.grading-overall-contributor-hint')).toHaveLength(5)
+            expectDraftWeightLabel(itemByName(rootList(), 'Eigene Saldo Teilnote').get('button.grading-overall-contributor'), 'Gewicht 1')
+
+            // Legacy contributors keep their plain button without an artificial role line.
+            const legacyName = vm.neuOverallSummary.contributors[0]?.name
+            expect(legacyName).toBeTruthy()
+            const legacyButton = contributorButtonByName(overall(), legacyName)
+            expect(legacyButton.find('.grading-overall-contributor-role').exists()).toBe(false)
+
+            // Clicking an indented child opens the normal edit dialog for that child; legacy rule stays unsaved until method chosen.
+            await buttonsNamed('Anpassung Zwei')[0].trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(true)
+            expect(vm.editingPartialNoteId).toBe('adjust-2')
+            expect(dialog().get('#partial-note-dialog-title').text()).toBe('Teilnote bearbeiten')
+            expect(targetCardByName(dialog(), 'Basis Zielnote').attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+
+            // Clicking an invalid-target row opens it too; selecting a target changes nothing in summary before Save.
+            await contributorButtonByName(overall(), 'Anpassung ohne Ziel').trigger('click')
+            expect(vm.editingPartialNoteId).toBe('adjust-missing')
+            expect(targetCardByName(dialog(), 'Basis Zielnote').attributes('aria-pressed')).toBe('false')
+            await targetCardByName(dialog(), 'Basis Zielnote').trigger('click')
+            expect(vm.partialNoteForm.targetPartialNoteId).toBe('target-a')
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(true)
+            expect(childNamesOf('Basis Zielnote')).toEqual(['Anpassung Eins', 'Anpassung Zwei'])
+            expect(itemByName(rootList(), 'Anpassung ohne Ziel').get('.grading-overall-contributor-hint').text())
+                .toBe('Keine gültige Zielnote zugeordnet')
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+            expect(itemByName(rootList(), 'Anpassung ohne Ziel').exists()).toBe(true)
+
+            // Only the server-confirmed save updates nesting, overview suffix and sends the adjustment contract.
+            await contributorButtonByName(overall(), 'Anpassung ohne Ziel').trigger('click')
+            await targetCardByName(dialog(), 'Basis Zielnote').trigger('click')
+            await adjustmentMethodCard(dialog()).trigger('click')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            await adjustmentPercentPencil(dialog()).trigger('click')
+            await vi.waitFor(() => expect(document.activeElement).toBe(adjustmentPercentInput(dialog()).element))
+            await adjustmentPercentInput(dialog()).setValue('2,5')
+            const saveButton = buttonWithText(dialog(), 'Speichern')
+            expect(saveButton.element.disabled).toBe(false)
+            await saveButton.trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                id: 'adjust-missing',
+                name: 'Anpassung ohne Ziel',
+                entry_definition_ids: [103],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-a',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 2.5,
+            })
+            expect(childNamesOf('Basis Zielnote')).toEqual(['Anpassung Eins', 'Anpassung Zwei', 'Anpassung ohne Ziel'])
+            expect(buttonsNamed('Anpassung ohne Ziel')).toHaveLength(1)
+            expect(contributorButtonByName(overall(), 'Anpassung ohne Ziel').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±2,5 % der Punkte')
+            expect(contributorButtonByName(overall(), 'Anpassung Zwei').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note')
+            expect(overall().findAll('.grading-overall-contributor-hint')).toHaveLength(4)
+
+            // Reopening the saved decimal rule shows compact value and selection again.
+            await contributorButtonByName(overall(), 'Anpassung ohne Ziel').trigger('click')
+            expect(targetCardByName(dialog(), 'Basis Zielnote').attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('2,5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('bearbeitet Pro Zeichen bei sign_adjust per Pencil mit Default 5 %, Komma und Grenzen und lädt Werte beim Wiederöffnen', async () => {
+        setActivePinia(createPinia())
+        const serverDrafts: any[] = [
+            { id: 'target-at-50', name: 'Ziel At 50', entry_definition_ids: [104], mode: 'at_50' },
+            { id: 'target-saldo', name: 'Ziel Eigene Saldonote', entry_definition_ids: [105], mode: 'sign_grade', thresholds: { 1: 4, 2: 2, 3: 0, 4: -2 } },
+            {
+                id: 'saved-adjust', name: 'Bestehende Anpassung', entry_definition_ids: [103], mode: 'sign_adjust',
+                target_partial_note_id: 'target-at-50', adjustment_method: 'earned_points_percent', adjustment_percent: 2.5,
+            },
+        ]
+        const put = vi.fn(async (_url: string, payload: any) => {
+            const saved = { ...payload, id: payload.id ?? 'created-percent-adjust' }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 103, name: 'Bestehende Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Freie Plusleistung', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 104, name: 'Punktaufgabe A', properties_mode: 'points', maximum_points: 30 }),
+                    entryFixture({ id: 105, name: 'Saldo Plusleistung', properties_mode: 'plus_minus' }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const vm = wrapper.vm as any
+        const saveButton = () => buttonWithText(dialog(), 'Speichern')
+        const openNamed = (name: string) => contributorButtonByName(wrapper.get('.grading-overall'), name).trigger('click')
+        const percentLabel = () => adjustmentSection(dialog()).get('.partial-note-adjustment-label').text()
+
+        try {
+            // Reopening a saved rule shows method selection and compact current percent without input or explanation text.
+            await openNamed('Bestehende Anpassung')
+            expect(targetCardByName(dialog(), 'Ziel At 50').attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(percentLabel()).toContain('Pro Zeichen')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('2,5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            for (const absentText of ['18 von 30', '18,9', 'Der Saldo wirkt', 'Plus addiert', 'Minus zieht']) {
+                expect(dialog().text()).not.toContain(absentText)
+            }
+            expect(saveButton().element.disabled).toBe(false)
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+
+            // New flow: target first, explicit method card second, compact 5 % default without input.
+            await wrapper.get('.grading-available-panel input[value="102"]').setValue(true)
+            await buttonWithText(wrapper.get('.grading-available-panel'), '(Teil-)Note erstellen').trigger('click')
+            await dialog().get('input[aria-label="Name der Teilnote"]').setValue('Prozentregel Neu')
+            await dialog().get('input[name="partial-note-mode"][value="sign_adjust"]').setValue(true)
+            expect(adjustmentSection(dialog()).exists()).toBe(false)
+
+            await targetCardByName(dialog(), 'Ziel At 50').trigger('click')
+            const targetSection = targetCardSection(dialog())
+            expect(targetSection.element.compareDocumentPosition(adjustmentSection(dialog()).element) & Node.DOCUMENT_POSITION_FOLLOWING)
+                .toBeTruthy()
+            expect(adjustmentSection(dialog()).get('h3').text()).toBe('Anpassung')
+            const methodButton = adjustmentMethodCard(dialog())
+            expect(methodButton.element.tagName).toBe('BUTTON')
+            expect(methodButton.attributes('type')).toBe('button')
+            expect(methodButton.classes()).toContain('grading-group-option')
+            expect(methodButton.get('.grading-group-option-name').text()).toBe('± % der erreichten Punkte')
+            expect(methodButton.attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            expect(dialog().get('p.form-error').text()).toBe('Wähle eine Anpassung aus.')
+            await vm.savePartialNote()
+            expect(put).not.toHaveBeenCalled()
+
+            await methodButton.trigger('click')
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentMethodCard(dialog()).get('.grading-group-option-icon').attributes('icon')).toBe('mdi-check')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('5 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(saveButton().element.disabled).toBe(false)
+
+            // Pencil opens and focuses the field; invalid bounds, non-numbers and >4 decimals block button and method save.
+            await adjustmentPercentPencil(dialog()).trigger('click')
+            await vi.waitFor(() => expect(adjustmentPercentInput(dialog()).exists()).toBe(true))
+            await vi.waitFor(() => expect(document.activeElement).toBe(adjustmentPercentInput(dialog()).element))
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentInput(dialog()).element.value).toBe('5')
+            expect(adjustmentPercentInput(dialog()).attributes('suffix')).toBe('%')
+            expect(adjustmentPercentInput(dialog()).attributes('inputmode')).toBe('decimal')
+
+            const invalidValues = ['', '0', '0,0000', '-5', '100,5', '1,23456', '5.', 'abc']
+            for (const invalid of invalidValues) {
+                await adjustmentPercentInput(dialog()).setValue(invalid)
+                expect(saveButton().element.disabled).toBe(true)
+                expect(dialog().get('p.form-error').text()).toContain('höchstens vier Nachkommastellen')
+                await vm.savePartialNote()
+                expect(put).not.toHaveBeenCalled()
+            }
+
+            // Boundary min and inclusive max are valid; four decimal places with comma convert to Number.
+            await adjustmentPercentInput(dialog()).setValue('0,0001')
+            expect(saveButton().element.disabled).toBe(false)
+            await adjustmentPercentInput(dialog()).setValue('12,3456')
+            expect(saveButton().element.disabled).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                name: 'Prozentregel Neu',
+                entry_definition_ids: [102],
+                mode: 'sign_adjust',
+                target_partial_note_id: 'target-at-50',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 12.3456,
+            })
+            expect(typeof put.mock.calls.at(-1)?.[1].adjustment_percent).toBe('number')
+            expect(contributorButtonByName(wrapper.get('.grading-overall'), 'Prozentregel Neu').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±12,3456 % der Punkte')
+
+            // Reopening after save is compact again and saves the unchanged current value.
+            await openNamed('Prozentregel Neu')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('12,3456 %')
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put.mock.calls.at(-1)?.[1]).toMatchObject({ id: 'created-percent-adjust', adjustment_percent: 12.3456 })
+
+            // Switching to an incompatible sign_grade target disables the method and blocks save with one short hint.
+            const callsBefore = put.mock.calls.length
+            await openNamed('Prozentregel Neu')
+            await targetCardByName(dialog(), 'Ziel Eigene Saldonote').trigger('click')
+            expect(targetCardByName(dialog(), 'Ziel Eigene Saldonote').attributes('aria-pressed')).toBe('true')
+            expect(adjustmentSection(dialog()).exists()).toBe(true)
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(true)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('false')
+            expect(adjustmentPercentPencil(dialog()).exists()).toBe(false)
+            expect(adjustmentPercentInput(dialog()).exists()).toBe(false)
+            expect(adjustmentSection(dialog()).text()).toBe('Anpassung± % der erreichten Punkte')
+            expect(dialog().text().split('Nur mit einer Punkte-Teilnote als Ziel.').length - 1).toBe(1)
+            expect(dialog().get('p.form-error').text()).toBe('Nur mit einer Punkte-Teilnote als Ziel.')
+            expect(saveButton().element.disabled).toBe(true)
+            await vm.selectPartialNoteAdjustmentMethod('earned_points_percent')
+            await vm.savePartialNote()
+            expect(put.mock.calls.length).toBe(callsBefore)
+
+            // Switching back to a compatible point target restores the selected method and current value.
+            await targetCardByName(dialog(), 'Ziel At 50').trigger('click')
+            expect(adjustmentMethodCard(dialog()).element.disabled).toBe(false)
+            expect(adjustmentMethodCard(dialog()).attributes('aria-pressed')).toBe('true')
+            expect(adjustmentPercentValue(dialog()).text()).toBe('12,3456 %')
+
+            await adjustmentPercentPencil(dialog()).trigger('click')
+            await adjustmentPercentInput(dialog()).setValue('100')
+            expect(saveButton().element.disabled).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put.mock.calls.at(-1)?.[1]).toMatchObject({
+                mode: 'sign_adjust',
+                adjustment_method: 'earned_points_percent',
+                adjustment_percent: 100,
+            })
+            expect(contributorButtonByName(wrapper.get('.grading-overall'), 'Prozentregel Neu').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±100 % der Punkte')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('zeigt im eingerückten Übersichtsbutton nur gültige gespeicherte Regeln als Zusatz und lässt alte Zuordnungen ohne Regel lesbar', async () => {
+        setActivePinia(createPinia())
+        const childDrafts = [
+            { id: 'rule-int', name: 'Regel Sieben', adjustment_method: 'earned_points_percent', adjustment_percent: 7 },
+            { id: 'rule-dec', name: 'Regel Dezimal', adjustment_method: 'earned_points_percent', adjustment_percent: 0.25 },
+            { id: 'rule-max', name: 'Regel Maximum', adjustment_method: 'earned_points_percent', adjustment_percent: 100 },
+            { id: 'rule-none', name: 'Ohne Regel' },
+            { id: 'rule-bad-method', name: 'Fremde Methode', adjustment_method: 'other_method', adjustment_percent: 5 },
+            { id: 'rule-zero', name: 'Regel Null', adjustment_method: 'earned_points_percent', adjustment_percent: 0 },
+            { id: 'rule-over', name: 'Regel Über 100', adjustment_method: 'earned_points_percent', adjustment_percent: 120 },
+            { id: 'rule-5dec', name: 'Regel Fünf Stellen', adjustment_method: 'earned_points_percent', adjustment_percent: 1.23456 },
+        ].map((draft, index) => ({
+            entry_definition_ids: [101 + index],
+            mode: 'sign_adjust',
+            target_partial_note_id: 'target-a',
+            ...draft,
+        }))
+        const expectedRoles: Record<string, string> = {
+            'Regel Sieben': 'Beeinflusst andere Note · ±7 % der Punkte',
+            'Regel Dezimal': 'Beeinflusst andere Note · ±0,25 % der Punkte',
+            'Regel Maximum': 'Beeinflusst andere Note · ±100 % der Punkte',
+            'Ohne Regel': 'Beeinflusst andere Note',
+            'Fremde Methode': 'Beeinflusst andere Note',
+            'Regel Null': 'Beeinflusst andere Note',
+            'Regel Über 100': 'Beeinflusst andere Note',
+            'Regel Fünf Stellen': 'Beeinflusst andere Note',
+        }
+        const serverDrafts: any[] = [
+            { id: 'target-a', name: 'Punkt Basis', entry_definition_ids: [201], mode: 'at_50' },
+            { id: 'target-saldo', name: 'Saldo Basis', entry_definition_ids: [202], mode: 'sign_grade', thresholds: { 1: 4, 2: 2, 3: 0, 4: -2 } },
+            ...childDrafts,
+            {
+                id: 'rule-on-saldo-target', name: 'Regel Auf Saldo', entry_definition_ids: [110], mode: 'sign_adjust',
+                target_partial_note_id: 'target-saldo', adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+            {
+                id: 'own-note-with-stray-fields', name: 'Eigene Note Mit Feldern', entry_definition_ids: [203], mode: 'at_50',
+                adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+        ]
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    ...childDrafts.map((draft, index) => entryFixture({ id: 101 + index, name: `Plus ${index + 1}`, properties_mode: 'plus_minus' })),
+                    entryFixture({ id: 110, name: 'Plus Ziel Saldo', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 201, name: 'Punkt A', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 202, name: 'Punkt B', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 203, name: 'Punkt C', properties_mode: 'points', maximum_points: 20 }),
+                ],
+            }),
+            global,
+        })
+
+        try {
+            const overall = wrapper.get('.grading-overall')
+            for (const [name, expectedRole] of Object.entries(expectedRoles)) {
+                const button = contributorButtonByName(overall, name)
+                expect(button.get('.grading-overall-contributor-role').text()).toBe(expectedRole)
+                expect(button.find('.grading-overall-contributor-adjustment').exists())
+                    .toBe(expectedRole.includes('·'))
+                const copy = button.get('.grading-overall-contributor-copy').element
+                expect(copy.children[0].classList.contains('grading-overall-contributor-name')).toBe(true)
+                expect(copy.children[1].classList.contains('grading-overall-contributor-role')).toBe(true)
+            }
+            // Incompatible sign_grade target and non-sign_adjust modes never show the rule suffix.
+            expect(contributorButtonByName(overall, 'Regel Auf Saldo').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note')
+            expectDraftWeightLabel(contributorButtonByName(overall, 'Eigene Note Mit Feldern'), 'Gewicht 1')
+            expect(contributorButtonByName(overall, 'Eigene Note Mit Feldern').find('.grading-overall-contributor-adjustment').exists())
+                .toBe(false)
+            expect(overall.findAll('.grading-overall-contributor-adjustment')).toHaveLength(3)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('gewichtet zwei eigene Teilnoten inline rechts atomar und speichert ohne name', async () => {
+        setActivePinia(createPinia())
+        const ownDrafts = [
+            { id: 'own-1', name: 'Eigene Eins', entry_definition_ids: [101], mode: 'at_50' },
+            { id: 'own-2', name: 'Eigene Zwei', entry_definition_ids: [102], mode: 'sign_grade', thresholds: { 1: 4, 2: 2, 3: 0, 4: -2 } },
+            {
+                id: 'adjust-child', name: 'Anpassung Kind', entry_definition_ids: [103], mode: 'sign_adjust',
+                target_partial_note_id: 'own-1', adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+        ]
+        const area11Drafts = [{ id: 'other-area-own', name: 'Fremdbereich Eigene', entry_definition_ids: [301], mode: 'at_50', weight: 9 }]
+        const areas = [
+            { id: 10, name: 'Unterstufe', semester_count: 2, partial_note_drafts: ownDrafts },
+            { id: 11, name: 'Oberstufe', partial_note_drafts: area11Drafts },
+        ]
+        const put = vi.fn(async (_url: string, payload: any) => {
+            const weightsById = new Map(payload.partial_note_weights.map((row: any) => [row.id, row.weight]))
+            const nextDrafts = areas[0].partial_note_drafts.map((draft: any) => weightsById.has(draft.id)
+                ? { ...draft, weight: weightsById.get(draft.id) }
+                : draft)
+            return {
+                data: {
+                    data: {
+                        id: 10,
+                        name: 'NICHT ÜBERNEHMEN',
+                        semester_count: 1,
+                        partial_note_drafts: nextDrafts.map((draft: any) => ({ ...draft })),
+                    },
+                },
+            }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas,
+                gradingParts: [
+                    { id: 20, teaching_entry_area_id: 10, name: 'Klassenarbeit', points_assessment_mode: 'sum_percent', allowed_entry_types: 'points', weight: 1 },
+                ],
+                entries: [
+                    entryFixture({ id: 101, name: 'Plus A', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 102, name: 'Plus B', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 103, name: 'Plus C', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 201, name: 'Punkt A', properties_mode: 'points', maximum_points: 20, teaching_entry_grading_part_id: 20 }),
+                    entryFixture({ id: 301, name: 'Fremd A', properties_mode: 'points', maximum_points: 20, teaching_entry_area_id: 11 }),
+                ],
+            }),
+            global,
+        })
+
+        const vm = wrapper.vm as any
+        const overall = () => wrapper.get('.grading-overall')
+        const inlineInput = (name: string) => rowControl(overall(), name, 'input.grading-overall-weight-input')
+
+        try {
+            // No draft header button or dialog; each own draft has its own right-side weight button, adjustment and legacy rows have none.
+            expect(overall().find('.partial-note-weight-action').exists()).toBe(false)
+            expect(overall().text()).not.toContain('Teilnoten gewichten')
+            expect(overall().find('.grading-overall-header button').exists()).toBe(false)
+            expect(wrapper.find('[aria-labelledby="partial-note-weight-dialog-title"]').exists()).toBe(false)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Eins'), 'Gewicht 1')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Zwei'), 'Gewicht 1')
+            expect(contributorButtonByName(overall(), 'Anpassung Kind').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±5 % der Punkte')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Anpassung Kind'), null)
+            const legacyContributorName = vm.neuOverallSummary.contributors[0]?.name
+            expect(legacyContributorName).toBeTruthy()
+            expectDraftWeightLabel(contributorButtonByName(overall(), legacyContributorName), null)
+            expect(overall().findAll('button.grading-overall-weight-button')).toHaveLength(2)
+            expect(overall().findAll('.grading-overall-contributor-entries')[0].text()).toBe('Plus A')
+
+            // Weight button click replaces only that weight button, focuses the input and never opens the partial note dialog.
+            await rowControl(overall(), 'Eigene Eins', 'button.grading-overall-weight-button').trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(false)
+            expect(vm.editingPartialNoteWeightKey).toBe('partial-note-own-1')
+            expect(overall().find('input.grading-overall-weight-input').element.value).toBe('1')
+            expect(inlineInput('Eigene Eins').attributes('aria-label')).toBe('Gewicht Eigene Eins')
+            expect(inlineInput('Eigene Eins').attributes('inputmode')).toBe('decimal')
+            expect(inlineInput('Eigene Eins').attributes('type')).toBe('text')
+            expect(overall().findAll('button.grading-overall-weight-button')).toHaveLength(1)
+            expect(rowControl(overall(), 'Eigene Zwei', 'button.grading-overall-weight-button').element.disabled).toBe(true)
+            expect(contributorButtonByName(overall(), 'Eigene Eins').element.disabled).toBe(true)
+            await vi.waitFor(() => expect(document.activeElement).toBe(inlineInput('Eigene Eins').element))
+
+            // Only one inline editor at a time; blur never saves.
+            vm.startPartialNoteWeightEdit('partial-note-own-2')
+            expect(vm.editingPartialNoteWeightKey).toBe('partial-note-own-1')
+            await inlineInput('Eigene Eins').setValue('2')
+            await inlineInput('Eigene Eins').trigger('blur')
+            expect(put).not.toHaveBeenCalled()
+            expect(inlineInput('Eigene Eins').element.value).toBe('2')
+
+            // Confirm via check button sends one atomic PUT for all own drafts and only updates partial_note_drafts.
+            await rowControl(overall(), 'Eigene Eins', 'button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(vm.editingPartialNoteWeightKey).toBeNull())
+            expect(vm.isSavingPartialNoteWeights).toBe(false)
+            expect(vm.partialNoteDialogOpen).toBe(false)
+            expect(put).toHaveBeenCalledTimes(1)
+            expect(put).toHaveBeenCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_weights: [
+                    { id: 'own-1', weight: 2 },
+                    { id: 'own-2', weight: 1 },
+                ],
+            })
+            expect(put.mock.calls[0][1]).not.toHaveProperty('name')
+            expect(Object.keys(put.mock.calls[0][1])).toEqual(['partial_note_weights'])
+
+            const currentArea10 = vm.areas.find((area: any) => area.id === 10)
+            const currentArea11 = vm.areas.find((area: any) => area.id === 11)
+            expect(currentArea10.name).toBe('Unterstufe')
+            expect(currentArea10.semester_count).toBe(2)
+            expect(currentArea10.partial_note_drafts.find((draft: any) => draft.id === 'own-1').weight).toBe(2)
+            expect(currentArea10.partial_note_drafts.find((draft: any) => draft.id === 'own-2').weight).toBe(1)
+            expect(currentArea10.partial_note_drafts.find((draft: any) => draft.id === 'adjust-child').weight).toBeUndefined()
+            expect(currentArea11.partial_note_drafts).toEqual(area11Drafts)
+
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Eins'), 'Gewicht 2')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Zwei'), 'Gewicht 1')
+
+            // Separate Teilnoten button still opens the Teilnoten dialog when no inline weight editor is active.
+            await contributorButtonByName(overall(), 'Eigene Eins').trigger('click')
+            expect(vm.partialNoteDialogOpen).toBe(true)
+            expect(vm.editingPartialNoteId).toBe('own-1')
+            expect(openDialog(wrapper).text()).toContain('Teilnote bearbeiten')
+            vm.closePartialNoteDialog()
+            await vm.$nextTick()
+
+            // Decimal comma via Enter saves 2.5 and formats back to Gewicht 2,5; Abbrechen discards without request.
+            await rowControl(overall(), 'Eigene Eins', 'button.grading-overall-weight-button').trigger('click')
+            expect(inlineInput('Eigene Eins').element.value).toBe('2')
+            await inlineInput('Eigene Eins').setValue('2,5')
+            await inlineInput('Eigene Eins').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(vm.editingPartialNoteWeightKey).toBeNull())
+            expect(put).toHaveBeenCalledTimes(2)
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_weights: [
+                    { id: 'own-1', weight: 2.5 },
+                    { id: 'own-2', weight: 1 },
+                ],
+            })
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Eins'), 'Gewicht 2,5')
+
+            await rowControl(overall(), 'Eigene Eins', 'button.grading-overall-weight-button').trigger('click')
+            expect(inlineInput('Eigene Eins').element.value).toBe('2,5')
+            await inlineInput('Eigene Eins').setValue('8')
+            await rowControl(overall(), 'Eigene Eins', 'button.grading-overall-weight-cancel').trigger('click')
+            await vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false)
+            expect(put).toHaveBeenCalledTimes(2)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Eigene Eins'), 'Gewicht 2,5')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('zeigt inline Teilnoten-Gewichte erst ab zwei eigenen Drafts, getrennt von Legacy-Gewichtung und auch in PROD', async () => {
+        setActivePinia(createPinia())
+        const twoOwnDrafts = [
+            { id: 'own-a', name: 'Eigene A', entry_definition_ids: [101], mode: 'custom_points', thresholds: { 1: 18, 2: 14, 3: 10, 4: 6 } },
+            { id: 'own-b', name: 'Eigene B', entry_definition_ids: [102], mode: 'at_50', weight: 3 },
+        ]
+        const baseFixture = (drafts: any[]) => ({
+            activeCategory: 'Berechnung neu',
+            activeAreaId: 10,
+            areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: drafts }],
+            entries: [
+                entryFixture({ id: 101, name: 'Aufgabe A', properties_mode: 'points', maximum_points: 20 }),
+                entryFixture({ id: 102, name: 'Aufgabe B', properties_mode: 'points', maximum_points: 20 }),
+                entryFixture({ id: 103, name: 'Plus A', properties_mode: 'plus_minus' }),
+            ],
+        })
+        const mountCase = (drafts: any[], legacyDisabled = false) => shallowMount({
+            ...Entries,
+            beforeMount() {},
+            computed: { ...(Entries as any).computed, legacyNeuCalculationMutationsDisabled: () => legacyDisabled },
+        }, {
+            attachTo: document.body,
+            data: () => baseFixture(drafts),
+            global: overviewMountOptions(vi.fn(), 'Berechnung neu').global,
+        })
+
+        const cases = [
+            [],
+            [twoOwnDrafts[0]],
+            [
+                twoOwnDrafts[0],
+                { id: 'only-adjust', name: 'Nur Anpassung', entry_definition_ids: [103], mode: 'sign_adjust', target_partial_note_id: 'own-a' },
+            ],
+            [
+                { id: 'adjust-a', name: 'Anpassung A', entry_definition_ids: [103], mode: 'sign_adjust' },
+                { id: 'adjust-b', name: 'Anpassung B', entry_definition_ids: [103], mode: 'sign_adjust' },
+            ],
+        ]
+        for (const drafts of cases) {
+            const wrapper = mountCase(drafts)
+            try {
+                const overall = wrapper.get('.grading-overall')
+                expect(overall.find('.partial-note-weight-action').exists()).toBe(false)
+                expect(overall.find('button.grading-overall-weight-button').exists()).toBe(false)
+                expect(overall.find('.grading-overall-weight-connector').exists()).toBe(false)
+                expect(overall.text()).not.toContain('Gewicht ')
+                if (drafts.some((draft) => draft.id === 'own-a')) {
+                    expect(contributorButtonByName(overall, 'Eigene A').get('.grading-overall-contributor-role').text())
+                        .toBe('Eigene Note')
+                    expectDraftWeightLabel(contributorButtonByName(overall, 'Eigene A'), null)
+                }
+                for (const draft of drafts.filter((item) => item.mode === 'sign_adjust')) {
+                    expectDraftWeightLabel(contributorButtonByName(overall, draft.name), null)
+                }
+                ;(wrapper.vm as any).startPartialNoteWeightEdit('partial-note-own-a')
+                expect((wrapper.vm as any).editingPartialNoteWeightKey).toBeNull()
+                expect(overall.find('input.grading-overall-weight-input').exists()).toBe(false)
+            } finally {
+                wrapper.unmount()
+            }
+        }
+
+        // PROD disables legacy mutation actions, but draft contributors and their inline weight buttons stay usable.
+        const put = vi.fn(async (_url: string, payload: any) => ({
+            data: {
+                data: {
+                    id: 10,
+                    partial_note_drafts: twoOwnDrafts.map((draft) => ({
+                        ...draft,
+                        weight: payload.partial_note_weights.find((row: any) => row.id === draft.id)?.weight ?? draft.weight,
+                    })),
+                },
+            },
+        }))
+        vi.stubGlobal('axios', { put })
+        const prodWrapper = mountCase(twoOwnDrafts, true)
+        try {
+            const prodOverall = prodWrapper.get('.grading-overall')
+            expect((prodWrapper.vm as any).legacyNeuCalculationMutationsDisabled).toBe(true)
+            expect(prodOverall.get('.grading-overall-header').findAll('button')).toHaveLength(0)
+            expect(contributorButtonByName(prodOverall, 'Eigene A').element.disabled).toBe(false)
+            expectDraftWeightLabel(contributorButtonByName(prodOverall, 'Eigene B'), 'Gewicht 3')
+
+            await rowControl(prodOverall, 'Eigene A', 'button.grading-overall-weight-button').trigger('click')
+            expect((prodWrapper.vm as any).partialNoteDialogOpen).toBe(false)
+            expect(rowControl(prodWrapper.get('.grading-overall'), 'Eigene A', 'input.grading-overall-weight-input').attributes('inputmode')).toBe('decimal')
+            await rowControl(prodWrapper.get('.grading-overall'), 'Eigene A', 'input.grading-overall-weight-input').setValue('4')
+            await rowControl(prodWrapper.get('.grading-overall'), 'Eigene A', 'button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect((prodWrapper.vm as any).editingPartialNoteWeightKey).toBeNull())
+            expect(put).toHaveBeenCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_weights: [
+                    { id: 'own-a', weight: 4 },
+                    { id: 'own-b', weight: 3 },
+                ],
+            })
+            expectDraftWeightLabel(contributorButtonByName(prodWrapper.get('.grading-overall'), 'Eigene A'), 'Gewicht 4')
+            expect(put.mock.calls[0][1]).toEqual({
+                partial_note_weights: [
+                    { id: 'own-a', weight: 4 },
+                    { id: 'own-b', weight: 3 },
+                ],
+            })
+        } finally {
+            prodWrapper.unmount()
+        }
+
+        // Legacy actionLabel 'Gewichtung bearbeiten' and legacy dialog stay separate from inline draft weights.
+        const legacyCollisionWrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => {
+                const fixture = berechnungNeuLockFixture()
+                fixture.areas[0].grading_part_groups = []
+                fixture.areas[0].partial_note_drafts = [
+                    ...twoOwnDrafts,
+                    { id: 'adjust-under', name: 'Angeschoben', entry_definition_ids: [103], mode: 'sign_adjust', target_partial_note_id: 'own-a' },
+                ]
+                return {
+                    ...fixture,
+                    activeCategory: 'Berechnung neu',
+                    activeAreaId: 10,
+                }
+            },
+            global: overviewMountOptions(vi.fn(), 'Berechnung neu').global,
+        })
+        try {
+            const vm = legacyCollisionWrapper.vm as any
+            expect(vm.neuOverallSummary.actionLabel).toBe('Gewichtung bearbeiten')
+            const header = legacyCollisionWrapper.get('.grading-overall-header')
+            expect(header.findAll('button').map((button) => button.text())).toEqual(['Gewichtung bearbeiten'])
+            expect(header.find('.partial-note-weight-action').exists()).toBe(false)
+
+            const legacyOverall = legacyCollisionWrapper.get('.grading-overall')
+            expectDraftWeightLabel(contributorButtonByName(legacyOverall, 'Eigene A'), 'Gewicht 1')
+            expectDraftWeightLabel(contributorButtonByName(legacyOverall, 'Angeschoben'), null)
+
+            // Inline weight button opens neither legacy nor Teilnoten dialog; legacy header button still opens legacy weight dialog.
+            await rowControl(legacyOverall, 'Eigene A', 'button.grading-overall-weight-button').trigger('click')
+            expect(vm.editingPartialNoteWeightKey).toBe('partial-note-own-a')
+            expect(vm.gradingWeightDialogOpen).toBe(false)
+            expect(vm.partialNoteDialogOpen).toBe(false)
+            await rowControl(legacyOverall, 'Eigene A', 'input.grading-overall-weight-input').trigger('keydown', { key: 'Escape' })
+            await legacyCollisionWrapper.vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(put).toHaveBeenCalledTimes(1)
+
+            await buttonWithText(header, 'Gewichtung bearbeiten').trigger('click')
+            expect(vm.gradingWeightDialogOpen).toBe(true)
+            expect(vm.partialNoteDialogOpen).toBe(false)
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            vm.closeGradingWeightDialog()
+        } finally {
+            legacyCollisionWrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('prüft inline Gewichtsgrenzen, Komma, Retry, Escape-Fokus und Kontextschutz auch bei A-B-A-Wechsel', async () => {
+        setActivePinia(createPinia())
+        const initialDrafts = [
+            { id: 'own-a', name: 'Alpha', entry_definition_ids: [101], mode: 'at_50' },
+            { id: 'own-b', name: 'Beta', entry_definition_ids: [102], mode: 'over_50', weight: 2.5 },
+            { id: 'own-c', name: 'Gamma', entry_definition_ids: [103], mode: 'sign_grade', weight: 50 },
+            { id: 'adjust-x', name: 'Nebenanpassung', entry_definition_ids: [104], mode: 'sign_adjust', target_partial_note_id: 'own-a' },
+        ]
+        const otherAreaDrafts = [{ id: 'area11-own', name: 'Elf A', entry_definition_ids: [201], mode: 'at_50' }, { id: 'area11-own2', name: 'Elf B', entry_definition_ids: [202], mode: 'at_50' }]
+        const area10 = { id: 10, name: 'Unterstufe', partial_note_drafts: initialDrafts.map((draft) => ({ ...draft })) }
+        const area11 = { id: 11, name: 'Oberstufe', partial_note_drafts: otherAreaDrafts.map((draft) => ({ ...draft })) }
+        let resolvePending: (() => void) | null = null
+        let rejectPending: ((reason: any) => void) | null = null
+        let nextBehavior: 'ok' | 'reject' | 'network' | 'incomplete' | 'deferred-ok' | 'deferred-reject' = 'ok'
+        const put = vi.fn((_url: string, payload: any) => {
+            if (nextBehavior === 'reject') {
+                return Promise.reject({ response: { data: { message: 'Serverfehler', errors: { partial_note_weights: ['Ungültige Gewichtung'] } } } })
+            }
+            if (nextBehavior === 'network') {
+                return Promise.reject(new Error('Network Error'))
+            }
+            if (nextBehavior === 'incomplete') {
+                return Promise.resolve({ data: { data: { id: 10, name: 'Unterstufe' } } })
+            }
+            const drafts = area10.partial_note_drafts.map((draft: any) => {
+                const row = payload.partial_note_weights.find((item: any) => item.id === draft.id)
+                return row ? { ...draft, weight: row.weight } : { ...draft }
+            })
+            const response = { data: { data: { id: 10, partial_note_drafts: drafts } } }
+            if (nextBehavior === 'deferred-ok') {
+                return new Promise((resolve) => { resolvePending = () => resolve(response) })
+            }
+            if (nextBehavior === 'deferred-reject') {
+                return new Promise((_resolve, reject) => {
+                    rejectPending = () => reject({ response: { data: { message: 'Später Serverfehler' } } })
+                })
+            }
+            return Promise.resolve(response)
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn().mockResolvedValue(undefined), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [area10, area11],
+                entries: [
+                    entryFixture({ id: 101, name: 'P1', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 102, name: 'P2', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 103, name: 'S1', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 104, name: 'S2', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 201, name: 'P11', properties_mode: 'points', maximum_points: 20, teaching_entry_area_id: 11 }),
+                    entryFixture({ id: 202, name: 'P12', properties_mode: 'points', maximum_points: 20, teaching_entry_area_id: 11 }),
+                ],
+            }),
+            global,
+        })
+
+        const vm = wrapper.vm as any
+        const overall = () => wrapper.get('.grading-overall')
+        const inputFor = (name: string) => rowControl(overall(), name, 'input.grading-overall-weight-input')
+        const saveFor = (name: string) => rowControl(overall(), name, 'button.grading-overall-weight-save')
+        const weightButtonFor = (name: string) => rowControl(overall(), name, 'button.grading-overall-weight-button')
+        const openInline = async (name: string) => {
+            await weightButtonFor(name).trigger('click')
+            await vi.waitFor(() => expect(inputFor(name).exists()).toBe(true))
+        }
+
+        try {
+            // Three own draft weight buttons (default 1, stored 2,5, stored 50); sign_adjust never gets one.
+            expect(overall().findAll('button.grading-overall-weight-button')).toHaveLength(3)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Alpha'), 'Gewicht 1')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Beta'), 'Gewicht 2,5')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Gamma'), 'Gewicht 50')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Nebenanpassung'), null)
+
+            await openInline('Alpha')
+            expect(inputFor('Alpha').element.value).toBe('1')
+            expect(overall().findAll('input.grading-overall-weight-input')).toHaveLength(1)
+            expect(put).not.toHaveBeenCalled()
+
+            // >0 to 1000 inclusive, max 4 decimals, comma allowed; zero and invalid values block Enter and check button.
+            for (const invalid of ['', '0', '0,0000', '-1', '1000,5', '1001', '1,23456', 'abc']) {
+                await inputFor('Alpha').setValue(invalid)
+                expect(saveFor('Alpha').element.disabled).toBe(true)
+                expect(rowControl(overall(), 'Alpha', '.grading-overall-weight-error').text())
+                    .toContain('über 0 bis 1000 mit höchstens vier Nachkommastellen')
+                await inputFor('Alpha').trigger('keydown', { key: 'Enter' })
+                await vm.savePartialNoteWeight()
+                expect(put).not.toHaveBeenCalled()
+                expect(vm.editingPartialNoteWeightKey).toBe('partial-note-own-a')
+            }
+            for (const valid of ['0,0001', '1000', '12,3456']) {
+                await inputFor('Alpha').setValue(valid)
+                expect(saveFor('Alpha').element.disabled).toBe(false)
+                expect(overall().find('.grading-overall-weight-error').exists()).toBe(false)
+            }
+
+            // Server validation error stays inline, keeps typed input and allows retry via check button.
+            const draftsBeforeError = area10.partial_note_drafts
+            nextBehavior = 'reject'
+            await inputFor('Alpha').setValue('2,5')
+            await inputFor('Alpha').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(overall().find('.grading-overall-weight-error').exists()).toBe(true))
+            expect(rowControl(overall(), 'Alpha', '.grading-overall-weight-error').text()).toBe('Ungültige Gewichtung')
+            expect(inputFor('Alpha').element.value).toBe('2,5')
+            expect(vm.isSavingPartialNoteWeights).toBe(false)
+            expect(vm.editingPartialNoteWeightKey).toBe('partial-note-own-a')
+            expect(area10.partial_note_drafts).toBe(draftsBeforeError)
+            expect(put).toHaveBeenCalledTimes(1)
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_weights: [
+                    { id: 'own-a', weight: 2.5 },
+                    { id: 'own-b', weight: 2.5 },
+                    { id: 'own-c', weight: 50 },
+                ],
+            })
+
+            expect(saveFor('Alpha').element.disabled).toBe(false)
+            nextBehavior = 'ok'
+            await saveFor('Alpha').trigger('click')
+            await vi.waitFor(() => expect(vm.editingPartialNoteWeightKey).toBeNull())
+            expect(put).toHaveBeenCalledTimes(2)
+            expect(area10.partial_note_drafts.find((draft: any) => draft.id === 'own-a').weight).toBe(2.5)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Alpha'), 'Gewicht 2,5')
+
+            // Incomplete response and network error keep input value and inline message; Escape discards without new request and restores focus.
+            await openInline('Alpha')
+            expect(inputFor('Alpha').element.value).toBe('2,5')
+            nextBehavior = 'incomplete'
+            await inputFor('Alpha').setValue('3,25')
+            await saveFor('Alpha').trigger('click')
+            await vi.waitFor(() => expect(overall().find('.grading-overall-weight-error').text()).toContain('Die Gewichtungen konnten nicht gespeichert werden.'))
+            expect(inputFor('Alpha').element.value).toBe('3,25')
+
+            nextBehavior = 'network'
+            await inputFor('Alpha').setValue('4,5')
+            await inputFor('Alpha').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(overall().find('.grading-overall-weight-error').text()).toContain('Die Gewichtungen konnten nicht gespeichert werden.'))
+            expect(inputFor('Alpha').element.value).toBe('4,5')
+            expect(put).toHaveBeenCalledTimes(4)
+            const callsBeforeEscape = put.mock.calls.length
+            await inputFor('Alpha').trigger('keydown', { key: 'Escape' })
+            await vi.waitFor(() => expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false))
+            expect(put.mock.calls.length).toBe(callsBeforeEscape)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Alpha'), 'Gewicht 2,5')
+            expect(document.activeElement).toBe(weightButtonFor('Alpha').element)
+            expect(weightButtonFor('Alpha').attributes('data-weight-key')).toBe('partial-note-own-a')
+
+            // Escape on Beta restores focus to Beta's own weight button.
+            await openInline('Beta')
+            expect(inputFor('Beta').element.value).toBe('2,5')
+            await inputFor('Beta').setValue('9')
+            await inputFor('Beta').trigger('keydown', { key: 'Escape' })
+            await vi.waitFor(() => expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false))
+            expect(put).toHaveBeenCalledTimes(4)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Beta'), 'Gewicht 2,5')
+            expect(document.activeElement).toBe(weightButtonFor('Beta').element)
+            expect(weightButtonFor('Beta').attributes('data-weight-key')).toBe('partial-note-own-b')
+
+            // Changing category discards open editor without request and without reopening when returning.
+            await openInline('Alpha')
+            await inputFor('Alpha').setValue('7')
+            await wrapper.setData({ activeCategory: 'Benotung' })
+            await vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            await wrapper.setData({ activeCategory: 'Berechnung neu' })
+            await vm.$nextTick()
+            expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false)
+            expect(put).toHaveBeenCalledTimes(4)
+
+            // A -> B -> A during pending PUT discards editor state and ignores retired success response.
+            const draftsBeforeContextChange = area10.partial_note_drafts
+            const area11DraftsBefore = area11.partial_note_drafts
+            await openInline('Alpha')
+            nextBehavior = 'deferred-ok'
+            await inputFor('Alpha').setValue('6')
+            await inputFor('Alpha').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(vm.isSavingPartialNoteWeights).toBe(true))
+            expect(inputFor('Alpha').element.disabled).toBe(true)
+            expect(saveFor('Alpha').element.disabled).toBe(true)
+            expect(overall().get<HTMLButtonElement>('button[aria-label="Abbrechen"]').element.disabled).toBe(true)
+            await inputFor('Alpha').trigger('keydown', { key: 'Escape' })
+            expect(inputFor('Alpha').exists()).toBe(true)
+            expect(put).toHaveBeenCalledTimes(5)
+
+            await wrapper.setData({ activeAreaId: 11 })
+            await vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(vm.isSavingPartialNoteWeights).toBe(false)
+            expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false)
+            expect(overall().findAll('button.grading-overall-weight-button')).toHaveLength(2)
+
+            await wrapper.setData({ activeAreaId: 10 })
+            await vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(overall().find('input.grading-overall-weight-input').exists()).toBe(false)
+
+            resolvePending!()
+            await vm.$nextTick()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            expect(area10.partial_note_drafts).toBe(draftsBeforeContextChange)
+            expect(area10.partial_note_drafts.find((draft: any) => draft.id === 'own-a').weight).toBe(2.5)
+            expect(area11.partial_note_drafts).toBe(area11DraftsBefore)
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(vm.isSavingPartialNoteWeights).toBe(false)
+            expect(overall().find('.grading-overall-weight-error').exists()).toBe(false)
+
+            // Retired rejection after A -> B -> A is also ignored and does not surface an error.
+            await openInline('Gamma')
+            nextBehavior = 'deferred-reject'
+            await inputFor('Gamma').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(vm.isSavingPartialNoteWeights).toBe(true))
+            await wrapper.setData({ activeAreaId: 11 })
+            await vm.$nextTick()
+            await wrapper.setData({ activeAreaId: 10 })
+            await vm.$nextTick()
+            rejectPending!(null)
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            await vm.$nextTick()
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+            expect(vm.isSavingPartialNoteWeights).toBe(false)
+            expect(overall().find('.grading-overall-weight-error').exists()).toBe(false)
+            expect(area10.partial_note_drafts).toBe(draftsBeforeContextChange)
+            expect(put).toHaveBeenCalledTimes(6)
+
+            // Loading guard prevents opening and saving inline weights while isLoading.
+            nextBehavior = 'ok'
+            await wrapper.setData({ isLoading: true })
+            await vm.$nextTick()
+            expect(overall().findAll('button.grading-overall-weight-button').every((button: any) => button.element.disabled)).toBe(true)
+            vm.startPartialNoteWeightEdit('partial-note-own-a')
+            expect(vm.editingPartialNoteWeightKey).toBeNull()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('gruppiert eigene Teilnoten mit getrennten Gewichtsebenen, übernimmt eine Prüfung direkt und löst nur den Rahmen auf', async () => {
+        setActivePinia(createPinia())
+        const own1Id = '11111111-1111-4111-8111-111111111111'
+        const own2Id = '22222222-2222-4222-8222-222222222222'
+        const adjustId = '33333333-3333-4333-8333-333333333333'
+        const groupId = '44444444-4444-4444-8444-444444444444'
+        const pruefungId = '55555555-5555-4555-8555-555555555555'
+        const serverDrafts: any[] = [
+            { id: own1Id, name: 'Aufträge', entry_definition_ids: [101], mode: 'at_50', weight: 60 },
+            { id: own2Id, name: 'Mitarbeit', entry_definition_ids: [102], mode: 'at_50', weight: 40 },
+            {
+                id: adjustId, name: 'Plus-Anpassung', entry_definition_ids: [103], mode: 'sign_adjust',
+                target_partial_note_id: own1Id, adjustment_method: 'earned_points_percent', adjustment_percent: 5,
+            },
+        ]
+        const put = vi.fn(async (url: string, payload: any) => {
+            if (url === '/api/admin/teaching/entry_areas/10/partial-note-drafts') {
+                serverDrafts.push({ ...payload, id: payload.id ?? pruefungId })
+            } else if (url === '/api/admin/teaching/entry_areas/10') {
+                if (payload.partial_note_group) {
+                    const groupPayload = payload.partial_note_group
+                    const index = serverDrafts.findIndex((draft) => draft.id === groupPayload.id && draft.mode === 'draft_group')
+                    if (groupPayload.member_ids.length === 0) {
+                        if (index >= 0) serverDrafts.splice(index, 1)
+                    } else if (index >= 0) {
+                        serverDrafts[index] = { ...serverDrafts[index], name: groupPayload.name, member_ids: [...groupPayload.member_ids] }
+                    } else {
+                        serverDrafts.push({
+                            id: groupId,
+                            name: groupPayload.name,
+                            mode: 'draft_group',
+                            entry_definition_ids: [],
+                            member_ids: [...groupPayload.member_ids],
+                        })
+                    }
+                } else if (payload.partial_note_weights) {
+                    const weightsById = new Map(payload.partial_note_weights.map((row: any) => [row.id, row.weight]))
+                    for (let index = 0; index < serverDrafts.length; index++) {
+                        if (weightsById.has(serverDrafts[index].id)) {
+                            serverDrafts[index] = { ...serverDrafts[index], weight: weightsById.get(serverDrafts[index].id) }
+                        }
+                    }
+                }
+            }
+            return {
+                data: {
+                    data: {
+                        id: 10,
+                        name: 'Servername bleibt außen vor',
+                        partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })),
+                    },
+                },
+            }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const mountScenario = () => shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', semester_count: 2, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Auftrag A', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 102, name: 'Mitarbeit A', properties_mode: 'points', fixed_properties: [], maximum_points: 10 }),
+                    entryFixture({ id: 103, name: 'Plus A', properties_mode: 'plus_minus' }),
+                    entryFixture({ id: 105, name: 'Prüfung', properties_mode: 'fixed', fixed_properties: ['1', '2', '3', '4', '5'] }),
+                    entryFixture({ id: 106, name: 'Freitextnotiz', properties_mode: 'free', fixed_properties: ['1', '2', '3'] }),
+                    entryFixture({ id: 107, name: 'Dreierliste', properties_mode: 'fixed', fixed_properties: ['1', '2', '3'] }),
+                    entryFixture({ id: 109, name: 'Nachschreibeprüfung', properties_mode: 'fixed', fixed_properties: ['1', '2', '3', '4', '5'] }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        let wrapper = mountScenario()
+        const vm = () => wrapper.vm as any
+        const overall = () => wrapper.get('.grading-overall')
+        const rootList = () => overall().get('ul.grading-overall-contributors')
+        const directItems = (list: any) => list.findAll('li').filter((item: any) => item.element.parentElement === list.element)
+        const rootItemByName = (name: string) => {
+            const match = directItems(rootList()).find((item: any) => {
+                const label = item.find('button.grading-overall-contributor .grading-overall-contributor-name')
+                return label.exists() && label.text() === name
+            })
+            expect(match, `Expected root contributor "${name}"`).toBeTruthy()
+            return match
+        }
+        const buttonsNamed = (name: string) => overall().findAll('button.grading-overall-contributor')
+            .filter((button: any) => button.get('.grading-overall-contributor-name').text() === name)
+        const weightOf = (name: string) => {
+            const button = contributorButtonByName(overall(), name)
+            const row = button.element.closest('.grading-overall-weighted-row')
+            const weightButton = row?.querySelector('button.grading-overall-weight-button')
+            return weightButton?.textContent?.trim() ?? null
+        }
+        const childNamesUnder = (parentButton: any) => {
+            const li = parentButton.element.closest('li')
+            const directList = Array.from(li?.children ?? []).find((node) => node.tagName === 'UL')
+            const content = Array.from(li?.children ?? []).find((node) => node.classList?.contains('grading-overall-subitem-content'))
+            const subList = directList ?? Array.from(content?.children ?? []).find((node) => node.tagName === 'UL')
+            if (!subList) return []
+            return Array.from(subList.children).map((child) =>
+                (child as HTMLElement).querySelector('button.grading-overall-contributor .grading-overall-contributor-name')?.textContent?.trim())
+        }
+        const groupDialog = () => wrapper.get('[aria-labelledby="partial-note-group-dialog-title"]')
+        const groupDialogOpen = () => wrapper.find('[aria-labelledby="partial-note-group-dialog-title"]').exists()
+        const noteDialog = () => wrapper.get('[aria-labelledby="partial-note-dialog-title"]')
+        const directNoteAction = () => wrapper.find('.grading-available-panel .grading-available-direct-note')
+
+        try {
+            // Initial weights 60/40 inline at top level; button offered for two ungrouped own notes.
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Aufträge'), 'Gewicht 60')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Mitarbeit'), 'Gewicht 40')
+            expect(buttonWithText(overall(), 'Teilnoten gruppieren')).toBeTruthy()
+
+            // Direct action only for exactly one genuine 1-5 standard grade LF, never free text or partial fixed lists.
+            expect(directNoteAction().exists()).toBe(false)
+            await wrapper.get('.grading-available-panel input[value="106"]').setValue(true)
+            expect(directNoteAction().exists()).toBe(false)
+            await wrapper.get('.grading-available-panel input[value="106"]').setValue(false)
+            await wrapper.get('.grading-available-panel input[value="107"]').setValue(true)
+            expect(directNoteAction().exists()).toBe(false)
+            await wrapper.get('.grading-available-panel input[value="107"]').setValue(false)
+            await wrapper.get('.grading-available-panel input[value="105"]').setValue(true)
+            expect(directNoteAction().exists()).toBe(true)
+            await wrapper.get('.grading-available-panel input[value="109"]').setValue(true)
+            expect(directNoteAction().exists()).toBe(false)
+            await wrapper.get('.grading-available-panel input[value="109"]').setValue(false)
+            await wrapper.get('.grading-available-panel input[value="105"]').setValue(false)
+            expect(directNoteAction().exists()).toBe(false)
+
+            // Create group dialog: name required, own partial notes only, at least two selected.
+            await buttonWithText(overall(), 'Teilnoten gruppieren').trigger('click')
+            expect(groupDialogOpen()).toBe(true)
+            const memberCard = (name: string) => groupDialog().findAll('button.partial-note-group-member-option')
+                .find((card: any) => card.get('.grading-group-option-name').text() === name)
+            expect(groupDialog().findAll('button.partial-note-group-member-option .grading-group-option-name').map((node: any) => node.text()))
+                .toEqual(['Aufträge', 'Mitarbeit'])
+            expect(memberCard('Aufträge')!.attributes('aria-pressed')).toBe('true')
+            expect(memberCard('Mitarbeit')!.attributes('aria-pressed')).toBe('true')
+            expect(buttonWithText(groupDialog(), 'Speichern').element.disabled).toBe(true)
+            await groupDialog().get('input[aria-label="Name der Gruppe"]').setValue('Leistungsblock')
+            await memberCard('Mitarbeit')!.trigger('click')
+            expect(buttonWithText(groupDialog(), 'Speichern').element.disabled).toBe(true)
+            await memberCard('Mitarbeit')!.trigger('click')
+            expect(buttonWithText(groupDialog(), 'Speichern').element.disabled).toBe(false)
+            await buttonWithText(groupDialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(groupDialogOpen()).toBe(false))
+
+            expect(put).toHaveBeenCalledTimes(1)
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_group: { name: 'Leistungsblock', member_ids: [own1Id, own2Id] },
+            })
+
+            // Remount from server list proves the group and its nesting are persisted and restored, not local-only state.
+            wrapper.unmount()
+            wrapper = mountScenario()
+
+            const groupButton = contributorButtonByName(overall(), 'Leistungsblock')
+            expect(groupButton.get('.grading-overall-contributor-role').text()).toBe('Gruppennote')
+            expect(groupButton.element.closest('.grading-overall-contributor-row')?.classList.contains('grading-overall-group-row')).toBe(true)
+            expect(buttonsNamed('Leistungsblock')).toHaveLength(1)
+            expect(buttonsNamed('Aufträge')).toHaveLength(1)
+            expect(buttonsNamed('Mitarbeit')).toHaveLength(1)
+            const rootNames = directItems(rootList()).map((item: any) => item.find('button.grading-overall-contributor .grading-overall-contributor-name').text())
+            expect(rootNames).toContain('Leistungsblock')
+            expect(rootNames).not.toContain('Aufträge')
+            expect(rootNames).not.toContain('Mitarbeit')
+            expect(childNamesUnder(groupButton)).toEqual(['Aufträge', 'Mitarbeit'])
+
+            // Only one root sibling -> no root weight yet; members keep inner weights 60 and 40 on their own level.
+            expectDraftWeightLabel(groupButton, null)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Aufträge'), 'Gewicht 60')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Mitarbeit'), 'Gewicht 40')
+            expect(childNamesUnder(contributorButtonByName(overall(), 'Aufträge'))).toEqual(['Plus-Anpassung'])
+            expect(contributorButtonByName(overall(), 'Plus-Anpassung').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±5 % der Punkte')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Plus-Anpassung'), null)
+            expect(vm().startPartialNoteWeightEdit(`partial-note-${groupId}`)).toBeUndefined()
+            expect(vm().editingPartialNoteWeightKey).toBeNull()
+            expect(overall().find('.grading-overall-group-action').exists()).toBe(false)
+
+            // Adopt standard Prüfung directly as own note via existing dialog without percent/saldo methods.
+            await wrapper.get('.grading-available-panel input[value="105"]').setValue(true)
+            await buttonWithText(wrapper.get('.grading-available-panel'), 'Als eigene Note übernehmen').trigger('click')
+            expect(vm().partialNoteDialogOpen).toBe(true)
+            expect(noteDialog().get<HTMLInputElement>('input[aria-label="Name der Teilnote"]').element.value).toBe('Prüfung')
+            const noteEntryCard = noteDialog().findAll('button.grading-group-option')
+                .find((card: any) => card.get('.grading-group-option-name').text() === 'Prüfung')
+            expect(noteEntryCard?.attributes('aria-pressed')).toBe('true')
+            expect(noteDialog().findAll('input[name="partial-note-mode"]')).toHaveLength(0)
+            expect(noteDialog().find('input[aria-label*="Prozent"]').exists()).toBe(false)
+            expect(noteDialog().find('input[aria-label*="Saldo"]').exists()).toBe(false)
+            expect(noteDialog().text()).not.toContain('Saldo')
+            expect(noteDialog().text()).not.toContain('Positivgrenze')
+            expect(buttonWithText(noteDialog(), 'Speichern').element.disabled).toBe(false)
+            await buttonWithText(noteDialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(vm().partialNoteDialogOpen).toBe(false))
+
+            expect(put).toHaveBeenCalledTimes(2)
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10/partial-note-drafts', {
+                name: 'Prüfung',
+                entry_definition_ids: [105],
+                mode: 'direct_grade',
+            })
+            expect(contributorButtonByName(overall(), 'Prüfung').get('.grading-overall-contributor-role').text()).toBe('Eigene Note')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Prüfung'), 'Gewicht 1')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Leistungsblock'), 'Gewicht 1')
+            expect(weightOf('Aufträge')).toBe('Gewicht 60')
+            expect(weightOf('Mitarbeit')).toBe('Gewicht 40')
+
+            // Reopening direct_grade keeps single-LF direct mode.
+            await contributorButtonByName(overall(), 'Prüfung').trigger('click')
+            expect(vm().editingPartialNoteId).toBe(pruefungId)
+            expect(noteDialog().text()).toContain('Typ: Noten')
+            expect(noteDialog().findAll('input[name="partial-note-mode"]')).toHaveLength(0)
+            await buttonWithText(noteDialog(), 'Abbrechen').trigger('click')
+
+            // Group and Prüfung weights edit inline separately; payload carries all own notes incl. members plus all groups.
+            await rowControl(overall(), 'Leistungsblock', 'button.grading-overall-weight-button').trigger('click')
+            expect(vm().editingPartialNoteWeightKey).toBe(`partial-note-${groupId}`)
+            await rowControl(overall(), 'Leistungsblock', 'input.grading-overall-weight-input').setValue('2,5')
+            await rowControl(overall(), 'Leistungsblock', 'button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(vm().editingPartialNoteWeightKey).toBeNull())
+
+            const groupWeightCall = put.mock.calls.at(-1)
+            expect(groupWeightCall?.[0]).toBe('/api/admin/teaching/entry_areas/10')
+            expect(Object.keys(groupWeightCall?.[1] ?? {})).toEqual(['partial_note_weights'])
+            const groupWeights = groupWeightCall?.[1].partial_note_weights
+            expect(groupWeights).toHaveLength(4)
+            expect(groupWeights).toEqual(expect.arrayContaining([
+                { id: own1Id, weight: 60 },
+                { id: own2Id, weight: 40 },
+                { id: groupId, weight: 2.5 },
+                { id: pruefungId, weight: 1 },
+            ]))
+            expect(groupWeights.some((row: any) => row.id === adjustId)).toBe(false)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Leistungsblock'), 'Gewicht 2,5')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Prüfung'), 'Gewicht 1')
+            expect(weightOf('Aufträge')).toBe('Gewicht 60')
+            expect(weightOf('Mitarbeit')).toBe('Gewicht 40')
+
+            await rowControl(overall(), 'Prüfung', 'button.grading-overall-weight-button').trigger('click')
+            await rowControl(overall(), 'Prüfung', 'input.grading-overall-weight-input').setValue('4')
+            await rowControl(overall(), 'Prüfung', 'input.grading-overall-weight-input').trigger('keydown', { key: 'Enter' })
+            await vi.waitFor(() => expect(vm().editingPartialNoteWeightKey).toBeNull())
+            expect(put.mock.calls.at(-1)?.[1].partial_note_weights).toEqual(expect.arrayContaining([
+                { id: own1Id, weight: 60 },
+                { id: own2Id, weight: 40 },
+                { id: groupId, weight: 2.5 },
+                { id: pruefungId, weight: 4 },
+            ]))
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Leistungsblock'), 'Gewicht 2,5')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Prüfung'), 'Gewicht 4')
+
+            // Inner member weight edits stay on the inner level too.
+            await rowControl(overall(), 'Aufträge', 'button.grading-overall-weight-button').trigger('click')
+            expect(vm().editingPartialNoteWeightKey).toBe(`partial-note-${own1Id}`)
+            await rowControl(overall(), 'Aufträge', 'input.grading-overall-weight-input').setValue('70')
+            await rowControl(overall(), 'Aufträge', 'button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(vm().editingPartialNoteWeightKey).toBeNull())
+            expect(put.mock.calls.at(-1)?.[1].partial_note_weights).toEqual(expect.arrayContaining([
+                { id: own1Id, weight: 70 },
+                { id: own2Id, weight: 40 },
+                { id: groupId, weight: 2.5 },
+                { id: pruefungId, weight: 4 },
+            ]))
+            expect(weightOf('Aufträge')).toBe('Gewicht 70')
+            expect(weightOf('Mitarbeit')).toBe('Gewicht 40')
+            expect(weightOf('Leistungsblock')).toBe('Gewicht 2,5')
+
+            // Edit via pencil on group opens group dialog, never Teilnoten dialog; dissolve removes only group frame.
+            await contributorButtonByName(overall(), 'Leistungsblock').trigger('click')
+            expect(vm().partialNoteGroupDialogOpen).toBe(true)
+            expect(vm().partialNoteDialogOpen).toBe(false)
+            expect(groupDialog().get('#partial-note-group-dialog-title').text()).toBe('Teilnotengruppe bearbeiten')
+            expect(groupDialog().get<HTMLInputElement>('input[aria-label="Name der Gruppe"]').element.value).toBe('Leistungsblock')
+            expect(memberCard('Aufträge')!.attributes('aria-pressed')).toBe('true')
+            expect(memberCard('Mitarbeit')!.attributes('aria-pressed')).toBe('true')
+            await buttonWithText(groupDialog(), 'Auflösen').trigger('click')
+            await vi.waitFor(() => expect(groupDialogOpen()).toBe(false))
+
+            expect(put).toHaveBeenLastCalledWith('/api/admin/teaching/entry_areas/10', {
+                partial_note_group: { id: groupId, member_ids: [] },
+            })
+            expect(buttonsNamed('Leistungsblock')).toHaveLength(0)
+            expect(rootItemByName('Aufträge')).toBeTruthy()
+            expect(rootItemByName('Mitarbeit')).toBeTruthy()
+            expect(rootItemByName('Prüfung')).toBeTruthy()
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Aufträge'), 'Gewicht 70')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Mitarbeit'), 'Gewicht 40')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Prüfung'), 'Gewicht 4')
+            expect(childNamesUnder(contributorButtonByName(overall(), 'Aufträge'))).toEqual(['Plus-Anpassung'])
+            expect(contributorButtonByName(overall(), 'Plus-Anpassung').get('.grading-overall-contributor-role').text())
+                .toBe('Beeinflusst andere Note · ±5 % der Punkte')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Plus-Anpassung'), null)
+            expect(buttonWithText(overall(), 'Teilnoten gruppieren')).toBeTruthy()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('hält Gruppen und Mitglieder getrennt, verhindert Doppelmitgliedschaft und bietet Gruppen nie als sign_adjust-Ziel an', async () => {
+        setActivePinia(createPinia())
+        const ids = {
+            o1: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+            o2: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb',
+            o3: 'cccccccc-3333-4333-8333-cccccccccccc',
+            o4: 'dddddddd-4444-4444-8444-dddddddddddd',
+            adjust: 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee',
+            g1: 'ffffffff-6666-4666-8666-ffffffffffff',
+            g2: '99999999-7777-4777-8777-999999999999',
+        }
+        const serverDrafts: any[] = [
+            { id: ids.o1, name: 'Eins', entry_definition_ids: [101], mode: 'at_50', weight: 10 },
+            { id: ids.o2, name: 'Zwei', entry_definition_ids: [102], mode: 'over_50', weight: 20 },
+            { id: ids.o3, name: 'Drei', entry_definition_ids: [103], mode: 'at_50', weight: 30 },
+            { id: ids.o4, name: 'Vier', entry_definition_ids: [104], mode: 'at_50', weight: 40 },
+            {
+                id: ids.adjust, name: 'Plus auf Drei', entry_definition_ids: [105], mode: 'sign_adjust',
+                target_partial_note_id: ids.o3, adjustment_method: 'earned_points_percent', adjustment_percent: 3,
+            },
+            { id: ids.g1, name: 'Gruppe Eins', mode: 'draft_group', entry_definition_ids: [], member_ids: [ids.o3, ids.o4], weight: 1 },
+        ]
+        const put = vi.fn(async (_url: string, payload: any) => {
+            if (payload.partial_note_group) {
+                const incoming = payload.partial_note_group
+                const index = serverDrafts.findIndex((draft) => draft.mode === 'draft_group' && draft.id === incoming.id)
+                if (incoming.member_ids.length === 0) {
+                    if (index >= 0) serverDrafts.splice(index, 1)
+                } else if (index >= 0) {
+                    serverDrafts[index] = { ...serverDrafts[index], name: incoming.name, member_ids: [...incoming.member_ids] }
+                } else {
+                    serverDrafts.push({
+                        id: ids.g2, name: incoming.name, mode: 'draft_group', entry_definition_ids: [], member_ids: [...incoming.member_ids], weight: 1,
+                    })
+                }
+            } else if (payload.partial_note_weights) {
+                const byId = new Map(payload.partial_note_weights.map((row: any) => [row.id, row.weight]))
+                for (let index = 0; index < serverDrafts.length; index++) {
+                    if (byId.has(serverDrafts[index].id)) {
+                        serverDrafts[index] = { ...serverDrafts[index], weight: byId.get(serverDrafts[index].id) }
+                    }
+                }
+            }
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) }],
+                entries: [
+                    entryFixture({ id: 101, name: 'P1', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 102, name: 'P2', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 103, name: 'P3', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 104, name: 'P4', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 105, name: 'S1', properties_mode: 'plus_minus' }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+        const vm = wrapper.vm as any
+        const overall = () => wrapper.get('.grading-overall')
+        const buttonsNamed = (name: string) => overall().findAll('button.grading-overall-contributor')
+            .filter((button: any) => button.get('.grading-overall-contributor-name').text() === name)
+        const weightOf = (name: string) => {
+            const row = contributorButtonByName(overall(), name).element.closest('.grading-overall-weighted-row')
+            return row?.querySelector('button.grading-overall-weight-button')?.textContent?.trim() ?? null
+        }
+        const openDialogRoot = () => wrapper.findAll('.dialog-stub').at(-1)!
+
+        try {
+            // Existing group + two ungrouped notes: weights on root level are group 1 and notes 10/20; inner weights stay 30/40.
+            expect(buttonsNamed('Drei')).toHaveLength(1)
+            expect(buttonsNamed('Vier')).toHaveLength(1)
+            expect(weightOf('Gruppe Eins')).toBe('Gewicht 1')
+            expect(weightOf('Eins')).toBe('Gewicht 10')
+            expect(weightOf('Zwei')).toBe('Gewicht 20')
+            expect(weightOf('Drei')).toBe('Gewicht 30')
+            expect(weightOf('Vier')).toBe('Gewicht 40')
+            expect(weightOf('Plus auf Drei')).toBeNull()
+            expect(contributorButtonByName(overall(), 'Plus auf Drei').text()).toContain('Plus auf Drei')
+            const groupOneEntry = vm.neuOverallContributors.find((item: any) => item.name === 'Gruppe Eins')
+            expect(groupOneEntry.children.find((item: any) => item.name === 'Drei').children.map((child: any) => child.name))
+                .toEqual(['Plus auf Drei'])
+
+            // Create second group from remaining ungrouped notes; members of group one and groups themselves are not selectable.
+            await buttonWithText(overall(), 'Teilnoten gruppieren').trigger('click')
+            let groupDlg = wrapper.get('[aria-labelledby="partial-note-group-dialog-title"]')
+            expect(groupDlg.findAll('button.partial-note-group-member-option .grading-group-option-name').map((node: any) => node.text()))
+                .toEqual(['Eins', 'Zwei'])
+            await groupDlg.get('input[aria-label="Name der Gruppe"]').setValue('Gruppe Zwei')
+            await buttonWithText(groupDlg, 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[aria-labelledby="partial-note-group-dialog-title"]').exists()).toBe(false))
+
+            // Two groups at root: each shows its own root weight 1, inner levels stay 30/40 and 10/20.
+            expect(weightOf('Gruppe Eins')).toBe('Gewicht 1')
+            expect(weightOf('Gruppe Zwei')).toBe('Gewicht 1')
+            expect(weightOf('Drei')).toBe('Gewicht 30')
+            expect(weightOf('Vier')).toBe('Gewicht 40')
+            expect(weightOf('Eins')).toBe('Gewicht 10')
+            expect(weightOf('Zwei')).toBe('Gewicht 20')
+            expect(weightOf('Plus auf Drei')).toBeNull()
+
+            // Group inline weight PUT includes every own note (incl. all members) and every group, only changing group two.
+            await rowControl(overall(), 'Gruppe Zwei', 'button.grading-overall-weight-button').trigger('click')
+            await rowControl(overall(), 'Gruppe Zwei', 'input.grading-overall-weight-input').setValue('5')
+            await rowControl(overall(), 'Gruppe Zwei', 'button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(vm.editingPartialNoteWeightKey).toBeNull())
+            const sentWeights = put.mock.calls.at(-1)?.[1].partial_note_weights
+            expect(sentWeights).toHaveLength(6)
+            expect(sentWeights).toEqual(expect.arrayContaining([
+                { id: ids.o1, weight: 10 },
+                { id: ids.o2, weight: 20 },
+                { id: ids.o3, weight: 30 },
+                { id: ids.o4, weight: 40 },
+                { id: ids.g1, weight: 1 },
+                { id: ids.g2, weight: 5 },
+            ]))
+            expect(weightOf('Gruppe Zwei')).toBe('Gewicht 5')
+            expect(weightOf('Gruppe Eins')).toBe('Gewicht 1')
+
+            // sign_adjust dialog never offers groups or direct groups as adjustment targets.
+            await contributorButtonByName(overall(), 'Plus auf Drei').trigger('click')
+            const targetNames = wrapper.findAll('.partial-note-target-option .grading-group-option-name').map((node) => node.text())
+            expect(targetNames).toEqual(['Eins', 'Zwei', 'Drei', 'Vier'])
+            expect(targetNames).not.toContain('Gruppe Eins')
+            expect(targetNames).not.toContain('Gruppe Zwei')
+            expect(openDialogRoot().text()).not.toContain('Gruppe Eins')
+            expect(openDialogRoot().text()).not.toContain('Gruppe Zwei')
+            vm.closePartialNoteDialog()
+            await vm.$nextTick()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('prüft Retry und Kontextschutz bei Teilnotengruppen und bei Gruppengewichten auch bei A-B-A-Wechsel', async () => {
+        setActivePinia(createPinia())
+        const ids = {
+            a1: 'a1111111-1111-4111-8111-111111111111',
+            a2: 'a2222222-2222-4222-8222-222222222222',
+            a3: 'a3333333-3333-4333-8333-333333333333',
+            group: 'a4444444-4444-4444-8444-444444444444',
+            b1: 'b1111111-1111-4111-8111-111111111111',
+            b2: 'b2222222-2222-4222-8222-222222222222',
+        }
+        const area10Drafts: any[] = [
+            { id: ids.a1, name: 'Alpha', entry_definition_ids: [101], mode: 'at_50' },
+            { id: ids.a2, name: 'Beta', entry_definition_ids: [102], mode: 'at_50' },
+        ]
+        const area11Drafts: any[] = [
+            { id: ids.b1, name: 'Elf A', entry_definition_ids: [201], mode: 'at_50' },
+            { id: ids.b2, name: 'Elf B', entry_definition_ids: [202], mode: 'at_50' },
+        ]
+        let failNext = true
+        let failMessage = 'Doppelter Serverhinweis'
+        let deferNext = false
+        let deferredResolve: (() => void) | null = null
+        const put = vi.fn((_url: string, payload: any) => {
+            if (failNext) {
+                failNext = false
+                return Promise.reject({ response: { data: { errors: { member_ids: [failMessage] }, message: 'Allgemein' } } })
+            }
+            const applyPayload = () => {
+                let nextDrafts = area10Drafts.map((draft) => ({ ...draft }))
+                if (payload.partial_note_group) {
+                    const groupPayload = payload.partial_note_group
+                    const index = nextDrafts.findIndex((draft) => draft.mode === 'draft_group' && draft.id === groupPayload.id)
+                    if (groupPayload.member_ids.length === 0) {
+                        if (index >= 0) nextDrafts.splice(index, 1)
+                    } else if (index >= 0) {
+                        nextDrafts[index] = { ...nextDrafts[index], name: groupPayload.name, member_ids: [...groupPayload.member_ids] }
+                    } else {
+                        nextDrafts.push({
+                            id: ids.group, name: groupPayload.name, mode: 'draft_group', entry_definition_ids: [], member_ids: [...groupPayload.member_ids], weight: 1,
+                        })
+                    }
+                } else if (payload.partial_note_weights) {
+                    const byId = new Map(payload.partial_note_weights.map((row: any) => [row.id, row.weight]))
+                    nextDrafts = nextDrafts.map((draft) => byId.has(draft.id) ? { ...draft, weight: byId.get(draft.id) } : draft)
+                }
+                area10Drafts.splice(0, area10Drafts.length, ...nextDrafts)
+                return { data: { data: { id: 10, partial_note_drafts: area10Drafts.map((draft) => ({ ...draft })) } } }
+            }
+            if (deferNext) {
+                deferNext = false
+                const response = applyPayload()
+                return new Promise((resolve) => {
+                    deferredResolve = () => resolve(response)
+                })
+            }
+            return Promise.resolve(applyPayload())
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [
+                    { id: 10, name: 'Zehn', partial_note_drafts: area10Drafts.map((draft) => ({ ...draft })) },
+                    { id: 11, name: 'Elf', partial_note_drafts: area11Drafts.map((draft) => ({ ...draft })) },
+                ],
+                entries: [
+                    entryFixture({ id: 101, name: 'A1', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 102, name: 'A2', properties_mode: 'points', fixed_properties: [], maximum_points: 20 }),
+                    entryFixture({ id: 201, name: 'B1', properties_mode: 'points', fixed_properties: [], maximum_points: 20, teaching_entry_area_id: 11 }),
+                    entryFixture({ id: 202, name: 'B2', properties_mode: 'points', fixed_properties: [], maximum_points: 20, teaching_entry_area_id: 11 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+        const vm = wrapper.vm as any
+        const groupDialog = () => wrapper.get('[aria-labelledby="partial-note-group-dialog-title"]')
+        const groupDialogOpen = () => wrapper.find('[aria-labelledby="partial-note-group-dialog-title"]').exists()
+
+        try {
+            // Group dialog failure keeps inputs and shows server field error, then retry saves.
+            await buttonWithText(wrapper.get('.grading-overall'), 'Teilnoten gruppieren').trigger('click')
+            await groupDialog().get('input[aria-label="Name der Gruppe"]').setValue('Behaltene Gruppe')
+            await buttonWithText(groupDialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(groupDialog().text()).toContain('Doppelter Serverhinweis'))
+            expect(vm.partialNoteGroupDialogOpen).toBe(true)
+            expect(vm.isSavingPartialNoteGroup).toBe(false)
+            expect(groupDialog().get<HTMLInputElement>('input[aria-label="Name der Gruppe"]').element.value).toBe('Behaltene Gruppe')
+            expect(buttonWithText(groupDialog(), 'Speichern').element.disabled).toBe(false)
+
+            await buttonWithText(groupDialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(groupDialogOpen()).toBe(false))
+            expect(vm.areas[0].partial_note_drafts.some((draft: any) => draft.mode === 'draft_group' && draft.name === 'Behaltene Gruppe')).toBe(true)
+            expect(wrapper.get('.grading-overall').text()).not.toContain('Doppelter Serverhinweis')
+
+            // Add a second root sibling so the group itself gets an inline weight button at root level.
+            const extraOwn = { id: ids.a3, name: 'Gamma', entry_definition_ids: [103], mode: 'at_50', weight: 2 }
+            area10Drafts.push({ ...extraOwn })
+            await wrapper.setData({
+                areas: [
+                    { ...vm.areas[0], partial_note_drafts: [...vm.areas[0].partial_note_drafts, extraOwn] },
+                    vm.areas[1],
+                ],
+            })
+            const overall = () => wrapper.get('.grading-overall')
+            const groupRowControl = (selector: string) => rowControl(overall(), 'Behaltene Gruppe', selector)
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Behaltene Gruppe'), 'Gewicht 1')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Gamma'), 'Gewicht 2')
+
+            // Inline group weight failure keeps typed input inline and retries atomically.
+            failNext = true
+            failMessage = 'Gewicht serverseitig abgelehnt'
+            await groupRowControl('button.grading-overall-weight-button').trigger('click')
+            await groupRowControl('input.grading-overall-weight-input').setValue('3')
+            await groupRowControl('button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(overall().text()).toContain('Gewicht serverseitig abgelehnt'))
+            expect(vm.editingPartialNoteWeightKey).toBe(`partial-note-${ids.group}`)
+            expect((groupRowControl('input.grading-overall-weight-input').element as HTMLInputElement).value).toBe('3')
+            await groupRowControl('button.grading-overall-weight-save').trigger('click')
+            await vi.waitFor(() => expect(vm.editingPartialNoteWeightKey).toBeNull())
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Behaltene Gruppe'), 'Gewicht 3')
+            expectDraftWeightLabel(contributorButtonByName(overall(), 'Gamma'), 'Gewicht 2')
+
+            // A-B-A area switch during a pending group rename closes dialog, invalidates token and ignores late response.
+            await contributorButtonByName(overall(), 'Behaltene Gruppe').trigger('click')
+            expect(groupDialogOpen()).toBe(true)
+            await groupDialog().get('input[aria-label="Name der Gruppe"]').setValue('Verspätete Umbenennung')
+            deferNext = true
+            await buttonWithText(groupDialog(), 'Speichern').trigger('click')
+            await vi.waitFor(() => expect(vm.isSavingPartialNoteGroup).toBe(true))
+            const area11Before = vm.areas[1].partial_note_drafts
+            const area10DraftsBefore = vm.areas[0].partial_note_drafts
+
+            await wrapper.setData({ activeAreaId: 11 })
+            await vm.$nextTick()
+            expect(groupDialogOpen()).toBe(false)
+            expect(vm.isSavingPartialNoteGroup).toBe(false)
+            await wrapper.setData({ activeAreaId: 10 })
+            await vm.$nextTick()
+
+            expect(deferredResolve).toBeTruthy()
+            deferredResolve!()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            await vm.$nextTick()
+            expect(vm.areas[0].partial_note_drafts).toBe(area10DraftsBefore)
+            expect(vm.areas[0].partial_note_drafts.some((draft: any) => draft.name === 'Verspätete Umbenennung')).toBe(false)
+            expect(vm.areas[1].partial_note_drafts).toBe(area11Before)
+            expect(vm.partialNoteGroupSaveError).toBe('')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('re-summarizes the saved custom partial note mode on return until pencil is clicked and edits other modes directly', async () => {
+        setActivePinia(createPinia())
+        const draft = {
+            id: 'custom-switch',
+            name: 'Prozentwechsel',
+            entry_definition_ids: [101],
+            mode: 'custom_percent',
+            thresholds: { 1: 90.5, 2: 75, 3: 60, 4: 40 },
+        }
+        const serverDrafts: any[] = [{ ...draft }]
+        const put = vi.fn(async (_url, payload) => ({
+            data: { data: { id: 10, partial_note_drafts: [{ ...payload, id: draft.id }] } },
+        }))
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Auftrag A', properties_mode: 'points', maximum_points: 30 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const summary = () => dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]')
+        const pencil = () => dialog().find('button[aria-label="Berechnungsregel bearbeiten"]')
+        const points = (grade: number) => dialog().find<HTMLInputElement>(`input[aria-label="Untergrenze für Note ${grade} in Punkten"]`)
+        const percentInput = (grade: number) => dialog().find<HTMLInputElement>(
+            `input[aria-label="${grade === 4 ? 'Positivgrenze in Prozent' : `Untergrenze für Note ${grade} in Prozent`}"]`,
+        )
+        const chooseMode = (mode: string) => dialog().get(`input[name="partial-note-mode"][value="${mode}"]`).setValue(true)
+        const openSaved = () => contributorButtonByName(wrapper.get('.grading-overall'), 'Prozentwechsel').trigger('click')
+        const savedSummaryValues = ['ab 90,5 %', 'ab 75 %', 'ab 60 %', 'ab 40 %', 'unter 40 %']
+
+        try {
+            await openSaved()
+            const radios = dialog().findAll<HTMLInputElement>('input[name="partial-note-mode"]')
+            expect(radios.map((radio) => radio.element.disabled)).toEqual([false, false, false, false])
+            expect(radios.find((radio) => radio.element.checked)?.attributes('value')).toBe('custom_percent')
+            expect(summary().exists()).toBe(true)
+            expect(summary().get('h3').text()).toBe('Positiv ab eigener Prozentgrenze')
+            expect(summary().findAll('dd').map((item) => item.text())).toEqual(savedSummaryValues)
+            expect(dialog().find('[role="radiogroup"]').element.compareDocumentPosition(summary().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+            expect(percentInput(1).exists()).toBe(false)
+
+            // Switching to another custom mode shows its own empty values directly, never summarized.
+            await chooseMode('custom_points')
+            expect(summary().exists()).toBe(false)
+            expect(pencil().exists()).toBe(false)
+            for (const grade of [1, 2, 3, 4]) {
+                expect(points(grade).exists()).toBe(true)
+                expect(points(grade).element.disabled).toBe(false)
+                expect(points(grade).element.value).toBe('')
+            }
+
+            // Filling valid unsaved values in the other custom mode still does not summarize them.
+            for (const [grade, value] of [[1, '22'], [2, '18'], [3, '15'], [4, '12']] as const) {
+                await points(grade).setValue(value)
+            }
+            expect(summary().exists()).toBe(false)
+            expect(buttonWithText(dialog(), 'Speichern').element.disabled).toBe(false)
+
+            // Returning to the saved mode without pencil re-summarizes the unchanged saved rule.
+            await chooseMode('custom_percent')
+            expect(summary().exists()).toBe(true)
+            expect(summary().findAll('dd').map((item) => item.text())).toEqual(savedSummaryValues)
+            expect(percentInput(1).exists()).toBe(false)
+
+            // The unsaved other-mode values survive inside the session and remain directly editable.
+            await chooseMode('custom_points')
+            expect([1, 2, 3, 4].map((grade) => points(grade).element.value)).toEqual(['22', '18', '15', '12'])
+
+            // Static at_50 shows nothing below the radios.
+            await chooseMode('at_50')
+            expect(summary().exists()).toBe(false)
+            expect(pencil().exists()).toBe(false)
+            expect(points(1).exists()).toBe(false)
+            expect(percentInput(1).exists()).toBe(false)
+
+            await chooseMode('custom_percent')
+            expect(summary().exists()).toBe(true)
+
+            // Once pencil was clicked, returning to the saved mode shows editable fields instead of the summary.
+            await pencil().trigger('click')
+            await wrapper.vm.$nextTick()
+            expect(summary().exists()).toBe(false)
+            expect(percentInput(1).exists()).toBe(true)
+            await vi.waitFor(() => expect(document.activeElement).toBe(percentInput(1).element))
+            expect([1, 2, 3, 4].map((grade) => percentInput(grade).element.value)).toEqual(['90,5', '75', '60', '40'])
+
+            await chooseMode('custom_points')
+            expect(summary().exists()).toBe(false)
+            await chooseMode('custom_percent')
+            expect(summary().exists()).toBe(false)
+            expect(percentInput(1).element.value).toBe('90,5')
+
+            // Reopening after cancel starts summarized again.
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+            await openSaved()
+            expect(summary().exists()).toBe(true)
+            expect(summary().findAll('dd').map((item) => item.text())).toEqual(savedSummaryValues)
+            expect(put).not.toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('keeps stored partial note rules summarized across point maximum changes and leaves incomplete rules unlocked', async () => {
+        setActivePinia(createPinia())
+        const serverDrafts: any[] = [
+            { id: 'stored-points', name: 'Punkteregel', entry_definition_ids: [101, 103], mode: 'custom_points', thresholds: { 1: 24.5, 2: 21, 3: 18, 4: 14 } },
+            { id: 'incomplete-percent', name: 'Unvollständige Prozente', entry_definition_ids: [104], mode: 'custom_percent', thresholds: { 1: 90, 2: 75 } },
+        ]
+        const put = vi.fn(async (_url, payload) => {
+            const saved = { ...payload, id: payload.id }
+            const index = serverDrafts.findIndex((draft) => draft.id === saved.id)
+            if (index >= 0) serverDrafts.splice(index, 1, saved)
+            else serverDrafts.push(saved)
+            return { data: { data: { id: 10, partial_note_drafts: serverDrafts.map((draft) => ({ ...draft })) } } }
+        })
+        vi.stubGlobal('axios', { put })
+        const { global } = overviewMountOptions(vi.fn(), 'Berechnung neu')
+        const wrapper = shallowMount({ ...Entries, beforeMount() {} }, {
+            attachTo: document.body,
+            data: () => ({
+                activeCategory: 'Berechnung neu',
+                activeAreaId: 10,
+                areas: [{ id: 10, name: 'Unterstufe', partial_note_drafts: serverDrafts }],
+                entries: [
+                    entryFixture({ id: 101, name: 'Auftrag A', properties_mode: 'points', maximum_points: 20 }),
+                    entryFixture({ id: 103, name: 'Zusatz B', properties_mode: 'points', maximum_points: 12 }),
+                    entryFixture({ id: 104, name: 'Punkteteil C', properties_mode: 'points', maximum_points: 30 }),
+                ],
+            }),
+            global: {
+                ...global,
+                stubs: {
+                    ...global.stubs,
+                    'v-text-field': defineComponent({
+                        props: { modelValue: [String, Number] },
+                        emits: ['update:modelValue'],
+                        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+                    }),
+                },
+            },
+        })
+
+        const endpoint = '/api/admin/teaching/entry_areas/10/partial-note-drafts'
+        const dialog = () => wrapper.get('[role="dialog"]')
+        const summary = () => dialog().find('section[aria-labelledby="partial-note-rule-summary-title"]')
+        const pencil = () => dialog().find('button[aria-label="Berechnungsregel bearbeiten"]')
+        const saveButton = () => buttonWithText(dialog(), 'Speichern')
+        const points = (grade: number) => dialog().get<HTMLInputElement>(`input[aria-label="Untergrenze für Note ${grade} in Punkten"]`)
+        const percentInput = (grade: number) => dialog().get<HTMLInputElement>(
+            `input[aria-label="${grade === 4 ? 'Positivgrenze in Prozent' : `Untergrenze für Note ${grade} in Prozent`}"]`,
+        )
+        const entryToggle = (name: string) => buttonWithText(dialog().get('[aria-labelledby="partial-note-entries-title"] [role="group"]'), name)
+        const openNamed = (name: string) => contributorButtonByName(wrapper.get('.grading-overall'), name).trigger('click')
+
+        try {
+            // Structural check ignores current point maximum: 24.5 is valid structurally and below 20 + 12 = 32.
+            await openNamed('Punkteregel')
+            expect(summary().exists()).toBe(true)
+            expect(summary().findAll('dd').map((item) => item.text())).toEqual([
+                'ab 24,5 Punkte', 'ab 21 Punkte', 'ab 18 Punkte', 'ab 14 Punkte', 'unter 14 Punkte',
+            ])
+            const radios = dialog().findAll<HTMLInputElement>('input[name="partial-note-mode"]')
+            expect(radios).toHaveLength(4)
+            expect(radios.every((radio) => !radio.element.disabled)).toBe(true)
+            expect(radios.find((radio) => radio.element.checked)?.attributes('value')).toBe('custom_points')
+            expect(dialog().get('[aria-label="Variante der Notengrenzen"]').element.compareDocumentPosition(summary().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+            expect(dialog().text()).not.toContain('darf')
+            expect(saveButton().element.disabled).toBe(false)
+
+            // Pencil focuses the first threshold input.
+            await pencil().trigger('click')
+            await wrapper.vm.$nextTick()
+            expect(summary().exists()).toBe(false)
+            await vi.waitFor(() => expect(document.activeElement).toBe(points(1).element))
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+
+            // Changing Leistungsarten while summarized invalidates the current maximum: error visible, pencil reachable.
+            await openNamed('Punkteregel')
+            expect(summary().exists()).toBe(true)
+            await entryToggle('Auftrag A').trigger('click')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 1 darf 12 Punkte nicht überschreiten.')
+            expect(summary().exists()).toBe(true)
+            expect(summary().findAll('dd')[0].text()).toBe('ab 24,5 Punkte')
+            expect(pencil().exists()).toBe(true)
+            expect(pencil().element.disabled).toBe(false)
+            expect(saveButton().element.disabled).toBe(true)
+            await pencil().trigger('click')
+            expect(summary().exists()).toBe(false)
+            expect(points(1).element.value).toBe('24,5')
+            expect(dialog().text()).toContain('Die Untergrenze für Note 1 darf 12 Punkte nicht überschreiten.')
+            await buttonWithText(dialog(), 'Abbrechen').trigger('click')
+
+            // Incomplete old server percent rule opens unlocked without summary or pencil.
+            await openNamed('Unvollständige Prozente')
+            expect(summary().exists()).toBe(false)
+            expect(pencil().exists()).toBe(false)
+            expect(percentInput(1).element.value).toBe('90')
+            expect(percentInput(2).element.value).toBe('75')
+            expect(percentInput(3).element.value).toBe('')
+            expect(percentInput(4).element.value).toBe('')
+            expect(dialog().text()).toContain('Bitte die Untergrenzen für alle vier Noten eingeben.')
+            expect(saveButton().element.disabled).toBe(true)
+
+            await percentInput(3).setValue('60')
+            await percentInput(4).setValue('40,5')
+            expect(saveButton().element.disabled).toBe(false)
+            await saveButton().trigger('click')
+            await vi.waitFor(() => expect(wrapper.find('[role="dialog"]').exists()).toBe(false))
+            expect(put).toHaveBeenLastCalledWith(endpoint, {
+                id: 'incomplete-percent',
+                name: 'Unvollständige Prozente',
+                entry_definition_ids: [104],
+                mode: 'custom_percent',
+                thresholds: { 1: 90, 2: 75, 3: 60, 4: 40.5 },
+            })
+
+            // Once saved completely, reopening shows the decimal-comma summary without plus signs.
+            await openNamed('Unvollständige Prozente')
+            expect(summary().get('h3').text()).toBe('Positiv ab eigener Prozentgrenze')
+            expect(summary().findAll('dd').map((item) => item.text())).toEqual([
+                'ab 90 %', 'ab 75 %', 'ab 60 %', 'ab 40,5 %', 'unter 40,5 %',
+            ])
         } finally {
             wrapper.unmount()
             vi.unstubAllGlobals()
@@ -2265,7 +5131,7 @@ describe('Teaching entries settings', () => {
             const draftContributor = vm.neuOverallContributors.find((contributor: any) => contributor.key === 'partial-note-draft-1')
             expect(draftContributor.disabled).toBeFalsy()
 
-            await buttonWithText(overall, 'Klausur-Entwurf').trigger('click')
+            await contributorButtonByName(overall, 'Klausur-Entwurf').trigger('click')
             expect(vm.partialNoteDialogOpen).toBe(true)
             expect(vm.editingPartialNoteId).toBe('draft-1')
             expect(vm.partialNoteForm.name).toBe('Klausur-Entwurf')
@@ -2354,7 +5220,7 @@ describe('Teaching entries settings', () => {
             expect(wrapper.find('.entry-assignment-panel').exists()).toBe(false)
             expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('Zuordnung speichern')
 
-            await buttonWithText(wrapper.get('.grading-overall'), 'Klausur-Entwurf').trigger('click')
+            await contributorButtonByName(wrapper.get('.grading-overall'), 'Klausur-Entwurf').trigger('click')
             expect(vm.partialNoteDialogOpen).toBe(true)
             expect(vm.partialNoteContextMismatch).toBe(false)
             await wrapper.setData({ activeCategory: 'Berechnung' })

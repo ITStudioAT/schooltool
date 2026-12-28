@@ -196,8 +196,25 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
         'mode' => 'custom_percent',
         'thresholds' => ['1' => 90, '2' => 80, '3' => 60, '4' => 50],
     ];
+    $secondDraft = [
+        'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c954',
+        'name' => 'Weitere Teilnote',
+        'entry_definition_ids' => [$secondDefinition->id],
+        'mode' => 'at_50',
+        'weight' => 2,
+    ];
+    $draftGroup = [
+        'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c955',
+        'name' => 'Laufende Leistungen',
+        'entry_definition_ids' => [],
+        'mode' => 'draft_group',
+        'member_ids' => [$validDraft['id'], $secondDraft['id'], '18b12f8d-a9a2-4c09-bca4-664e89c6c952'],
+        'weight' => 1,
+    ];
     $this->area->update(['partial_note_drafts' => [
         $validDraft,
+        $draftGroup,
+        $secondDraft,
         [
             'id' => '18b12f8d-a9a2-4c09-bca4-664e89c6c951',
             'name' => 'Fremder Bereich',
@@ -272,6 +289,8 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
                 'mode' => $validDraft['mode'],
                 'thresholds' => $validDraft['thresholds'],
             ],
+            [...$draftGroup, 'member_ids' => [$validDraft['id'], $secondDraft['id']]],
+            [...$secondDraft, 'entry_definition_ids' => [$secondRestoredDefinition->id]],
         ])
         ->and($restoredOtherArea->partial_note_drafts)->toBe([
             [

@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TeachingEntryArea extends Model
 {
+    public const PARTIAL_NOTE_GROUP_MODE = 'draft_group';
+
     /** @use HasFactory<TeachingEntryAreaFactory> */
     use HasFactory;
 

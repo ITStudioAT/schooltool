@@ -7,6 +7,7 @@ use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingCurriculumDocument;
+use App\Models\TeachingEntryArea;
 use App\Models\User;
 use App\Services\Teaching\CurriculumUnitFileService;
 use Illuminate\Database\Query\Builder;
@@ -1732,8 +1733,14 @@ class TeachingBackupService
 
             $areaDefinitionIdMap = $definitionIdMapByArea[$oldAreaId] ?? [];
             $restoredDrafts = [];
+            $groups = [];
 
-            foreach ($drafts as $draft) {
+            foreach ($drafts as $index => $draft) {
+                if (is_array($draft) && ($draft['mode'] ?? null) === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE) {
+                    $groups[$index] = $draft;
+
+                    continue;
+                }
                 $entryDefinitionIds = is_array($draft) ? ($draft['entry_definition_ids'] ?? null) : null;
                 if (! is_array($entryDefinitionIds) || $entryDefinitionIds === []) {
                     continue;
@@ -1748,13 +1755,24 @@ class TeachingBackupService
                 }
 
                 $draft['entry_definition_ids'] = $remappedIds;
-                $restoredDrafts[] = $draft;
+                $restoredDrafts[$index] = $draft;
+            }
+
+            $restoredOwnIds = collect($restoredDrafts)->reject(fn (array $draft): bool => ($draft['mode'] ?? null) === 'sign_adjust')
+                ->pluck('id')->filter(fn (mixed $id): bool => is_string($id))->all();
+            foreach ($groups as $index => $group) {
+                $memberIds = array_values(array_unique(array_filter((array) ($group['member_ids'] ?? []),
+                    fn (mixed $id): bool => is_string($id) && in_array($id, $restoredOwnIds, true))));
+                if (count($memberIds) >= 2) {
+                    $restoredDrafts[$index] = [...$group, 'entry_definition_ids' => [], 'member_ids' => $memberIds];
+                }
             }
 
             if ($restoredDrafts === []) {
                 continue;
             }
 
+            ksort($restoredDrafts);
             DB::table('teaching_entry_areas')
                 ->where('id', $newAreaId)
                 ->update(['partial_note_drafts' => json_encode(array_values($restoredDrafts), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);

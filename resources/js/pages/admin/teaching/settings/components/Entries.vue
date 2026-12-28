@@ -536,9 +536,19 @@
                                 :message="neuOverallMessage"
                                 :contributors="neuOverallContributors"
                                 :action-label="legacyNeuCalculationMutationsDisabled ? '' : neuOverallSummary.actionLabel"
+                                :group-action-label="canGroupPartialNotes ? 'Teilnoten gruppieren' : ''"
+                                :editing-partial-note-weight-key="editingPartialNoteWeightKey"
+                                :partial-note-weight-draft="partialNoteWeightDraft"
+                                :partial-note-weight-error="partialNoteWeightSaveError"
+                                :partial-note-weight-saving="isSavingPartialNoteWeights"
                                 :disabled="isEditing || isLoading"
                                 @open-contributor="openGradingContributorDetails"
-                                @edit-weights="openGradingLevelWeightDialog" />
+                                @edit-weights="openGradingLevelWeightDialog"
+                                @group-partial-notes="openPartialNoteGroupDialog()"
+                                @start-partial-note-weight="startPartialNoteWeightEdit"
+                                @update:partial-note-weight-draft="updatePartialNoteWeightDraft"
+                                @save-partial-note-weight="savePartialNoteWeight"
+                                @cancel-partial-note-weight="cancelPartialNoteWeightEdit" />
                             <GradingOverviewList
                                 v-if="neuOverviewBlocks.length"
                                 :blocks="neuOverviewBlocks"
@@ -640,6 +650,16 @@
                                 rounded="lg"
                                 :disabled="isEditing || isLoading || !canCreatePartialNote"
                                  @click="openPartialNoteDialog()">(Teil-)Note erstellen</v-btn>
+                            <v-btn
+                                v-if="directPartialNoteEntry"
+                                class="grading-available-direct-note"
+                                type="button"
+                                color="primary"
+                                variant="tonal"
+                                size="small"
+                                rounded="lg"
+                                :disabled="isEditing || isLoading || isSavingPartialNote"
+                                @click="openDirectPartialNoteDialog">Als eigene Note übernehmen</v-btn>
                         </aside>
                     </div>
                 </section>
@@ -916,6 +936,9 @@
         <v-dialog v-model="partialNoteDialogOpen" persistent scrollable max-width="480" aria-labelledby="partial-note-dialog-title">
             <v-card rounded="xl">
                 <v-card-title id="partial-note-dialog-title" class="text-wrap">{{ editingPartialNoteId ? 'Teilnote bearbeiten' : '(Teil-)Note erstellen' }}</v-card-title>
+                <p v-if="editingPartialNoteId && partialNoteEntryTypeLabel" class="px-4 text-body-2 text-medium-emphasis">
+                    Typ: {{ partialNoteEntryTypeLabel }}
+                </p>
                 <v-card-text>
                     <v-text-field
                         v-model="partialNoteForm.name"
@@ -954,6 +977,7 @@
                         </div>
                     </section>
                     <div
+                        v-if="partialNoteForm.mode !== 'direct_grade'"
                         class="partial-note-options"
                         role="radiogroup"
                         :aria-label="partialNoteEntryTypeGroup === 'signs' ? 'Rolle der Plus-Minus-Bewertung' : 'Variante der Notengrenzen'">
@@ -968,8 +992,172 @@
                             <span>{{ option.label }}</span>
                         </label>
                     </div>
+                    <p v-if="partialNoteForm.mode === 'direct_grade'" class="text-body-2 text-medium-emphasis mt-4 mb-0">
+                        Die Leistungsart wird mit ihren Noten von 1 bis 5 direkt als eigene Note übernommen.
+                    </p>
 
-                    <div v-if="partialNoteForm.mode === 'custom_percent'" class="mt-4">
+                    <section v-if="partialNoteForm.mode === 'sign_adjust'" class="mt-4" aria-labelledby="partial-note-target-title">
+                        <h3 id="partial-note-target-title" class="text-subtitle-2 font-weight-bold mb-2">Welche Note soll beeinflusst werden?</h3>
+                        <div
+                            v-if="partialNoteTargetOptions.length"
+                            class="grading-group-options partial-note-target-options"
+                            role="group"
+                            aria-labelledby="partial-note-target-title">
+                            <button
+                                v-for="option in partialNoteTargetOptions"
+                                :key="option.id"
+                                type="button"
+                                class="grading-group-option partial-note-target-option"
+                                :class="{ 'grading-group-option--selected': partialNoteForm.targetPartialNoteId === option.id }"
+                                :aria-pressed="partialNoteForm.targetPartialNoteId === option.id"
+                                :disabled="isSavingPartialNote"
+                                @click="selectPartialNoteTarget(option.id)">
+                                <v-icon
+                                    class="grading-group-option-icon"
+                                    :icon="partialNoteForm.targetPartialNoteId === option.id ? 'mdi-check' : 'mdi-target'"
+                                    :color="partialNoteForm.targetPartialNoteId === option.id ? 'primary' : undefined"
+                                    size="20"
+                                    aria-hidden="true" />
+                                <span class="grading-group-option-name">{{ option.name }}</span>
+                            </button>
+                        </div>
+                        <p v-else class="text-body-2 text-medium-emphasis mb-0">
+                            Es gibt in diesem Bereich keine andere Teilnote, die beeinflusst werden kann.
+                        </p>
+                    </section>
+
+                    <section
+                        v-if="partialNoteForm.mode === 'sign_adjust' && partialNoteSelectedTarget"
+                        class="partial-note-adjustment mt-4"
+                        aria-labelledby="partial-note-adjustment-title">
+                        <h3 id="partial-note-adjustment-title" class="text-subtitle-2 font-weight-bold mb-2">Anpassung</h3>
+                        <div
+                            class="grading-group-options partial-note-adjustment-options"
+                            role="group"
+                            aria-labelledby="partial-note-adjustment-title">
+                            <button
+                                type="button"
+                                class="grading-group-option partial-note-adjustment-option"
+                                :class="{ 'grading-group-option--selected': partialNoteUsesEarnedPointsPercent }"
+                                :aria-pressed="partialNoteUsesEarnedPointsPercent"
+                                :disabled="isSavingPartialNote || !partialNoteTargetAllowsAdjustment"
+                                @click="selectPartialNoteAdjustmentMethod('earned_points_percent')">
+                                <v-icon
+                                    class="grading-group-option-icon"
+                                    :icon="partialNoteUsesEarnedPointsPercent ? 'mdi-check' : 'mdi-percent'"
+                                    :color="partialNoteUsesEarnedPointsPercent ? 'primary' : undefined"
+                                    size="20"
+                                    aria-hidden="true" />
+                                <span class="grading-group-option-name">± % der erreichten Punkte</span>
+                            </button>
+                        </div>
+                        <div v-if="partialNoteUsesEarnedPointsPercent" class="partial-note-adjustment-percent mt-3">
+                            <div
+                                v-if="!partialNoteAdjustmentPercentEditing"
+                                class="partial-note-adjustment-compact d-flex align-center justify-space-between ga-3">
+                                <p class="partial-note-adjustment-label text-body-2 mb-0">
+                                    Pro Zeichen <span class="partial-note-adjustment-value font-weight-bold">{{ partialNoteAdjustmentPercentLabel }}</span>
+                                </p>
+                                <v-btn
+                                    type="button"
+                                    icon="mdi-pencil-outline"
+                                    variant="tonal"
+                                    color="primary"
+                                    width="44"
+                                    height="44"
+                                    class="flex-shrink-0"
+                                    aria-label="Prozentsatz bearbeiten"
+                                    title="Prozentsatz bearbeiten"
+                                    :disabled="isSavingPartialNote"
+                                    @click="editPartialNoteAdjustmentPercent" />
+                            </div>
+                            <div v-else ref="partialNoteAdjustmentPercentEditor">
+                                <v-text-field
+                                    :model-value="partialNoteForm.adjustmentPercent"
+                                    @update:model-value="partialNoteForm.adjustmentPercent = $event"
+                                    label="Pro Zeichen"
+                                    aria-label="Pro Zeichen"
+                                    type="text"
+                                    inputmode="decimal"
+                                    suffix="%"
+                                    variant="outlined"
+                                    density="compact"
+                                    :disabled="isSavingPartialNote"
+                                    hide-details="auto" />
+                            </div>
+                        </div>
+                    </section>
+
+                    <section v-if="partialNoteShowsRuleSummary" class="partial-note-rule-summary mt-4" aria-labelledby="partial-note-rule-summary-title">
+                        <div class="d-flex align-center justify-space-between ga-3">
+                            <h3 id="partial-note-rule-summary-title" class="text-subtitle-2 font-weight-bold">
+                                {{ partialNoteRuleSummaryTitle }}
+                            </h3>
+                            <v-btn
+                                type="button"
+                                icon="mdi-pencil-outline"
+                                variant="tonal"
+                                color="primary"
+                                width="44"
+                                height="44"
+                                class="flex-shrink-0"
+                                aria-label="Berechnungsregel bearbeiten"
+                                title="Berechnungsregel bearbeiten"
+                                :disabled="isSavingPartialNote"
+                                @click="editPartialNoteRule" />
+                        </div>
+                        <dl v-if="partialNoteRuleSummaryRows.length" class="partial-note-rule-summary-list">
+                            <div v-for="row in partialNoteRuleSummaryRows" :key="row.grade">
+                                <dt>Note {{ row.grade }}</dt>
+                                <dd>{{ row.threshold }}</dd>
+                            </div>
+                        </dl>
+                    </section>
+
+                    <section v-if="partialNoteForm.mode === 'sign_grade' && !partialNoteShowsRuleSummary" class="mt-4">
+                        <h3 id="partial-note-sign-method-title" class="text-subtitle-2 font-weight-bold mb-2">Berechnungsart</h3>
+                        <div class="partial-note-options" role="radiogroup" aria-labelledby="partial-note-sign-method-title">
+                            <label v-for="option in partialNoteSignMethodOptions" :key="option.value" class="partial-note-option">
+                                <input
+                                    v-model="partialNoteForm.signMethod"
+                                    type="radio"
+                                    class="partial-note-radio"
+                                    name="partial-note-sign-method"
+                                    :disabled="isSavingPartialNote"
+                                    :value="option.value">
+                                <span>{{ option.label }}</span>
+                            </label>
+                        </div>
+                    </section>
+
+                    <section
+                        v-if="partialNoteUsesSignBalance && !partialNoteShowsRuleSummary"
+                        ref="partialNoteRuleThresholdEditor"
+                        class="mt-4"
+                        aria-labelledby="partial-note-sign-thresholds-title">
+                        <h3 id="partial-note-sign-thresholds-title" class="text-subtitle-2 font-weight-bold mb-1">Notengrenzen</h3>
+                        <p class="text-body-2 text-medium-emphasis mb-3">
+                            Plus und Minus ergeben den Saldo. Unter der Grenze für Note 4 ergibt sich Note 5.
+                        </p>
+                        <v-text-field
+                            v-for="grade in [1, 2, 3, 4]"
+                            :key="grade"
+                            :model-value="partialNoteForm.signThresholds[grade]"
+                            @update:model-value="partialNoteForm.signThresholds[grade] = $event"
+                            :label="`Untergrenze für Note ${grade} im Saldo`"
+                            :aria-label="`Untergrenze für Note ${grade} im Saldo`"
+                            type="text"
+                            class="mb-3"
+                            variant="outlined"
+                            density="compact"
+                            :disabled="isSavingPartialNote"
+                            hide-details="auto" />
+                        <p v-if="partialNoteSignExampleSummary" class="text-body-2 text-medium-emphasis mb-0" aria-live="polite">
+                            Beispiel mit +1/-1: 3 Plus und 2 Minus → {{ partialNoteSignExampleSummary }}
+                        </p>
+                    </section>
+
+                    <div v-if="partialNoteForm.mode === 'custom_percent' && !partialNoteShowsRuleSummary" ref="partialNoteRuleThresholdEditor" class="mt-4">
                         <div class="d-flex justify-end mb-2">
                             <v-btn
                                 type="button"
@@ -1000,7 +1188,7 @@
                         </p>
                     </div>
 
-                    <div v-if="partialNoteForm.mode === 'custom_points'" class="mt-4">
+                    <div v-if="partialNoteForm.mode === 'custom_points' && !partialNoteShowsRuleSummary" ref="partialNoteRuleThresholdEditor" class="mt-4">
                         <v-text-field
                             v-for="grade in [1, 2, 3, 4]"
                             :key="grade"
@@ -1031,6 +1219,79 @@
                         :disabled="isSavingPartialNote || Boolean(partialNoteValidationError)"
                         :loading="isSavingPartialNote"
                         @click="savePartialNote">Speichern</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <v-dialog v-model="partialNoteGroupDialogOpen" persistent scrollable max-width="480" aria-labelledby="partial-note-group-dialog-title">
+            <v-card rounded="xl">
+                <v-card-title id="partial-note-group-dialog-title" class="text-wrap">
+                    {{ editingPartialNoteGroupId ? 'Teilnotengruppe bearbeiten' : 'Teilnoten gruppieren' }}
+                </v-card-title>
+                <v-card-text>
+                    <v-text-field
+                        v-model="partialNoteGroupForm.name"
+                        label="Name der Gruppe"
+                        aria-label="Name der Gruppe"
+                        aria-required="true"
+                        maxlength="100"
+                        variant="outlined"
+                        density="compact"
+                        :autofocus="!editingPartialNoteGroupId"
+                        :disabled="isSavingPartialNoteGroup"
+                        hide-details="auto" />
+                    <section class="mt-4" aria-labelledby="partial-note-group-members-title">
+                        <div class="grading-group-items-heading">
+                            <strong id="partial-note-group-members-title">Eigene Teilnoten</strong>
+                            <span class="text-body-2 text-medium-emphasis">{{ partialNoteGroupForm.memberIds.length }} ausgewählt</span>
+                        </div>
+                        <div class="grading-group-options" role="group" aria-labelledby="partial-note-group-members-title">
+                            <button
+                                v-for="option in partialNoteGroupMemberOptions"
+                                :key="option.id"
+                                type="button"
+                                class="grading-group-option partial-note-group-member-option"
+                                :class="{ 'grading-group-option--selected': partialNoteGroupForm.memberIds.includes(option.id) }"
+                                :aria-pressed="partialNoteGroupForm.memberIds.includes(option.id)"
+                                :disabled="isSavingPartialNoteGroup"
+                                @click="togglePartialNoteGroupMember(option.id)">
+                                <v-icon
+                                    class="grading-group-option-icon"
+                                    :icon="partialNoteGroupForm.memberIds.includes(option.id) ? 'mdi-check' : 'mdi-plus'"
+                                    :color="partialNoteGroupForm.memberIds.includes(option.id) ? 'primary' : undefined"
+                                    size="20"
+                                    aria-hidden="true" />
+                                <span class="grading-group-option-name">{{ option.name }}</span>
+                            </button>
+                        </div>
+                        <p class="text-body-2 text-medium-emphasis mt-2 mb-0">
+                            Mindestens zwei eigene Teilnoten auswählen. Die Gewichte innerhalb der Gruppe bleiben erhalten.
+                        </p>
+                    </section>
+                    <p v-if="editingPartialNoteGroupId" class="text-body-2 text-medium-emphasis mt-4 mb-0">
+                        Auflösen entfernt nur die Gruppe. Alle Teilnoten bleiben erhalten.
+                    </p>
+                    <p v-if="partialNoteGroupValidationError" class="form-error" aria-live="polite">{{ partialNoteGroupValidationError }}</p>
+                    <p v-if="partialNoteGroupDialogError" class="form-error" role="alert">{{ partialNoteGroupDialogError }}</p>
+                </v-card-text>
+                <v-card-actions class="dialog-actions">
+                    <v-btn
+                        v-if="editingPartialNoteGroupId"
+                        class="partial-note-group-dissolve-action"
+                        variant="text"
+                        color="error"
+                        min-height="44"
+                        :disabled="isSavingPartialNoteGroup"
+                        @click="dissolvePartialNoteGroup">Auflösen</v-btn>
+                    <v-btn variant="text" min-height="44" :disabled="isSavingPartialNoteGroup" @click="closePartialNoteGroupDialog">Abbrechen</v-btn>
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        rounded="lg"
+                        min-height="44"
+                        :disabled="isSavingPartialNoteGroup || Boolean(partialNoteGroupValidationError)"
+                        :loading="isSavingPartialNoteGroup"
+                        @click="savePartialNoteGroup">Speichern</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -2077,12 +2338,31 @@ const partialNoteSignModeOptions = [
     { value: 'sign_adjust', label: 'Beeinflusst andere Note' },
 ]
 
+const partialNoteBalanceMethod = 'balance_thresholds'
+const partialNoteSignMethods = [{ value: partialNoteBalanceMethod, label: 'Saldo mit Notengrenzen' }]
+const partialNoteEarnedPointsPercent = 'earned_points_percent'
+const partialNoteAdjustPointTargetModes = ['at_50', 'over_50', 'custom_percent', 'custom_points']
+const partialNoteOwnGradeModes = [...partialNoteAdjustPointTargetModes, 'sign_grade', 'direct_grade']
+const partialNoteAdjustTargetModes = [...partialNoteAdjustPointTargetModes, 'sign_grade']
+const partialNoteGroupMode = 'draft_group'
+const partialNoteDirectModeOptions = [{ value: 'direct_grade', label: 'Direkte Note' }]
+const partialNoteDefaultAdjustmentPercent = '5'
+
+function emptyPartialNoteGroupForm() {
+    return { name: '', memberIds: [] }
+}
+
 function emptyPartialNoteForm(mode = 'at_50') {
     return {
         name: '',
         mode,
         percentThresholds: { 1: '', 2: '', 3: '', 4: '' },
         thresholds: { 1: '', 2: '', 3: '', 4: '' },
+        signMethod: null,
+        signThresholds: { 1: '', 2: '', 3: '', 4: '' },
+        targetPartialNoteId: null,
+        adjustmentMethod: null,
+        adjustmentPercent: partialNoteDefaultAdjustmentPercent,
     }
 }
 
@@ -2139,6 +2419,46 @@ function partialNotePercentThresholdsError(thresholds) {
         filledCount++
     }
     return filledCount < 4 ? 'Bitte die Untergrenzen für alle vier Noten eingeben.' : ''
+}
+
+function signThresholdsError(thresholds) {
+    const values = [4, 3, 2, 1].map((grade) => thresholds?.[grade])
+    if (values.some((value) => value === null || value === undefined || String(value).trim() === '')) return 'Bitte alle vier Saldo-Grenzen eingeben.'
+    if (values.some((value) => !/^[+-]?\d+$/.test(String(value).trim()) || !Number.isSafeInteger(Number(value)))) return 'Bitte endliche ganze Saldo-Zahlen eingeben.'
+    if (values.some((value, index) => index > 0 && Number(value) <= Number(values[index - 1]))) return 'Befriedigend braucht mehr Saldo als Genügend, Gut mehr als Befriedigend und Sehr gut mehr als Gut.'
+    return ''
+}
+
+function partialNoteAdjustmentPercentError(value) {
+    const rawValue = String(value ?? '').trim()
+    if (!/^\d+(?:[.,]\d{1,4})?$/.test(rawValue)) {
+        return 'Gib einen Wert über 0 bis 100 % mit höchstens vier Nachkommastellen ein.'
+    }
+    const percent = parseGradingNumber(rawValue)
+    if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+        return 'Gib einen Wert über 0 bis 100 % mit höchstens vier Nachkommastellen ein.'
+    }
+    return ''
+}
+
+function partialNoteAdjustmentRuleLabel(draft) {
+    if (draft?.mode !== 'sign_adjust' || draft.adjustment_method !== partialNoteEarnedPointsPercent) return ''
+    if (partialNoteAdjustmentPercentError(draft.adjustment_percent) !== '') return ''
+    return `±${String(parseGradingNumber(draft.adjustment_percent)).replace('.', ',')} % der Punkte`
+}
+
+function partialNoteWeightError(value) {
+    const rawValue = String(value ?? '').trim()
+    if (!/^\d+(?:[.,]\d{1,4})?$/.test(rawValue)) return 'invalid'
+    const weight = parseGradingNumber(rawValue)
+    return Number.isFinite(weight) && weight > 0 && weight <= 1000 ? '' : 'invalid'
+}
+
+function partialNoteRuleIsComplete(form, usesSignBalance) {
+    if (form.mode === 'custom_percent') return partialNotePercentThresholdsError(form.percentThresholds) === ''
+    if (form.mode === 'custom_points') return partialNotePointThresholdsError(form.thresholds, null) === ''
+    if (form.mode === 'sign_grade') return Boolean(usesSignBalance) && signThresholdsError(form.signThresholds) === ''
+    return false
 }
 
 function hasValidPartialNotePercentAnchors(thresholds) {
@@ -2575,6 +2895,13 @@ export default {
             gradingGroupWeightRows: [],
             gradingGroupWeightError: '',
             isSavingGroupWeights: false,
+            editingPartialNoteWeightKey: null,
+            partialNoteWeightDraft: '',
+            partialNoteWeightOpenedAreaId: null,
+            partialNoteWeightOpenedContext: null,
+            partialNoteWeightSaveError: '',
+            isSavingPartialNoteWeights: false,
+            partialNoteWeightRequestToken: 0,
             gradingGroupDialogOpen: false,
             gradingGroupDissolving: false,
             editingGradingGroupId: null,
@@ -2608,12 +2935,23 @@ export default {
             partialNoteDialogOpen: false,
             partialNoteEntryTypeGroup: null,
             partialNoteForm: emptyPartialNoteForm(),
+            partialNoteSavedRuleMode: null,
+            partialNoteRuleUnlocked: false,
+            partialNoteAdjustmentPercentEditing: false,
             partialNoteOpenedContext: null,
             partialNoteOpenedAreaId: null,
             partialNoteEntryIds: [],
             editingPartialNoteId: null,
             isSavingPartialNote: false,
             partialNoteSaveError: '',
+            partialNoteGroupDialogOpen: false,
+            editingPartialNoteGroupId: null,
+            partialNoteGroupForm: emptyPartialNoteGroupForm(),
+            partialNoteGroupSaveError: '',
+            partialNoteGroupOpenedAreaId: null,
+            partialNoteGroupOpenedContext: null,
+            isSavingPartialNoteGroup: false,
+            partialNoteGroupRequestToken: 0,
             isCopyingEntries: false,
             isImportingPreviousYear: false,
             selectedEntryId: null,
@@ -2783,11 +3121,7 @@ export default {
         },
         gradingPartSignThresholdError() {
             if (!this.gradingPartOnlyPlusMinus || this.gradingPartSignPurpose !== 'sign_grade') return ''
-            const values = [4, 3, 2, 1].map((grade) => this.gradingPartSignThresholds[grade])
-            if (values.some((value) => value === null || value === undefined || String(value).trim() === '')) return 'Bitte alle vier Saldo-Grenzen eingeben.'
-            if (values.some((value) => !/^[+-]?\d+$/.test(String(value).trim()) || !Number.isSafeInteger(Number(value)))) return 'Bitte endliche ganze Saldo-Zahlen eingeben.'
-            if (values.some((value, index) => index > 0 && Number(value) <= Number(values[index - 1]))) return 'Befriedigend braucht mehr Saldo als Genügend, Gut mehr als Befriedigend und Sehr gut mehr als Gut.'
-            return ''
+            return signThresholdsError(this.gradingPartSignThresholds)
         },
         gradingPartOverallThresholdError() {
             if (this.gradingPartForm.allowed_entry_types !== 'points' || this.gradingPartForm.points_assessment_mode !== 'overall' || this.gradingPartOverallMaximumPoints <= 0) return ''
@@ -2912,7 +3246,7 @@ export default {
                 ? 'Bitte für jeden Benotungsteil eine endliche positive Gewichtung eingeben.' : ''
         },
         activeEdit() {
-            if (this.gradingWeightDialogOpen || this.gradingGroupDialogOpen || this.isSavingGradingGroup || this.calculationDialogOpen || this.partialNoteDialogOpen || this.editDialogOpen || this.deleteDialogOpen || this.areaDialogOpen
+            if (this.gradingWeightDialogOpen || this.gradingGroupDialogOpen || this.isSavingGradingGroup || this.calculationDialogOpen || this.partialNoteDialogOpen || this.partialNoteGroupDialogOpen || this.isSavingPartialNoteGroup || this.isSavingPartialNoteWeights || this.editDialogOpen || this.deleteDialogOpen || this.areaDialogOpen
                 || this.areaDeleteDialogOpen || this.gradingPartDialogOpen || this.gradingPartDeleteDialogOpen
                 || this.entryCopyDialogOpen || this.previousYearImportDialogOpen
                 || this.isSaving || this.isDeleting || this.isSavingArea
@@ -3035,22 +3369,166 @@ export default {
             return this.areas.find((area) => area.id === this.activeAreaId)?.partial_note_drafts ?? []
         },
         availablePartialNoteEntries() {
-            const draftEntryIds = new Set(this.activePartialNoteDrafts.flatMap((draft) => draft.entry_definition_ids))
+            const draftEntryIds = new Set(this.activePartialNoteDrafts.flatMap((draft) => draft?.entry_definition_ids ?? []))
             return this.unassignedCalculationEntries.filter((entry) => !draftEntryIds.has(entry.id))
+        },
+        directPartialNoteEntry() {
+            if (this.selectedAvailableEntryIds.length !== 1) return null
+            const entry = this.availablePartialNoteEntries.find((candidate) => candidate.id === this.selectedAvailableEntryIds[0])
+            return entry && hasOnlyStandardGradeEntries([entry]) ? entry : null
+        },
+        ownGradePartialNoteDrafts() {
+            return this.activePartialNoteDrafts.filter((draft) => draft && typeof draft === 'object'
+                && draft.id !== null && draft.id !== undefined && partialNoteOwnGradeModes.includes(draft.mode))
+        },
+        partialNoteGroupDrafts() {
+            return this.activePartialNoteDrafts.filter((draft) => draft && typeof draft === 'object'
+                && draft.id !== null && draft.id !== undefined && draft.mode === partialNoteGroupMode)
+        },
+        partialNoteWeightBearingDrafts() {
+            const seenIds = new Set()
+            return this.activePartialNoteDrafts.filter((draft) => {
+                if (!draft || typeof draft !== 'object' || draft.id === null || draft.id === undefined) return false
+                if (!partialNoteOwnGradeModes.includes(draft.mode) && draft.mode !== partialNoteGroupMode) return false
+                const id = String(draft.id)
+                if (seenIds.has(id)) return false
+                seenIds.add(id)
+                return true
+            })
+        },
+        partialNoteGroupStructure() {
+            const ownById = new Map(this.ownGradePartialNoteDrafts.map((draft) => [String(draft.id), draft]))
+            const claimedMemberIds = new Set()
+            const groups = []
+            const seenGroupIds = new Set()
+            for (const group of this.partialNoteGroupDrafts) {
+                const groupId = String(group.id)
+                if (seenGroupIds.has(groupId)) continue
+                seenGroupIds.add(groupId)
+                const members = []
+                const rawMemberIds = Array.isArray(group.member_ids) ? group.member_ids : []
+                for (const rawMemberId of rawMemberIds) {
+                    if (rawMemberId === null || rawMemberId === undefined) continue
+                    const memberId = String(rawMemberId)
+                    if (claimedMemberIds.has(memberId) || !ownById.has(memberId)) continue
+                    claimedMemberIds.add(memberId)
+                    members.push(ownById.get(memberId))
+                }
+                groups.push({ group, members })
+            }
+            const ungroupedOwnDrafts = this.ownGradePartialNoteDrafts
+                .filter((draft) => !claimedMemberIds.has(String(draft.id)))
+            return { groups, claimedMemberIds, ungroupedOwnDrafts }
+        },
+        ungroupedOwnGradeDrafts() {
+            return this.partialNoteGroupStructure.ungroupedOwnDrafts
+        },
+        canGroupPartialNotes() {
+            return this.ungroupedOwnGradeDrafts.length >= 2 && !this.isSavingPartialNoteGroup
+        },
+        hasMultipleOwnGradePartialNotes() {
+            return this.ownGradePartialNoteDrafts.length >= 2
+        },
+        ownGradePartialNoteIdsSignature() {
+            const ownIds = this.ownGradePartialNoteDrafts.map((draft) => String(draft.id)).join('\u0000')
+            const groupIds = this.partialNoteGroupDrafts
+                .map((group) => `${group.id}:${(Array.isArray(group.member_ids) ? group.member_ids : []).map(String).join(',')}`)
+                .join('\u0001')
+            return `${ownIds}\u0002${groupIds}`
         },
         neuOverallContributors() {
             const entryNames = new Map(this.calculationEntries.map((entry) => [entry.id, entry.name]))
+            const structure = this.partialNoteGroupStructure
+            const showRootWeights = structure.groups.length + structure.ungroupedOwnDrafts.length >= 2
+            const draftsById = new Map()
+            const contributorsById = new Map()
+            for (const draft of this.activePartialNoteDrafts) {
+                if (!draft || typeof draft !== 'object' || draft.id === null || draft.id === undefined) continue
+                const id = String(draft.id)
+                if (draftsById.has(id)) continue
+                draftsById.set(id, draft)
+                if (draft.mode === partialNoteGroupMode) continue
+                contributorsById.set(id, {
+                    key: `partial-note-${draft.id}`,
+                    name: draft.name,
+                    entryNames: (draft.entry_definition_ids ?? []).map((entryId) => entryNames.get(entryId)).filter(Boolean)
+                        .sort((left, right) => left.localeCompare(right, 'de-AT', { numeric: true })),
+                    roleLabel: draft.mode === 'sign_adjust' ? 'Beeinflusst andere Note' : 'Eigene Note',
+                })
+            }
+            const childrenByTargetId = new Map()
+            const nestedAdjustmentIds = new Set()
+            for (const [id, contributor] of contributorsById) {
+                const draft = draftsById.get(id)
+                const rawTargetId = draft.target_partial_note_id
+                const targetId = rawTargetId === null || rawTargetId === undefined ? '' : String(rawTargetId).trim()
+                const targetDraft = targetId !== '' ? draftsById.get(targetId) : null
+                const hasValidTarget = draft.mode === 'sign_adjust'
+                    && targetId !== '' && targetId !== id
+                    && Boolean(targetDraft) && partialNoteAdjustTargetModes.includes(targetDraft.mode)
+                if (hasValidTarget) {
+                    const children = childrenByTargetId.get(targetId) ?? []
+                    const adjustmentLabel = partialNoteAdjustPointTargetModes.includes(targetDraft.mode)
+                        ? partialNoteAdjustmentRuleLabel(draft)
+                        : ''
+                    children.push({ ...contributor, isAdjustmentChild: true, ...(adjustmentLabel ? { adjustmentLabel } : {}) })
+                    childrenByTargetId.set(targetId, children)
+                    nestedAdjustmentIds.add(id)
+                } else if (draft.mode === 'sign_adjust') {
+                    contributor.targetHint = 'Keine gültige Zielnote zugeordnet'
+                }
+            }
+            const buildDraftContributor = (draft, showWeight) => {
+                const base = contributorsById.get(String(draft.id))
+                if (!base) return null
+                const contributor = { ...base }
+                if (showWeight && partialNoteOwnGradeModes.includes(draft.mode)) {
+                    contributor.roleWeightLabel = `Gewicht ${this.gradingNumberInput(this.storedPartialNoteWeight(draft))}`
+                }
+                const children = childrenByTargetId.get(String(draft.id))
+                if (children?.length) contributor.children = children
+                return contributor
+            }
+            const groupContributorsById = new Map()
+            for (const { group, members } of structure.groups) {
+                const memberContributors = members
+                    .map((member) => buildDraftContributor(member, members.length >= 2))
+                    .filter(Boolean)
+                const groupContributor = {
+                    key: `partial-note-${group.id}`,
+                    name: group.name,
+                    entryNames: [],
+                    roleLabel: 'Gruppennote',
+                    isPartialNoteGroup: true,
+                    ...(showRootWeights
+                        ? { roleWeightLabel: `Gewicht ${this.gradingNumberInput(this.storedPartialNoteWeight(group))}` }
+                        : {}),
+                    ...(memberContributors.length ? { children: memberContributors } : {}),
+                }
+                groupContributorsById.set(String(group.id), groupContributor)
+            }
+            const draftContributors = []
+            const emittedIds = new Set()
+            for (const draft of this.activePartialNoteDrafts) {
+                if (!draft || typeof draft !== 'object' || draft.id === null || draft.id === undefined) continue
+                const id = String(draft.id)
+                if (emittedIds.has(id)) continue
+                emittedIds.add(id)
+                if (draft.mode === partialNoteGroupMode) {
+                    const groupContributor = groupContributorsById.get(id)
+                    if (groupContributor) draftContributors.push(groupContributor)
+                    continue
+                }
+                if (nestedAdjustmentIds.has(id) || structure.claimedMemberIds.has(id)) continue
+                const contributor = buildDraftContributor(draft, showRootWeights)
+                if (contributor) draftContributors.push(contributor)
+            }
             return [
                 ...this.neuOverallSummary.contributors.map((contributor) => ({
                     ...contributor,
                     disabled: this.legacyNeuCalculationMutationsDisabled,
                 })),
-                ...this.activePartialNoteDrafts.map((draft) => ({
-                    key: `partial-note-${draft.id}`,
-                    name: draft.name,
-                    entryNames: draft.entry_definition_ids.map((id) => entryNames.get(id)).filter(Boolean)
-                        .sort((left, right) => left.localeCompare(right, 'de-AT', { numeric: true })),
-                })),
+                ...draftContributors,
             ]
         },
         neuOverallMessage() {
@@ -3090,14 +3568,88 @@ export default {
                 && this.selectedPartialNoteEntries.length === this.selectedAvailableEntryIds.length
                 && ['points', 'signs'].includes(this.selectedAvailableEntryTypeGroup)
         },
+        partialNoteEntryTypeLabel() {
+            return availableEntryTypeGroups.find((group) => group.type === this.partialNoteEntryTypeGroup)?.label
+        },
         partialNoteModeOptions() {
+            if (this.partialNoteEntryTypeGroup === 'grades') return partialNoteDirectModeOptions
             return this.partialNoteEntryTypeGroup === 'signs' ? partialNoteSignModeOptions : partialNotePointModeOptions
+        },
+        partialNoteTargetOptions() {
+            const editingId = this.editingPartialNoteId === null || this.editingPartialNoteId === undefined
+                ? null
+                : String(this.editingPartialNoteId)
+            return this.activePartialNoteDrafts
+                .filter((draft) => draft && typeof draft === 'object' && draft.id !== null && draft.id !== undefined)
+                .filter((draft) => editingId === null || String(draft.id) !== editingId)
+                .filter((draft) => partialNoteAdjustTargetModes.includes(draft.mode))
+                .map((draft) => ({ id: String(draft.id), name: draft.name, mode: draft.mode }))
+        },
+        partialNoteSelectedTarget() {
+            const targetId = this.partialNoteForm.targetPartialNoteId
+            if (targetId === null || targetId === undefined || String(targetId).trim() === '') return null
+            return this.partialNoteTargetOptions.find((option) => option.id === String(targetId)) ?? null
+        },
+        partialNoteTargetAllowsAdjustment() {
+            return Boolean(this.partialNoteSelectedTarget)
+                && partialNoteAdjustPointTargetModes.includes(this.partialNoteSelectedTarget.mode)
+        },
+        partialNoteUsesEarnedPointsPercent() {
+            return this.partialNoteTargetAllowsAdjustment
+                && this.partialNoteForm.adjustmentMethod === partialNoteEarnedPointsPercent
+        },
+        partialNoteAdjustmentPercentLabel() {
+            const rawValue = String(this.partialNoteForm.adjustmentPercent ?? '').trim()
+            if (partialNoteAdjustmentPercentError(rawValue) !== '') return rawValue || '–'
+            return `${this.gradingNumberInput(parseGradingNumber(rawValue))} %`
+        },
+        partialNoteSignMethodOptions() {
+            return partialNoteSignMethods
+        },
+        partialNoteUsesSignBalance() {
+            return this.partialNoteForm.mode === 'sign_grade' && this.partialNoteForm.signMethod === partialNoteBalanceMethod
+        },
+        partialNoteShowsRuleSummary() {
+            if (this.partialNoteRuleUnlocked || !this.partialNoteSavedRuleMode) return false
+            if (this.partialNoteForm.mode !== this.partialNoteSavedRuleMode) return false
+            if (this.partialNoteForm.mode === 'sign_grade') return this.partialNoteUsesSignBalance
+            return ['custom_percent', 'custom_points'].includes(this.partialNoteForm.mode)
+        },
+        partialNoteRuleSummaryTitle() {
+            if (this.partialNoteUsesSignBalance) {
+                return partialNoteSignMethods.find((option) => option.value === this.partialNoteForm.signMethod)?.label ?? ''
+            }
+            return this.partialNoteModeOptions.find((option) => option.value === this.partialNoteForm.mode)?.label ?? ''
+        },
+        partialNoteRuleSummaryRows() {
+            if (this.partialNoteUsesSignBalance) {
+                const formatThreshold = (grade) => Number(this.partialNoteForm.signThresholds[grade])
+                    .toLocaleString('de-AT', { signDisplay: 'exceptZero' })
+                return [
+                    ...[1, 2, 3, 4].map((grade) => ({ grade, threshold: `ab ${formatThreshold(grade)}` })),
+                    { grade: 5, threshold: `unter ${formatThreshold(4)}` },
+                ]
+            }
+            if (!['custom_percent', 'custom_points'].includes(this.partialNoteForm.mode)) return []
+            const values = this.partialNoteForm.mode === 'custom_percent'
+                ? this.partialNoteForm.percentThresholds
+                : this.partialNoteForm.thresholds
+            const unit = this.partialNoteForm.mode === 'custom_percent' ? '%' : 'Punkte'
+            const formatThreshold = (grade) => {
+                const value = parseGradingNumber(values[grade])
+                return Number.isFinite(value) ? this.gradingNumberInput(value) : ''
+            }
+            return [
+                ...[1, 2, 3, 4].map((grade) => ({ grade, threshold: `ab ${formatThreshold(grade)} ${unit}` })),
+                { grade: 5, threshold: `unter ${formatThreshold(4)} ${unit}` },
+            ]
         },
         partialNoteEntryOptions() {
             const existing = this.activePartialNoteDrafts.find((draft) => draft.id === this.editingPartialNoteId)
             const eligibleIds = new Set([...this.unassignedCalculationEntryIds, ...(existing?.entry_definition_ids ?? [])])
             return this.calculationEntries
                 .filter((entry) => eligibleIds.has(entry.id) && entryTypeGroup(entry) === this.partialNoteEntryTypeGroup)
+                .filter((entry) => this.partialNoteForm.mode !== 'direct_grade' || hasOnlyStandardGradeEntries([entry]))
         },
         partialNoteDialogEntries() {
             const entryIds = new Set(this.partialNoteEntryIds)
@@ -3121,6 +3673,9 @@ export default {
         },
         partialNoteValidationError() {
             if (!this.partialNoteEntryIds.length) return 'Wähle mindestens eine Leistungsart aus.'
+            if (this.partialNoteForm.mode === 'direct_grade' && this.partialNoteEntryIds.length !== 1) {
+                return 'Wähle genau eine Leistungsart für diese eigene Note aus.'
+            }
             if (!this.partialNoteForm.name.trim()) return 'Gib der Teilnote einen Namen.'
             if (!this.partialNoteModeOptions.some((option) => option.value === this.partialNoteForm.mode)) {
                 return 'Wähle eine passende Berechnungsart aus.'
@@ -3131,11 +3686,37 @@ export default {
             if (this.partialNoteForm.mode === 'custom_points') {
                 return partialNotePointThresholdsError(this.partialNoteForm.thresholds, this.partialNoteSelectedMaximumSum)
             }
+            if (this.partialNoteForm.mode === 'sign_grade') {
+                if (!this.partialNoteUsesSignBalance) return 'Wähle eine Berechnungsart für die eigene Note.'
+                return signThresholdsError(this.partialNoteForm.signThresholds)
+            }
+            if (this.partialNoteForm.mode === 'sign_adjust') {
+                const targetId = this.partialNoteForm.targetPartialNoteId
+                if (!targetId || !this.partialNoteTargetOptions.some((option) => option.id === String(targetId))) {
+                    return 'Wähle aus, welche Note beeinflusst werden soll.'
+                }
+                if (!this.partialNoteTargetAllowsAdjustment) {
+                    return 'Nur mit einer Punkte-Teilnote als Ziel.'
+                }
+                if (this.partialNoteForm.adjustmentMethod !== partialNoteEarnedPointsPercent) {
+                    return 'Wähle eine Anpassung aus.'
+                }
+                return partialNoteAdjustmentPercentError(this.partialNoteForm.adjustmentPercent)
+            }
             return ''
         },
         partialNoteRemainingPercentThresholds() {
             if (this.partialNoteForm.mode !== 'custom_percent') return null
             return interpolatePartialNotePercentThresholds(this.partialNoteForm.percentThresholds)
+        },
+        partialNoteSignExampleSummary() {
+            if (!this.partialNoteUsesSignBalance || signThresholdsError(this.partialNoteForm.signThresholds)) return ''
+            const exampleEntry = { id: 'partial-note-saldo-example', properties_mode: 'plus_minus', has_properties: true }
+            const thresholds = Object.fromEntries([1, 2, 3, 4].map((grade) => [grade, Number(this.partialNoteForm.signThresholds[grade])]))
+            return simulationPartSummary(
+                { points_assessment_mode: 'sign_grade', sign_grade_thresholds: thresholds, entries: [exampleEntry] },
+                { [exampleEntry.id]: ['+', '+', '+', '-', '-'] },
+            )
         },
         partialNoteContextMismatch() {
             if (!this.partialNoteDialogOpen) return false
@@ -3147,6 +3728,49 @@ export default {
         partialNoteDialogError() {
             if (this.partialNoteSaveError) return this.partialNoteSaveError
             return this.partialNoteContextMismatch
+                ? 'Auswahl oder Kontext wurde geändert. Bitte schließen Sie den Dialog und öffnen Sie ihn für die neue Auswahl erneut.'
+                : ''
+        },
+        partialNoteGroupMemberOptions() {
+            const editingGroupId = this.editingPartialNoteGroupId === null || this.editingPartialNoteGroupId === undefined
+                ? null
+                : String(this.editingPartialNoteGroupId)
+            const claimedElsewhere = new Set()
+            for (const group of this.partialNoteGroupDrafts) {
+                if (editingGroupId !== null && String(group.id) === editingGroupId) continue
+                for (const memberId of (Array.isArray(group.member_ids) ? group.member_ids : [])) {
+                    if (memberId !== null && memberId !== undefined) claimedElsewhere.add(String(memberId))
+                }
+            }
+            const seenIds = new Set()
+            const options = []
+            for (const draft of this.activePartialNoteDrafts) {
+                if (!draft || typeof draft !== 'object' || draft.id === null || draft.id === undefined) continue
+                const id = String(draft.id)
+                if (seenIds.has(id) || claimedElsewhere.has(id) || !partialNoteOwnGradeModes.includes(draft.mode)) continue
+                seenIds.add(id)
+                options.push({ id, name: draft.name, mode: draft.mode })
+            }
+            return options
+        },
+        partialNoteGroupValidationError() {
+            if (!this.partialNoteGroupForm.name.trim()) return 'Gib der Gruppe einen Namen.'
+            if (this.partialNoteGroupForm.name.trim().length > 100) return 'Der Name der Gruppe darf höchstens 100 Zeichen lang sein.'
+            const optionIds = new Set(this.partialNoteGroupMemberOptions.map((option) => option.id))
+            const memberIds = [...new Set(this.partialNoteGroupForm.memberIds.map(String))]
+            if (memberIds.length < 2) return 'Wähle mindestens zwei eigene Teilnoten aus.'
+            if (memberIds.some((id) => !optionIds.has(id))) return 'Wähle nur verfügbare eigene Teilnoten dieses Bereichs aus.'
+            return ''
+        },
+        partialNoteGroupContextMismatch() {
+            if (!this.partialNoteGroupDialogOpen) return false
+            return this.activeCategory !== 'Berechnung neu'
+                || this.activeAreaId !== this.partialNoteGroupOpenedAreaId
+                || this.simulationStorageKey !== this.partialNoteGroupOpenedContext
+        },
+        partialNoteGroupDialogError() {
+            if (this.partialNoteGroupSaveError) return this.partialNoteGroupSaveError
+            return this.partialNoteGroupContextMismatch
                 ? 'Auswahl oder Kontext wurde geändert. Bitte schließen Sie den Dialog und öffnen Sie ihn für die neue Auswahl erneut.'
                 : ''
         },
@@ -3542,14 +4166,20 @@ export default {
             this.restoreCategoryFromRoute()
         },
         simulationStorageKey(key, previousKey) {
+            this.cancelPartialNoteWeightEdit()
+            this.closePartialNoteGroupDialog()
             if (!key && !previousKey) return
             this.closeSimulationEntry()
             this.restoreSimulationEntries()
         },
         activeAreaId() {
+            this.cancelPartialNoteWeightEdit()
+            this.closePartialNoteGroupDialog()
             this.selectedAvailableEntryIds = []
         },
         activeCategory(category) {
+            this.cancelPartialNoteWeightEdit()
+            this.closePartialNoteGroupDialog()
             this.selectedAvailableEntryIds = []
             if (this.legacyNeuCalculationMutationsDisabled) {
                 this.closeGradingGroupDialog()
@@ -3579,8 +4209,15 @@ export default {
         '$route.query.entry_category'(category) {
             this.restoreCategoryFromRoute(category)
         },
+        ownGradePartialNoteIdsSignature() {
+            if (this.editingPartialNoteWeightKey !== null) this.cancelPartialNoteWeightEdit()
+        },
         '$route.query.panel'(panel) {
-            if (!this.isEntriesPanelActive(panel)) return
+            if (!this.isEntriesPanelActive(panel)) {
+                this.cancelPartialNoteWeightEdit()
+                this.closePartialNoteGroupDialog()
+                return
+            }
 
             const routeCategory = this.$route?.query?.entry_category
             this.restoreCategoryFromRoute(routeCategory ?? this.activeCategory)
@@ -3592,6 +4229,13 @@ export default {
         this.courseStore = useCourseStore()
         this.restoreCategoryFromRoute()
         this.loadData()
+    },
+
+    beforeUnmount() {
+        this.partialNoteWeightRequestToken += 1
+        this.isSavingPartialNoteWeights = false
+        this.resetPartialNoteWeightEditor()
+        this.closePartialNoteGroupDialog()
     },
 
     methods: {
@@ -3714,10 +4358,11 @@ export default {
             return directEntry ? (directEntry.name || block.parts[0].name) : this.gradingLevelBlockName(block)
         },
         openGradingContributorDetails(key) {
-            if (this.isEditing || this.isLoading) return
+            if (this.isEditing || this.isLoading || this.editingPartialNoteWeightKey !== null || this.isSavingPartialNoteWeights) return
             const draft = this.activePartialNoteDrafts.find((candidate) => `partial-note-${candidate.id}` === key)
             if (draft) {
-                this.openPartialNoteDialog(draft)
+                if (draft.mode === partialNoteGroupMode) this.openPartialNoteGroupDialog(draft)
+                else this.openPartialNoteDialog(draft)
                 return
             }
             if (this.legacyNeuCalculationMutationsDisabled) return
@@ -4981,9 +5626,9 @@ export default {
             if (checkbox) checkbox.checked = true
         },
         openPartialNoteDialog(draft = null) {
-            if (this.isEditing || this.isLoading || (!draft && !this.canCreatePartialNote)) return
+            if (this.isEditing || this.isLoading || (draft && draft.mode === partialNoteGroupMode) || (!draft && !this.canCreatePartialNote)) return
             this.partialNoteEntryTypeGroup = draft
-                ? (partialNoteSignModeOptions.some((option) => option.value === draft.mode) ? 'signs' : 'points')
+                ? (draft.mode === 'direct_grade' ? 'grades' : (partialNoteSignModeOptions.some((option) => option.value === draft.mode) ? 'signs' : 'points'))
                 : this.selectedAvailableEntryTypeGroup
             this.partialNoteForm = emptyPartialNoteForm(this.partialNoteModeOptions[0].value)
             this.partialNoteSaveError = ''
@@ -5000,7 +5645,130 @@ export default {
                     if (raw !== null && raw !== undefined) this.restorePartialNoteDraft(JSON.parse(raw))
                 } catch { /* Alte Browserentwürfe sind für das serverseitige Speichern nicht erforderlich. */ }
             }
+            this.partialNoteRuleUnlocked = false
+            this.partialNoteAdjustmentPercentEditing = false
+            this.partialNoteSavedRuleMode = Boolean(draft)
+                && this.partialNoteModeOptions.some((option) => option.value === draft.mode)
+                && partialNoteRuleIsComplete(this.partialNoteForm, this.partialNoteUsesSignBalance)
+                ? this.partialNoteForm.mode
+                : null
             this.partialNoteDialogOpen = true
+        },
+        openDirectPartialNoteDialog() {
+            const entry = this.directPartialNoteEntry
+            if (!entry || this.isEditing || this.isLoading || this.isSavingPartialNote) return
+            this.cancelPartialNoteWeightEdit()
+            this.partialNoteEntryTypeGroup = 'grades'
+            this.partialNoteForm = emptyPartialNoteForm('direct_grade')
+            this.partialNoteSaveError = ''
+            this.partialNoteOpenedContext = this.simulationStorageKey
+            this.partialNoteOpenedAreaId = this.activeAreaId
+            this.editingPartialNoteId = null
+            this.partialNoteEntryIds = [entry.id]
+            this.partialNoteForm.name = entry.name || ''
+            this.partialNoteRuleUnlocked = false
+            this.partialNoteAdjustmentPercentEditing = false
+            this.partialNoteSavedRuleMode = null
+            this.partialNoteDialogOpen = true
+        },
+        openPartialNoteGroupDialog(group = null) {
+            if (this.isEditing || this.isLoading || this.isSavingPartialNoteGroup) return
+            let initialName = ''
+            let initialMemberIds = []
+            if (group && group.mode === partialNoteGroupMode) {
+                const savedGroup = this.partialNoteGroupDrafts.find((candidate) => String(candidate.id) === String(group.id))
+                if (!savedGroup) return
+                const structureEntry = this.partialNoteGroupStructure.groups
+                    .find((entry) => String(entry.group.id) === String(savedGroup.id))
+                this.editingPartialNoteGroupId = savedGroup.id
+                initialName = savedGroup.name ?? ''
+                initialMemberIds = (structureEntry?.members ?? []).map((member) => String(member.id))
+            } else {
+                if (this.ungroupedOwnGradeDrafts.length < 2) return
+                this.editingPartialNoteGroupId = null
+                initialMemberIds = this.ungroupedOwnGradeDrafts.map((draft) => String(draft.id))
+            }
+            this.cancelPartialNoteWeightEdit()
+            this.partialNoteGroupForm = { name: initialName, memberIds: initialMemberIds }
+            this.partialNoteGroupSaveError = ''
+            this.partialNoteGroupOpenedAreaId = this.activeAreaId
+            this.partialNoteGroupOpenedContext = this.simulationStorageKey
+            this.partialNoteGroupRequestToken += 1
+            this.partialNoteGroupDialogOpen = true
+        },
+        closePartialNoteGroupDialog() {
+            this.partialNoteGroupRequestToken += 1
+            this.partialNoteGroupDialogOpen = false
+            this.isSavingPartialNoteGroup = false
+            this.editingPartialNoteGroupId = null
+            this.partialNoteGroupForm = emptyPartialNoteGroupForm()
+            this.partialNoteGroupSaveError = ''
+            this.partialNoteGroupOpenedAreaId = null
+            this.partialNoteGroupOpenedContext = null
+        },
+        togglePartialNoteGroupMember(memberId) {
+            if (!this.partialNoteGroupDialogOpen || this.isSavingPartialNoteGroup) return
+            const option = this.partialNoteGroupMemberOptions.find((candidate) => candidate.id === String(memberId))
+            if (!option) return
+            this.partialNoteGroupForm.memberIds = this.partialNoteGroupForm.memberIds.includes(option.id)
+                ? this.partialNoteGroupForm.memberIds.filter((id) => id !== option.id)
+                : [...this.partialNoteGroupForm.memberIds, option.id]
+        },
+        async savePartialNoteGroup() {
+            if (!this.partialNoteGroupDialogOpen || this.isSavingPartialNoteGroup || this.partialNoteGroupValidationError) return
+            if (this.partialNoteGroupContextMismatch) {
+                this.partialNoteGroupSaveError = 'Auswahl oder Kontext wurde geändert. Die Änderungen konnten nicht gespeichert werden.'
+                return
+            }
+            const groupPayload = {
+                ...(this.editingPartialNoteGroupId !== null && this.editingPartialNoteGroupId !== undefined
+                    ? { id: this.editingPartialNoteGroupId }
+                    : {}),
+                name: this.partialNoteGroupForm.name.trim(),
+                member_ids: [...new Set(this.partialNoteGroupForm.memberIds.map(String))],
+            }
+            await this.sendPartialNoteGroupRequest(groupPayload, 'Die Teilnotengruppe konnte nicht gespeichert werden.')
+        },
+        async dissolvePartialNoteGroup() {
+            if (!this.partialNoteGroupDialogOpen || this.isSavingPartialNoteGroup
+                || this.editingPartialNoteGroupId === null || this.editingPartialNoteGroupId === undefined) return
+            if (this.partialNoteGroupContextMismatch) {
+                this.partialNoteGroupSaveError = 'Auswahl oder Kontext wurde geändert. Die Gruppe konnte nicht aufgelöst werden.'
+                return
+            }
+            const groupPayload = {
+                id: this.editingPartialNoteGroupId,
+                member_ids: [],
+            }
+            await this.sendPartialNoteGroupRequest(groupPayload, 'Die Gruppe konnte nicht aufgelöst werden.')
+        },
+        async sendPartialNoteGroupRequest(groupPayload, fallbackMessage) {
+            const areaId = this.partialNoteGroupOpenedAreaId
+            const token = ++this.partialNoteGroupRequestToken
+            this.isSavingPartialNoteGroup = true
+            this.partialNoteGroupSaveError = ''
+            try {
+                const response = await axios.put(updateEntryArea.url(areaId), { partial_note_group: groupPayload })
+                if (token !== this.partialNoteGroupRequestToken) return
+                const savedArea = response.data?.data
+                if (!savedArea || savedArea.id !== areaId || !Array.isArray(savedArea.partial_note_drafts)) {
+                    throw new Error('Unvollständige Antwort')
+                }
+                if (!this.partialNoteGroupDialogOpen || this.partialNoteGroupContextMismatch) return
+                const currentArea = this.areas.find((candidate) => candidate.id === areaId)
+                if (!currentArea) return
+                currentArea.partial_note_drafts = savedArea.partial_note_drafts
+                this.closePartialNoteGroupDialog()
+            } catch (error) {
+                if (token !== this.partialNoteGroupRequestToken || !this.partialNoteGroupDialogOpen || this.partialNoteGroupContextMismatch) return
+                this.partialNoteGroupSaveError = Object.values(error?.response?.data?.errors || {}).flat().join(' ')
+                    || error?.response?.data?.message
+                    || fallbackMessage
+            } finally {
+                if (token === this.partialNoteGroupRequestToken) {
+                    this.isSavingPartialNoteGroup = false
+                }
+            }
         },
         togglePartialNoteEntry(entryId) {
             if (!this.partialNoteDialogOpen || this.isSavingPartialNote
@@ -5010,10 +5778,25 @@ export default {
                 ? this.partialNoteEntryIds.filter((id) => id !== entryId)
                 : [...this.partialNoteEntryIds, entryId]
         },
+        selectPartialNoteTarget(targetId) {
+            if (!this.partialNoteDialogOpen || this.isSavingPartialNote) return
+            const option = this.partialNoteTargetOptions.find((candidate) => candidate.id === String(targetId))
+            if (!option) return
+            this.partialNoteForm.targetPartialNoteId = option.id
+        },
+        selectPartialNoteAdjustmentMethod(method) {
+            if (!this.partialNoteDialogOpen || this.isSavingPartialNote || !this.partialNoteTargetAllowsAdjustment) return
+            if (method !== partialNoteEarnedPointsPercent) return
+            this.partialNoteForm.adjustmentMethod = method
+        },
         restorePartialNoteDraft(saved) {
             if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return
             if (!this.partialNoteModeOptions.some((option) => option.value === saved.mode)) return
             this.partialNoteForm.mode = saved.mode
+            if (saved.target_partial_note_id !== null && saved.target_partial_note_id !== undefined
+                && String(saved.target_partial_note_id).trim() !== '') {
+                this.partialNoteForm.targetPartialNoteId = String(saved.target_partial_note_id)
+            }
             if (saved.mode === 'custom_percent') {
                 const percentThresholds = { 1: '', 2: '', 3: '', 4: '' }
                 if (saved.thresholds && typeof saved.thresholds === 'object' && !Array.isArray(saved.thresholds)) {
@@ -5040,11 +5823,43 @@ export default {
                 }
                 this.partialNoteForm.thresholds = thresholds
             }
+            if (saved.mode === 'sign_adjust' && saved.adjustment_method === partialNoteEarnedPointsPercent
+                && partialNoteAdjustmentPercentError(saved.adjustment_percent) === '') {
+                this.partialNoteForm.adjustmentMethod = partialNoteEarnedPointsPercent
+                this.partialNoteForm.adjustmentPercent = this.gradingNumberInput(parseGradingNumber(saved.adjustment_percent))
+            }
+            if (saved.mode === 'sign_grade') {
+                const signThresholds = { 1: '', 2: '', 3: '', 4: '' }
+                if (saved.thresholds && typeof saved.thresholds === 'object' && !Array.isArray(saved.thresholds)) {
+                    for (const grade of [1, 2, 3, 4]) {
+                        const value = saved.thresholds[grade]
+                        if (value !== null && value !== undefined && /^[+-]?\d+$/.test(String(value).trim()) && Number.isSafeInteger(Number(value))) {
+                            signThresholds[grade] = String(value).trim()
+                        }
+                    }
+                }
+                this.partialNoteForm.signThresholds = signThresholds
+                this.partialNoteForm.signMethod = signThresholdsError(signThresholds) ? null : partialNoteBalanceMethod
+            }
+        },
+        async editPartialNoteRule() {
+            this.partialNoteRuleUnlocked = true
+            await this.$nextTick()
+            this.$refs.partialNoteRuleThresholdEditor?.querySelector('input')?.focus()
+        },
+        async editPartialNoteAdjustmentPercent() {
+            if (!this.partialNoteDialogOpen || this.isSavingPartialNote || !this.partialNoteUsesEarnedPointsPercent) return
+            this.partialNoteAdjustmentPercentEditing = true
+            await this.$nextTick()
+            this.$refs.partialNoteAdjustmentPercentEditor?.querySelector('input')?.focus()
         },
         closePartialNoteDialog() {
             this.partialNoteDialogOpen = false
             this.partialNoteEntryTypeGroup = null
             this.partialNoteForm = emptyPartialNoteForm()
+            this.partialNoteSavedRuleMode = null
+            this.partialNoteRuleUnlocked = false
+            this.partialNoteAdjustmentPercentEditing = false
             this.partialNoteSaveError = ''
             this.partialNoteOpenedContext = null
             this.partialNoteOpenedAreaId = null
@@ -5070,13 +5885,121 @@ export default {
             const interpolated = interpolatePartialNotePercentThresholds(current)
             if (interpolated) this.partialNoteForm.percentThresholds = interpolated
         },
+        storedPartialNoteWeight(draft) {
+            return partialNoteWeightError(draft?.weight) === '' ? parseGradingNumber(draft.weight) : 1
+        },
+        isPartialNoteWeightContextCurrent(areaId = this.partialNoteWeightOpenedAreaId, contextKey = this.partialNoteWeightOpenedContext) {
+            return this.activeCategory === 'Berechnung neu'
+                && areaId !== null
+                && this.activeAreaId === areaId
+                && this.simulationStorageKey === contextKey
+        },
+        resetPartialNoteWeightEditor() {
+            this.editingPartialNoteWeightKey = null
+            this.partialNoteWeightDraft = ''
+            this.partialNoteWeightOpenedAreaId = null
+            this.partialNoteWeightOpenedContext = null
+            this.partialNoteWeightSaveError = ''
+        },
+        partialNoteWeightSiblingsForKey(key) {
+            if (!key) return []
+            const structure = this.partialNoteGroupStructure
+            const rootItems = [...structure.groups.map((entry) => entry.group), ...structure.ungroupedOwnDrafts]
+            if (rootItems.some((item) => `partial-note-${item.id}` === key)) return rootItems
+            for (const { members } of structure.groups) {
+                if (members.some((member) => `partial-note-${member.id}` === key)) return members
+            }
+            return []
+        },
+        startPartialNoteWeightEdit(key) {
+            if (this.isEditing || this.isLoading || this.isSavingPartialNoteWeights || this.editingPartialNoteWeightKey !== null
+                || this.activeCategory !== 'Berechnung neu') return
+            const siblings = this.partialNoteWeightSiblingsForKey(key)
+            const draft = this.partialNoteWeightBearingDrafts.find((candidate) => `partial-note-${candidate.id}` === key)
+            if (!draft || siblings.length < 2 || !siblings.some((item) => `partial-note-${item.id}` === key)) return
+            this.partialNoteWeightRequestToken += 1
+            this.editingPartialNoteWeightKey = key
+            this.partialNoteWeightDraft = this.gradingNumberInput(this.storedPartialNoteWeight(draft))
+            this.partialNoteWeightOpenedAreaId = this.activeAreaId
+            this.partialNoteWeightOpenedContext = this.simulationStorageKey
+            this.partialNoteWeightSaveError = ''
+        },
+        updatePartialNoteWeightDraft(value) {
+            if (this.isSavingPartialNoteWeights) return
+            this.partialNoteWeightDraft = String(value ?? '')
+            this.partialNoteWeightSaveError = ''
+        },
+        cancelPartialNoteWeightEdit() {
+            this.partialNoteWeightRequestToken += 1
+            this.isSavingPartialNoteWeights = false
+            this.resetPartialNoteWeightEditor()
+        },
+        async savePartialNoteWeight(key = this.editingPartialNoteWeightKey) {
+            if (!key || key !== this.editingPartialNoteWeightKey || this.isSavingPartialNoteWeights || this.isLoading) return
+            const siblings = this.partialNoteWeightSiblingsForKey(key)
+            if (!this.isPartialNoteWeightContextCurrent() || siblings.length < 2
+                || !siblings.some((item) => `partial-note-${item.id}` === key)) {
+                this.cancelPartialNoteWeightEdit()
+                return
+            }
+            if (partialNoteWeightError(this.partialNoteWeightDraft) !== '') return
+
+            const areaId = this.partialNoteWeightOpenedAreaId
+            const contextKey = this.partialNoteWeightOpenedContext
+            const area = this.areas.find((candidate) => candidate.id === areaId)
+            const editedDraft = this.partialNoteWeightBearingDrafts.find((draft) => `partial-note-${draft.id}` === key)
+            if (!area || !editedDraft) {
+                this.cancelPartialNoteWeightEdit()
+                return
+            }
+
+            const payload = {
+                partial_note_weights: this.partialNoteWeightBearingDrafts.map((draft) => ({
+                    id: draft.id,
+                    weight: `partial-note-${draft.id}` === key
+                        ? parseGradingNumber(this.partialNoteWeightDraft)
+                        : this.storedPartialNoteWeight(draft),
+                })),
+            }
+            const token = ++this.partialNoteWeightRequestToken
+            this.isSavingPartialNoteWeights = true
+            this.partialNoteWeightSaveError = ''
+            try {
+                const response = await axios.put(updateEntryArea.url(areaId), payload)
+                if (token !== this.partialNoteWeightRequestToken) return
+                const savedArea = response.data?.data
+                if (!savedArea || savedArea.id !== areaId || !Array.isArray(savedArea.partial_note_drafts)) {
+                    throw new Error('Unvollständige Antwort')
+                }
+                if (!this.isPartialNoteWeightContextCurrent(areaId, contextKey) || this.editingPartialNoteWeightKey !== key) {
+                    this.cancelPartialNoteWeightEdit()
+                    return
+                }
+                const currentArea = this.areas.find((candidate) => candidate.id === areaId)
+                if (currentArea) currentArea.partial_note_drafts = savedArea.partial_note_drafts
+                this.resetPartialNoteWeightEditor()
+            } catch (error) {
+                if (token !== this.partialNoteWeightRequestToken) return
+                if (!this.isPartialNoteWeightContextCurrent(areaId, contextKey) || this.editingPartialNoteWeightKey !== key) {
+                    this.cancelPartialNoteWeightEdit()
+                    return
+                }
+                this.partialNoteWeightSaveError = Object.values(error?.response?.data?.errors || {}).flat().join(' ')
+                    || error?.response?.data?.message
+                    || 'Die Gewichtungen konnten nicht gespeichert werden.'
+            } finally {
+                if (token === this.partialNoteWeightRequestToken) {
+                    this.isSavingPartialNoteWeights = false
+                }
+            }
+        },
         async savePartialNote() {
             if (!this.partialNoteDialogOpen || this.isSavingPartialNote || this.partialNoteValidationError) return
             if (this.partialNoteContextMismatch) {
                 this.partialNoteSaveError = 'Auswahl oder Kontext wurde geändert. Die Eingaben konnten nicht gespeichert werden.'
                 return
             }
-            const { name, mode, percentThresholds, thresholds } = this.partialNoteForm
+            const { name, mode, percentThresholds, thresholds, signThresholds } = this.partialNoteForm
             const payload = {
                 ...(this.editingPartialNoteId ? { id: this.editingPartialNoteId } : {}),
                 name: name.trim(),
@@ -5086,6 +6009,14 @@ export default {
             if (mode === 'custom_percent' || mode === 'custom_points') {
                 const values = mode === 'custom_percent' ? percentThresholds : thresholds
                 payload.thresholds = Object.fromEntries([1, 2, 3, 4].map((grade) => [grade, parseGradingNumber(values[grade])]))
+            }
+            if (this.partialNoteUsesSignBalance) {
+                payload.thresholds = Object.fromEntries([1, 2, 3, 4].map((grade) => [grade, Number(signThresholds[grade])]))
+            }
+            if (mode === 'sign_adjust') {
+                payload.target_partial_note_id = String(this.partialNoteForm.targetPartialNoteId)
+                payload.adjustment_method = partialNoteEarnedPointsPercent
+                payload.adjustment_percent = parseGradingNumber(this.partialNoteForm.adjustmentPercent)
             }
             const areaId = this.partialNoteOpenedAreaId
             this.isSavingPartialNote = true
@@ -6520,6 +7451,9 @@ export default {
     gap: 8px;
     padding: 16px 24px 22px;
 }
+.partial-note-group-dissolve-action {
+    margin-right: auto;
+}
 .form-section {
     padding: 18px;
     margin-bottom: 15px;
@@ -6986,6 +7920,38 @@ export default {
 
 .partial-note-options {
     border-top: 1px solid rgba(var(--v-border-color), 0.14);
+}
+
+.partial-note-rule-summary {
+    padding: 8px 12px;
+    border: 1px solid rgba(var(--v-border-color), 0.18);
+    border-radius: 12px;
+    background: rgba(var(--v-theme-primary), 0.05);
+}
+
+.partial-note-rule-summary-list {
+    margin: 4px 0 0;
+}
+
+.partial-note-rule-summary-list > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 6px 0;
+    border-top: 1px solid rgba(var(--v-border-color), 0.14);
+}
+
+.partial-note-rule-summary-list dt {
+    flex-shrink: 0;
+}
+
+.partial-note-rule-summary-list dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    text-align: end;
+    overflow-wrap: anywhere;
 }
 
 .partial-note-option {

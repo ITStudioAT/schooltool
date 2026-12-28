@@ -53,6 +53,28 @@ class UpdateTeachingEntryAreaRequest extends FormRequest
 
     public function rules(): array
     {
+        if ($this->exists('partial_note_group')) {
+            $dissolving = $this->input('partial_note_group.member_ids') === [];
+
+            return [
+                'partial_note_weights' => ['missing'],
+                'partial_note_group' => ['required', 'array:id,name,member_ids'],
+                'partial_note_group.id' => [$dissolving ? 'required' : 'sometimes', 'uuid'],
+                'partial_note_group.name' => [$dissolving ? 'sometimes' : 'required', 'string', 'max:100'],
+                'partial_note_group.member_ids' => ['present', 'array', 'list', 'max:100'],
+                'partial_note_group.member_ids.*' => ['required', 'uuid', 'distinct'],
+            ];
+        }
+
+        if ($this->exists('partial_note_weights')) {
+            return [
+                'partial_note_weights' => ['required', 'array', 'list', 'min:2', 'max:100'],
+                'partial_note_weights.*' => ['required', 'array:id,weight'],
+                'partial_note_weights.*.id' => ['required', 'uuid', 'distinct'],
+                'partial_note_weights.*.weight' => ['required', 'numeric', 'decimal:0,4', 'between:0.0001,1000'],
+            ];
+        }
+
         return [
             'name' => [
                 'required',
