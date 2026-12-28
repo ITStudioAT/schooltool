@@ -1951,6 +1951,99 @@ test('partial note drafts persist create read and update without touching active
         ->and((float) $freshPart->weight)->toBe(1.5);
 });
 
+test('partial note draft create update and group dissolve reuse assigned types without touching old structure', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Unabhängige Berechnung');
+    $groupUuid = '18b12f8d-a9a2-4c09-bca4-000000000c02';
+    $part = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+        'teaching_entry_area_id' => $area->id,
+        'name' => 'Bisheriger Benotungsteil',
+        'grading_group_id' => $groupUuid,
+        'weight' => 1.75,
+    ]);
+    $area->update([
+        'semester_count' => 2,
+        'semester_1_weight' => 45,
+        'semester_2_weight' => 55,
+        'grading_part_groups' => [[
+            'id' => $groupUuid,
+            'name' => 'Bisherige Gruppe',
+            'part_ids' => [$part->id],
+        ]],
+        'grading_level_weights' => [['grading_group_id' => $groupUuid, 'weight' => 2]],
+    ]);
+    $assignedA = partialNotePointsEntryFor($area, $part->id, 20);
+    $assignedB = partialNotePointsEntryFor($area, $part->id, 30);
+    $assignedSign = partialNoteSignsEntryFor($area, $part->id);
+
+    $areaAttributesBefore = collect($area->fresh()->getRawOriginal())
+        ->except(['partial_note_drafts', 'updated_at'])
+        ->all();
+    $partsBefore = TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()
+        ->map(fn (TeachingEntryGradingPart $item): array => $item->getRawOriginal())->all();
+    $entriesBefore = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()
+        ->map(fn (TeachingEntryDefinition $entry): array => $entry->getRawOriginal())->all();
+
+    $url = "/api/admin/teaching/entry_areas/{$area->id}";
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $pointsDraftId = $this->putJson($url.'/partial-note-drafts', [
+        'name' => 'Neue Punkteberechnung',
+        'entry_definition_ids' => [$assignedA->id],
+        'mode' => 'at_50',
+    ])->assertOk()->json('data.partial_note_drafts.0.id');
+
+    $signDraftId = $this->putJson($url.'/partial-note-drafts', [
+        'name' => 'Neue Zeichenberechnung',
+        'entry_definition_ids' => [$assignedSign->id],
+        'mode' => 'sign_grade',
+        'thresholds' => [1 => 4, 2 => 2, 3 => 0, 4 => -2],
+    ])->assertOk()->json('data.partial_note_drafts.1.id');
+
+    $groupId = $this->putJson($url, [
+        'partial_note_group' => ['name' => 'Neue Teilnotengruppe', 'member_ids' => [$pointsDraftId, $signDraftId]],
+    ])->assertOk()->assertJsonCount(3, 'data.partial_note_drafts')->json('data.partial_note_drafts.2.id');
+
+    $draftsBeforeUpdate = $area->fresh()->partial_note_drafts;
+
+    $this->putJson($url.'/partial-note-drafts', [
+        'id' => $pointsDraftId,
+        'name' => 'Erweiterte Punkteberechnung',
+        'entry_definition_ids' => [$assignedB->id, $assignedA->id],
+        'mode' => 'over_50',
+    ])->assertOk()
+        ->assertJsonCount(3, 'data.partial_note_drafts')
+        ->assertJsonPath('data.partial_note_drafts.0.id', $pointsDraftId)
+        ->assertJsonPath('data.partial_note_drafts.0.entry_definition_ids', [$assignedA->id, $assignedB->id])
+        ->assertJsonPath('data.partial_note_drafts.0.mode', 'over_50')
+        ->assertJsonPath('data.partial_note_drafts.2.id', $groupId)
+        ->assertJsonPath('data.partial_note_drafts.2.member_ids', [$pointsDraftId, $signDraftId]);
+
+    $this->putJson($url, [
+        'partial_note_group' => ['id' => $groupId, 'member_ids' => []],
+    ])->assertOk()
+        ->assertJsonCount(2, 'data.partial_note_drafts')
+        ->assertJsonPath('data.partial_note_drafts.0.id', $pointsDraftId)
+        ->assertJsonPath('data.partial_note_drafts.1.id', $signDraftId);
+
+    $freshArea = $area->fresh();
+    expect(collect($freshArea->getRawOriginal())->except(['partial_note_drafts', 'updated_at'])->all())->toEqual($areaAttributesBefore)
+        ->and($freshArea->partial_note_drafts)->toHaveCount(2)
+        ->and($freshArea->partial_note_drafts[0]['id'])->toBe($pointsDraftId)
+        ->and($freshArea->partial_note_drafts[0]['entry_definition_ids'])->toBe([$assignedA->id, $assignedB->id])
+        ->and($freshArea->partial_note_drafts[1]['id'])->toBe($signDraftId)
+        ->and(TeachingEntryGradingPart::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()
+            ->map(fn (TeachingEntryGradingPart $item): array => $item->getRawOriginal())->all())->toBe($partsBefore)
+        ->and(TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->orderBy('id')->get()
+            ->map(fn (TeachingEntryDefinition $entry): array => $entry->getRawOriginal())->all())->toBe($entriesBefore)
+        ->and($assignedA->fresh()->teaching_entry_grading_part_id)->toBe($part->id)
+        ->and($assignedB->fresh()->teaching_entry_grading_part_id)->toBe($part->id)
+        ->and($assignedSign->fresh()->teaching_entry_grading_part_id)->toBe($part->id)
+        ->and($draftsBeforeUpdate)->toHaveCount(3);
+});
+
 test('partial note draft retry without id maps to identical selection and rejects overlapping selection', function () {
     $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Teilnoten');
     $a = partialNotePointsEntryFor($area, null, 20);
@@ -2165,7 +2258,6 @@ test('partial note draft update rejects invalid toggled membership with 422 and 
     ]);
     $kept = partialNotePointsEntryFor($area, null, 20);
     $keptLive = partialNotePointsEntryFor($area, null, 30);
-    $assignedCandidate = partialNotePointsEntryFor($area, $part->id, 20);
     $otherDraftEntry = partialNotePointsEntryFor($area, null, 20);
     $otherAreaEntry = partialNotePointsEntryFor($otherArea, null, 20);
     $foreignArea = teachingEntryAreaFor($this->otherTeacher, $this->schoolyear, 'Fremder Benutzer');
@@ -2198,7 +2290,6 @@ test('partial note draft update rejects invalid toggled membership with 422 and 
         'non Benotung category' => [$kept->id, $nonBenotung->id],
         'non points mode' => [$kept->id, $signs->id],
         'unknown entry id' => [$kept->id, 999999999],
-        'new id assigned to area grading part' => [$keptLive->id, $assignedCandidate->id],
         'overlapping other draft' => [$kept->id, $otherDraftEntry->id],
         'empty selection' => [],
         'duplicate selection' => [$kept->id, $kept->id],
@@ -2228,7 +2319,6 @@ test('partial note draft update rejects invalid toggled membership with 422 and 
     'non Benotung category',
     'non points mode',
     'unknown entry id',
-    'new id assigned to area grading part',
     'overlapping other draft',
     'empty selection',
     'duplicate selection',
@@ -2308,16 +2398,8 @@ test('partial note draft area authorization matches existing area operations', f
         ->and($otherYearArea->fresh()->partial_note_drafts)->toBeNull();
 });
 
-test('partial note drafts only accept unassigned grading point definitions in the same scope', function (string $case) {
+test('partial note drafts only accept point definitions in the same scope and type', function (string $case) {
     $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Auswahl');
-    $part = TeachingEntryGradingPart::factory()->create([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'user_id' => $this->teacher->id,
-        'teaching_entry_area_id' => $area->id,
-    ]);
-    $assigned = partialNotePointsEntryFor($area, $part->id, 20);
-    $unassigned = partialNotePointsEntryFor($area, null, 20);
     $otherArea = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Fremder Bereich');
     $otherAreaEntry = partialNotePointsEntryFor($otherArea, null, 20);
     $foreignArea = teachingEntryAreaFor($this->otherTeacher, $this->schoolyear, 'Fremder Benutzer');
@@ -2332,7 +2414,6 @@ test('partial note drafts only accept unassigned grading point definitions in th
 
     $ids = match ($case) {
         'unknown id' => [999999999],
-        'assigned to grading part' => [$assigned->id],
         'other area same owner' => [$otherAreaEntry->id],
         'other user' => [$foreignUserEntry->id],
         'other schoolyear' => [$otherYearEntry->id],
@@ -2340,7 +2421,6 @@ test('partial note drafts only accept unassigned grading point definitions in th
         'user mismatch inside area' => [$userMismatchEntry->id],
         'non Benotung category' => [$nonBenotung->id],
         'non points mode' => [$signs->id],
-        'mixed valid and assigned' => [$unassigned->id, $assigned->id],
     };
 
     $this->actingAs($this->teacher, 'sanctum')
@@ -2355,7 +2435,6 @@ test('partial note drafts only accept unassigned grading point definitions in th
     expect($area->fresh()->partial_note_drafts)->toBeNull();
 })->with([
     'unknown id',
-    'assigned to grading part',
     'other area same owner',
     'other user',
     'other schoolyear',
@@ -2363,7 +2442,6 @@ test('partial note drafts only accept unassigned grading point definitions in th
     'user mismatch inside area',
     'non Benotung category',
     'non points mode',
-    'mixed valid and assigned',
 ]);
 
 test('partial note draft edit allows unchanged point types in area even after grading part assignment', function () {
@@ -2929,6 +3007,7 @@ test('partial note grouping rejects overlaps and incompatible notes without writ
     $group = ['id' => (string) Str::uuid(), 'name' => 'Gruppe', 'mode' => 'draft_group', 'entry_definition_ids' => [], 'member_ids' => [$points['id'], $signs['id']]];
     $original = [$points, $signs, $outer, $adjustment, $group];
     $area->update(['partial_note_drafts' => $original]);
+    $storedOriginal = $area->fresh()->partial_note_drafts;
     $url = "/api/admin/teaching/entry_areas/{$area->id}";
     $this->actingAs($this->teacher, 'sanctum');
 
@@ -2944,14 +3023,154 @@ test('partial note grouping rejects overlaps and incompatible notes without writ
     }
 
     $this->putJson($url.'/partial-note-drafts', [
-        ...$signs, 'mode' => 'sign_adjust', 'target_partial_note_id' => $outer['id'],
+        ...$signs, 'mode' => 'sign_adjust', 'target_partial_note_id' => $adjustment['id'],
         'adjustment_method' => 'earned_points_percent', 'adjustment_percent' => 5,
-    ])->assertUnprocessable()->assertJsonValidationErrors('mode');
+    ])->assertUnprocessable()->assertJsonValidationErrors('target_partial_note_id');
 
     $this->putJson($url.'/partial-note-drafts', [
         'name' => 'Keine Standardnote', 'mode' => 'direct_grade', 'entry_definition_ids' => $points['entry_definition_ids'],
     ])->assertUnprocessable()->assertJsonValidationErrors('entry_definition_ids');
-    expect($area->fresh()->partial_note_drafts)->toBe($original);
+    expect($area->fresh()->partial_note_drafts)->toBe($storedOriginal);
+});
+
+test('partial note switch to adjustment dissolves a two member group and transfers its outer weight', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Gruppenauflösung');
+    $target = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Zielnote',
+        'entry_definition_ids' => [partialNotePointsEntryFor($area, null, 20)->id],
+        'mode' => 'at_50',
+        'weight' => 1,
+    ];
+    $source = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Zeichennote',
+        'entry_definition_ids' => [partialNoteSignsEntryFor($area)->id],
+        'mode' => 'sign_grade',
+        'thresholds' => [1 => 4, 2 => 2, 3 => 0, 4 => -2],
+        'weight' => 3,
+    ];
+    $outside = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Außerhalb',
+        'entry_definition_ids' => [partialNotePointsEntryFor($area, null, 30)->id],
+        'mode' => 'at_50',
+        'weight' => 4,
+    ];
+    $group = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Zweiergruppe',
+        'entry_definition_ids' => [],
+        'mode' => 'draft_group',
+        'member_ids' => [$source['id'], $target['id']],
+        'weight' => 2.5,
+    ];
+    $area->update(['partial_note_drafts' => [$target, $source, $outside, $group]]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$area->id}/partial-note-drafts", [
+            'id' => $source['id'],
+            'name' => $source['name'],
+            'entry_definition_ids' => $source['entry_definition_ids'],
+            'mode' => 'sign_adjust',
+            'target_partial_note_id' => $target['id'],
+            'adjustment_method' => 'earned_points_percent',
+            'adjustment_percent' => 7.5,
+        ])
+        ->assertOk()
+        ->assertJsonCount(3, 'data.partial_note_drafts')
+        ->assertJsonPath('data.partial_note_drafts.0.id', $target['id'])
+        ->assertJsonPath('data.partial_note_drafts.0.weight', 2.5)
+        ->assertJsonPath('data.partial_note_drafts.1.id', $source['id'])
+        ->assertJsonPath('data.partial_note_drafts.1.mode', 'sign_adjust')
+        ->assertJsonPath('data.partial_note_drafts.1.target_partial_note_id', $target['id'])
+        ->assertJsonPath('data.partial_note_drafts.1.adjustment_percent', 7.5)
+        ->assertJsonMissingPath('data.partial_note_drafts.1.weight')
+        ->assertJsonMissingPath('data.partial_note_drafts.1.thresholds')
+        ->assertJsonPath('data.partial_note_drafts.2.id', $outside['id'])
+        ->assertJsonPath('data.partial_note_drafts.2.weight', 4);
+
+    $stored = $area->fresh()->partial_note_drafts;
+    expect($stored)->toHaveCount(3)
+        ->and(array_column($stored, 'id'))->toBe([$target['id'], $source['id'], $outside['id']])
+        ->and((float) $stored[0]['weight'])->toBe(2.5)
+        ->and($stored[1])->not->toHaveKey('weight')
+        ->and($stored[1]['target_partial_note_id'])->toBe($target['id'])
+        ->and((float) $stored[1]['adjustment_percent'])->toBe(7.5)
+        ->and((float) $stored[2]['weight'])->toBe(4.0);
+});
+
+test('partial note switch to adjustment keeps remaining members and weights of a three member group', function () {
+    $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Gruppenerhalt');
+    $target = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Ziel in Gruppe',
+        'entry_definition_ids' => [partialNotePointsEntryFor($area, null, 20)->id],
+        'mode' => 'at_50',
+        'weight' => 20,
+    ];
+    $source = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Umgestellte Zeichennote',
+        'entry_definition_ids' => [partialNoteSignsEntryFor($area)->id],
+        'mode' => 'sign_grade',
+        'thresholds' => [1 => 4, 2 => 2, 3 => 0, 4 => -2],
+        'weight' => 1,
+    ];
+    $third = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Weitere Gruppennote',
+        'entry_definition_ids' => [partialNotePointsEntryFor($area, null, 25)->id],
+        'mode' => 'at_50',
+        'weight' => 30,
+    ];
+    $group = [
+        'id' => (string) Str::uuid(),
+        'name' => 'Dreiergruppe',
+        'entry_definition_ids' => [],
+        'mode' => 'draft_group',
+        'member_ids' => [$source['id'], $target['id'], $third['id']],
+        'weight' => 3.5,
+    ];
+    $area->update(['partial_note_drafts' => [$target, $source, $third, $group]]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->putJson("/api/admin/teaching/entry_areas/{$area->id}/partial-note-drafts", [
+            'id' => $source['id'],
+            'name' => $source['name'],
+            'entry_definition_ids' => $source['entry_definition_ids'],
+            'mode' => 'sign_adjust',
+            'target_partial_note_id' => $target['id'],
+            'adjustment_method' => 'earned_points_percent',
+            'adjustment_percent' => 12.5,
+        ])
+        ->assertOk()
+        ->assertJsonCount(4, 'data.partial_note_drafts')
+        ->assertJsonPath('data.partial_note_drafts.0.id', $target['id'])
+        ->assertJsonPath('data.partial_note_drafts.0.weight', 20)
+        ->assertJsonPath('data.partial_note_drafts.1.id', $source['id'])
+        ->assertJsonPath('data.partial_note_drafts.1.mode', 'sign_adjust')
+        ->assertJsonPath('data.partial_note_drafts.1.target_partial_note_id', $target['id'])
+        ->assertJsonPath('data.partial_note_drafts.1.adjustment_percent', 12.5)
+        ->assertJsonMissingPath('data.partial_note_drafts.1.weight')
+        ->assertJsonMissingPath('data.partial_note_drafts.1.thresholds')
+        ->assertJsonPath('data.partial_note_drafts.2.id', $third['id'])
+        ->assertJsonPath('data.partial_note_drafts.2.weight', 30)
+        ->assertJsonPath('data.partial_note_drafts.3.id', $group['id'])
+        ->assertJsonPath('data.partial_note_drafts.3.mode', 'draft_group')
+        ->assertJsonPath('data.partial_note_drafts.3.name', $group['name'])
+        ->assertJsonPath('data.partial_note_drafts.3.weight', 3.5)
+        ->assertJsonPath('data.partial_note_drafts.3.member_ids', [$target['id'], $third['id']]);
+
+    $stored = $area->fresh()->partial_note_drafts;
+    expect($stored)->toHaveCount(4)
+        ->and($stored[3]['id'])->toBe($group['id'])
+        ->and($stored[3]['member_ids'])->toBe([$target['id'], $third['id']])
+        ->and((float) $stored[3]['weight'])->toBe(3.5)
+        ->and((float) $stored[0]['weight'])->toBe(20.0)
+        ->and((float) $stored[2]['weight'])->toBe(30.0)
+        ->and($stored[1])->not->toHaveKey('weight')
+        ->and($stored[1]['target_partial_note_id'])->toBe($target['id']);
 });
 
 test('partial note adjustment rejects invalid targets and preserves stored drafts', function (string $case, string $errorField) {
@@ -3097,7 +3316,7 @@ test('partial note sign drafts reject invalid saldo thresholds and keep a legacy
     'unsafe integer' => [[1 => 4, 2 => 2, 3 => 0, 4 => -9007199254740992]],
 ]);
 
-test('partial note sign drafts enforce scope active assignment and duplicate rules', function (string $case) {
+test('partial note sign drafts enforce scope and duplicate rules', function (string $case) {
     $area = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Zeichenauswahl');
     $otherArea = teachingEntryAreaFor($this->teacher, $this->schoolyear, 'Anderer Bereich');
     $foreignArea = teachingEntryAreaFor($this->otherTeacher, $this->schoolyear, 'Fremder Bereich');
@@ -3140,8 +3359,6 @@ test('partial note sign drafts enforce scope active assignment and duplicate rul
     ])->assertOk()->assertJsonCount(3, 'data.partial_note_drafts');
 
     $payload = match ($case) {
-        'new draft with assigned sign' => ['entry_definition_ids' => [$assignedSign->id], 'mode' => 'sign_grade'],
-        'existing draft adding assigned sign' => ['id' => $firstDraftId, 'entry_definition_ids' => [$ownSign->id, $assignedSign->id], 'mode' => 'sign_adjust'],
         'new draft overlapping other draft' => ['entry_definition_ids' => [$ownSign->id, $secondSign->id], 'mode' => 'sign_grade'],
         'other area sign' => ['entry_definition_ids' => [$otherAreaSign->id], 'mode' => 'sign_adjust'],
         'foreign owner sign' => ['entry_definition_ids' => [$foreignUserSign->id], 'mode' => 'sign_grade'],
@@ -3170,8 +3387,6 @@ test('partial note sign drafts enforce scope active assignment and duplicate rul
             ->map(fn (TeachingEntryDefinition $entry): array => $entry->getRawOriginal())->all())->toBe($entriesBefore)
         ->and($assignedSign->fresh()->teaching_entry_grading_part_id)->toBe($part->id);
 })->with([
-    'new draft with assigned sign',
-    'existing draft adding assigned sign',
     'new draft overlapping other draft',
     'other area sign',
     'foreign owner sign',

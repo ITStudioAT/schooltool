@@ -1,5 +1,7 @@
 import { standardPercentageGrades } from './gradeCalculation'
 
+export { add, compare, display, fraction, jsonDecimal, sum }
+
 function fraction(numerator, denominator = 1n) {
     let left = numerator < 0n ? -numerator : numerator
     let right = denominator

@@ -1589,3 +1589,389 @@ test('omits a completely empty optional active point group beside a root exam gr
         ->and($semester['result'])->toBe(2)
         ->and($semester['result_exact'])->toBe('2');
 });
+
+test('simulation opt-in adds assessment options and omits a concrete work with mirrors from the same loaded report', function () {
+    $workType = evaluationDefinition($this, ['short_name' => 'WA', 'name' => 'Schularbeit']);
+    $manualType = evaluationDefinition($this, ['short_name' => 'MU', 'name' => 'Mündlich']);
+    $workA = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'WA', 'title' => 'Lineare Gleichungen',
+        'date_for_all_groups' => '2026-10-01', 'finish_until_date' => '2026-10-01', 'is_group_work' => false, 'status' => [],
+    ]);
+    $workB = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'WA', 'title' => 'Bruchrechnen',
+        'date_for_all_groups' => '2026-10-05', 'finish_until_date' => '2026-10-05', 'is_group_work' => false, 'status' => [],
+    ]);
+    $workAttributes = fn (TeachingCourseWork $work): array => [
+        'source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => $work->finish_until_date->toDateString(),
+    ];
+    evaluationEntry($this, $workType, '5', $workAttributes($workA));
+    evaluationEntry($this, $workType, '5', $workAttributes($workA));
+    evaluationEntry($this, $workType, '2', $workAttributes($workB));
+    evaluationEntry($this, $manualType, '1', ['date' => '2026-10-03']);
+
+    $laterWork = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'WA', 'title' => 'Semesterarbeit Juni',
+        'date_for_all_groups' => '2027-06-10', 'finish_until_date' => '2027-06-10', 'is_group_work' => false, 'status' => [],
+    ]);
+    evaluationEntry($this, $workType, '3', [
+        'source' => 'course_work', 'teaching_course_work_id' => $laterWork->id, 'date' => '2027-06-10',
+    ]);
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1";
+    $normal = $this->actingAs($this->teacher, 'sanctum')->getJson($url)->assertOk()->json('data');
+    expect($normal)->not->toHaveKeys(['assessment_options', 'without_assessment'])
+        ->and($normal['students'][0]['semesters'][0]['issues'])->not->toBeEmpty();
+
+    $baselineCount = TeachingCourseStudentEntry::query()->count();
+    $simulation = $this->getJson($url.'&simulation=1')->assertOk()->json('data');
+
+    expect($simulation['students'])->toEqual($normal['students'])
+        ->and($simulation['assessment_options'])->toContain(['value' => 'work:'.$workA->id, 'label' => 'Lineare Gleichungen'])
+        ->and($simulation['assessment_options'])->toContain(['value' => 'work:'.$workB->id, 'label' => 'Bruchrechnen'])
+        ->and($simulation['assessment_options'])->toContain(['value' => 'type:'.$workType->id, 'label' => 'Leistungsart: Schularbeit (alle Einträge)'])
+        ->and($simulation['assessment_options'])->toContain(['value' => 'type:'.$manualType->id, 'label' => 'Leistungsart: Mündlich (alle Einträge)'])
+        ->and(array_column($simulation['assessment_options'], 'value'))->not->toContain('work:'.$laterWork->id);
+
+    $filtered = $this->getJson($url.'&simulation=1&without_assessment='.urlencode('work:'.$workA->id))->assertOk()->json('data');
+
+    expect($filtered['students'])->toEqual($normal['students'])
+        ->and($filtered['without_assessment']['value'])->toBe('work:'.$workA->id);
+    $simulatedSemester = $filtered['without_assessment']['students'][0]['semesters'][0];
+    $simulatedWorkType = collect($simulatedSemester['parts'][0]['types'])->firstWhere('id', $workType->id);
+    $baselineWorkType = collect($normal['students'][0]['semesters'][0]['parts'][0]['types'])->firstWhere('id', $workType->id);
+    $manualTypeReport = collect($simulatedSemester['parts'][0]['types'])->firstWhere('id', $manualType->id);
+
+    expect(array_column($baselineWorkType['entries'], 'work_id'))->toEqualCanonicalizing([$workA->id, $workB->id])
+        ->and(array_column($simulatedWorkType['entries'], 'work_id'))->toBe([$workB->id])
+        ->and($manualTypeReport['entries'])->toHaveCount(1)
+        ->and(collect($simulatedSemester['excluded_entries'])->where('work_id', $workA->id))->toBeEmpty()
+        ->and(collect($simulatedSemester['issues'])->where('code', 'duplicate_work'))->toBeEmpty()
+        ->and($simulatedSemester['result_exact'])->not->toBe($normal['students'][0]['semesters'][0]['result_exact'])
+        ->and(TeachingCourseStudentEntry::query()->count())->toBe($baselineCount)
+        ->and(TeachingCourseStudentEntry::query()->where('teaching_course_work_id', $workA->id)->where('grade', '5')->count())->toBe(2)
+        ->and($this->roster->fresh()->sem_grade)->toBe('4');
+});
+
+test('simulation omits all entries of a scoped manual performance type while keeping other types and students', function () {
+    $manual = evaluationDefinition($this, ['short_name' => 'MB', 'name' => 'Mitarbeit']);
+    $written = evaluationDefinition($this, ['short_name' => 'SB', 'name' => 'Schularbeit']);
+    evaluationEntry($this, $manual, '5', ['date' => '2026-10-01']);
+    evaluationEntry($this, $manual, '4', ['date' => '2026-10-08']);
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'SB', 'title' => 'Schularbeit 1',
+        'date_for_all_groups' => '2026-10-10', 'finish_until_date' => '2026-10-10', 'is_group_work' => false, 'status' => [],
+    ]);
+    evaluationEntry($this, $written, '2', [
+        'source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-10-10',
+    ]);
+
+    $peer = User::factory()->create(['school_id' => $this->school->id]);
+    TeachingCourseStudent::query()->create(['teaching_course_id' => $this->course->id, 'user_id' => $peer->id]);
+    evaluationEntry($this, $manual, '3', ['user_id' => $peer->id, 'date' => '2026-10-02']);
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&simulation=1&without_assessment=".urlencode('type:'.$manual->id);
+    $data = $this->actingAs($this->teacher, 'sanctum')->getJson($url)->assertOk()->json('data');
+
+    expect($data['assessment_options'])->toContain(['value' => 'type:'.$manual->id, 'label' => 'Leistungsart: Mitarbeit (alle Einträge)'])
+        ->and($data['without_assessment']['value'])->toBe('type:'.$manual->id)
+        ->and($data['without_assessment']['students'])->toHaveCount(2)
+        ->and($data['students'][0]['semesters'][0]['parts'][0]['types'][0]['entries'])->toHaveCount(2);
+
+    $students = collect($data['without_assessment']['students'])->keyBy('user_id');
+    foreach ([$this->student->id, $peer->id] as $userId) {
+        $types = $students[$userId]['semesters'][0]['parts'][0]['types'];
+        $manualType = collect($types)->firstWhere('id', $manual->id);
+        $writtenType = collect($types)->firstWhere('id', $written->id);
+        expect($manualType['entries'])->toBeEmpty()
+            ->and($writtenType['entries'])->toHaveCount($userId === $this->student->id ? 1 : 0);
+    }
+    expect($this->roster->fresh()->sem_grade)->toBe('4');
+});
+
+test('simulation rejects unknown, foreign-course and not assessable options with 422 and keeps authorization', function () {
+    $present = evaluationDefinition($this, ['short_name' => 'PR', 'name' => 'Prüfung']);
+    evaluationEntry($this, $present, '2', ['date' => '2026-10-01']);
+
+    $laterOnly = evaluationDefinition($this, ['short_name' => 'SP', 'name' => 'Späte Arbeit']);
+    $laterWork = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'SP', 'title' => 'Späte Arbeit',
+        'date_for_all_groups' => '2027-03-15', 'finish_until_date' => '2027-03-15', 'is_group_work' => false, 'status' => [],
+    ]);
+    evaluationEntry($this, $laterOnly, '4', [
+        'source' => 'course_work', 'teaching_course_work_id' => $laterWork->id, 'date' => '2027-03-15',
+    ]);
+
+    $unprocessed = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'PR', 'title' => 'Unbearbeitet', 'groups' => [], 'status' => [],
+    ]);
+    evaluationEntry($this, $present, null, [
+        'source' => 'course_work', 'teaching_course_work_id' => $unprocessed->id, 'date' => '2026-10-20',
+    ]);
+
+    $foreignCourse = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id,
+        'user_id' => $this->teacher->id, 'teaching_entry_area_id' => $this->area->id,
+    ]);
+    $foreignWork = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $foreignCourse->id, 'type' => 'PR', 'title' => 'Fremde Kursarbeit', 'status' => [],
+    ]);
+    evaluationEntry($this, $present, '1', [
+        'teaching_course_id' => $foreignCourse->id, 'source' => 'course_work',
+        'teaching_course_work_id' => $foreignWork->id, 'date' => '2026-10-02',
+    ]);
+
+    $base = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&simulation=1&without_assessment=";
+    $this->getJson($base.urlencode('type:'.$present->id))->assertUnauthorized();
+
+    $this->actingAs($this->teacher, 'sanctum');
+    foreach (['work:999999999', 'type:999999999', 'work:'.$foreignWork->id, 'work:'.$laterWork->id, 'type:'.$laterOnly->id, 'work:'.$unprocessed->id, 'work:abc', 'invalid'] as $option) {
+        $this->getJson($base.urlencode($option))->assertUnprocessable();
+    }
+    $this->getJson("/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&without_assessment=".urlencode('type:'.$present->id))->assertUnprocessable();
+
+    $semesterThree = $this->getJson("/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=3&simulation=1&without_assessment=".urlencode('work:'.$laterWork->id))->assertOk()->json('data');
+    expect(array_column($semesterThree['assessment_options'], 'value'))->not->toContain('work:'.$foreignWork->id)
+        ->and($semesterThree['without_assessment']['value'])->toBe('work:'.$laterWork->id);
+
+    $otherTeacher = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id]);
+    $otherTeacher->assignRole('teacher');
+    $this->actingAs($otherTeacher, 'sanctum')
+        ->getJson($base.urlencode('type:'.$present->id))
+        ->assertForbidden();
+});
+
+test('simulation auto without assessment picks the unique exact exam name match and really compares', function () {
+    $this->part->update(['points_assessment_mode' => 'individual']);
+    $exam = evaluationDefinition($this, ['short_name' => 'PF', 'name' => '  PRÜFUNG  ']);
+    $written = evaluationDefinition($this, ['short_name' => 'SA', 'name' => 'Schularbeit']);
+    $similar = evaluationDefinition($this, ['short_name' => 'P1', 'name' => 'Prüfung 1']);
+    evaluationEntry($this, $exam, '5', ['date' => '2026-10-01']);
+    evaluationEntry($this, $written, '2', ['date' => '2026-10-02']);
+    evaluationEntry($this, $similar, '4', ['date' => '2026-10-03']);
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&simulation=1";
+    $auto = $this->actingAs($this->teacher, 'sanctum')->getJson($url.'&without_assessment=auto')->assertOk()->json('data');
+    $explicit = $this->getJson($url.'&without_assessment='.urlencode('type:'.$exam->id))->assertOk()->json('data');
+
+    expect($auto['without_assessment'])->toEqual($explicit['without_assessment'])
+        ->and($auto['without_assessment']['value'])->toBe('type:'.$exam->id);
+
+    $baselineSemester = $auto['students'][0]['semesters'][0];
+    $comparedSemester = $auto['without_assessment']['students'][0]['semesters'][0];
+    $baselineExam = collect($baselineSemester['parts'][0]['types'])->firstWhere('id', $exam->id);
+    $comparedExam = collect($comparedSemester['parts'][0]['types'])->firstWhere('id', $exam->id);
+    $comparedWritten = collect($comparedSemester['parts'][0]['types'])->firstWhere('id', $written->id);
+    $comparedSimilar = collect($comparedSemester['parts'][0]['types'])->firstWhere('id', $similar->id);
+
+    expect($baselineExam['entries'])->toHaveCount(1)
+        ->and($comparedExam['entries'])->toBeEmpty()
+        ->and($comparedWritten['entries'])->toHaveCount(1)
+        ->and($comparedSimilar['entries'])->toHaveCount(1)
+        ->and($comparedSemester['result_exact'])->not->toBe($baselineSemester['result_exact'])
+        ->and($comparedSemester['result'])->not->toBe($baselineSemester['result']);
+});
+
+test('simulation auto without assessment matches normalized case among assessable definitions only', function () {
+    $byName = evaluationDefinition($this, ['short_name' => 'PF', 'name' => ' prÜfung ']);
+    $onlyLater = evaluationDefinition($this, ['short_name' => 'PN', 'name' => 'Prüfung']);
+    evaluationEntry($this, $byName, '3', ['date' => '2026-10-01']);
+    evaluationEntry($this, $onlyLater, '2', ['date' => '2027-03-10']);
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&simulation=1&without_assessment=auto";
+    $data = $this->actingAs($this->teacher, 'sanctum')->getJson($url)->assertOk()->json('data');
+
+    expect($data['without_assessment']['value'])->toBe('type:'.$byName->id)
+        ->and(array_column($data['assessment_options'], 'value'))->toContain('type:'.$byName->id)
+        ->and(array_column($data['assessment_options'], 'value'))->not->toContain('type:'.$onlyLater->id);
+});
+
+test('simulation auto without assessment returns 200 without comparison when exam default is ambiguous or missing', function (string $scenario) {
+    $other = evaluationDefinition($this, ['short_name' => 'SA', 'name' => 'Schularbeit']);
+    evaluationEntry($this, $other, '2', ['date' => '2026-10-01']);
+
+    if ($scenario === 'ambiguous') {
+        $examA = evaluationDefinition($this, ['short_name' => 'PA', 'name' => 'Prüfung']);
+        $examB = evaluationDefinition($this, ['short_name' => 'PRB', 'name' => ' prÜfung ']);
+        evaluationEntry($this, $examA, '2', ['date' => '2026-10-02']);
+        evaluationEntry($this, $examB, '4', ['date' => '2026-10-03']);
+    } elseif ($scenario === 'fuzzy_only') {
+        $fuzzy = evaluationDefinition($this, ['short_name' => 'MP', 'name' => 'Mündliche Prüfung']);
+        evaluationEntry($this, $fuzzy, '2', ['date' => '2026-10-02']);
+        $work = TeachingCourseWork::factory()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'SA', 'title' => 'Prüfung',
+            'groups' => [], 'status' => [], 'finish_until_date' => '2026-10-20',
+        ]);
+        evaluationEntry($this, $other, null, [
+            'source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-10-20',
+        ]);
+    } else {
+        $unassessedOnly = evaluationDefinition($this, ['short_name' => 'PU', 'name' => 'Prüfung']);
+        $work = TeachingCourseWork::factory()->create([
+            'teaching_course_id' => $this->course->id, 'type' => 'PU', 'title' => 'Offene Prüfung',
+            'groups' => [], 'status' => [], 'finish_until_date' => '2026-10-20',
+        ]);
+        evaluationEntry($this, $unassessedOnly, null, [
+            'source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-10-20',
+        ]);
+    }
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1&simulation=1";
+    $data = $this->actingAs($this->teacher, 'sanctum')->getJson($url.'&without_assessment=auto')->assertOk()->json('data');
+
+    expect($data)->not->toHaveKey('without_assessment')
+        ->and($data['assessment_options'])->not->toBeEmpty()
+        ->and($data['students'])->toHaveCount(1);
+
+    if ($scenario === 'ambiguous') {
+        $manual = $this->getJson($url.'&without_assessment='.urlencode('type:'.$examA->id))->assertOk()->json('data');
+        expect($manual['without_assessment']['value'])->toBe('type:'.$examA->id);
+    }
+})->with([
+    'two assessable exam types' => ['ambiguous'],
+    'only fuzzy names and work titles match' => ['fuzzy_only'],
+    'only non-assessable exam definition' => ['unassessed_only'],
+]);
+
+test('simulation excluded entries add unprocessed work title and type name only in simulation and comparison', function () {
+    $workType = evaluationDefinition($this, ['short_name' => 'WA', 'name' => 'Schularbeit']);
+    $examType = evaluationDefinition($this, ['short_name' => 'PR', 'name' => 'Prüfung']);
+    $examEntry = evaluationEntry($this, $examType, '2', ['date' => '2026-10-01']);
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id, 'type' => 'WA', 'title' => 'Prüfung',
+        'groups' => [], 'status' => [], 'date_for_all_groups' => '2026-10-20', 'finish_until_date' => '2026-10-20',
+    ]);
+    $unprocessedEntry = evaluationEntry($this, $workType, null, [
+        'source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-10-20',
+    ]);
+
+    $base = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1";
+    $this->actingAs($this->teacher, 'sanctum');
+    $normalSemester = $this->getJson($base)->assertOk()->json('data.students.0.semesters.0');
+    $normalExcluded = collect($normalSemester['excluded_entries'])->firstWhere('id', $unprocessedEntry->id);
+
+    expect($normalExcluded['issues'][0]['code'])->toBe('unprocessed_work')
+        ->and($normalExcluded)->not->toHaveKeys(['work_title', 'type_name']);
+
+    $data = $this->getJson($base.'&simulation=1&without_assessment=auto')->assertOk()->json('data');
+    expect($data['without_assessment']['value'])->toBe('type:'.$examType->id);
+
+    foreach (['students', 'without_assessment.students'] as $path) {
+        $semester = data_get($data, $path.'.0.semesters.0');
+        $excluded = collect($semester['excluded_entries'])->firstWhere('id', $unprocessedEntry->id);
+        expect($excluded)->not->toBeNull()
+            ->and($excluded['work_id'])->toBe($work->id)
+            ->and($excluded['work_title'])->toBe('Prüfung')
+            ->and($excluded['type_name'])->toBe('Schularbeit')
+            ->and($excluded['issues'][0]['code'])->toBe('unprocessed_work');
+    }
+
+    $simulatedSemester = $data['without_assessment']['students'][0]['semesters'][0];
+    $simulatedExam = collect($simulatedSemester['parts'][0]['types'])->firstWhere('id', $examType->id);
+    $includedExam = collect($normalSemester['parts'][0]['types'])->firstWhere('id', $examType->id);
+
+    expect(collect($includedExam['entries'])->pluck('id')->all())->toBe([$examEntry->id])
+        ->and($simulatedExam['entries'])->toBeEmpty();
+});
+
+test('structured trace contributors expose applied 2 to 1 weights and omit optional children', function () {
+    $groupId = '00000000-0000-4000-8000-000000000201';
+    $this->part->update(['name' => 'Basisarbeit', 'points_assessment_mode' => 'grade_each', 'grading_group_id' => $groupId]);
+    $basisType = evaluationDefinition($this, [
+        'short_name' => 'BA', 'name' => 'Basisarbeit', 'calculation_mode' => 'grades',
+        'standard_grade_occurrences' => ['mode' => 'single', 'count' => null],
+    ]);
+    $examPart = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id,
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Prüfung', 'points_assessment_mode' => 'grade_each',
+        'grading_group_id' => 'root',
+    ]);
+    $examType = evaluationDefinition($this, [
+        'short_name' => 'PR', 'name' => 'Prüfung', 'calculation_mode' => 'grades',
+        'teaching_entry_grading_part_id' => $examPart->id,
+        'standard_grade_occurrences' => ['mode' => 'single', 'count' => null],
+    ]);
+    $optionalPart = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id,
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Optionale Vertiefung', 'is_required' => false,
+        'points_assessment_mode' => 'grade_each', 'grading_group_id' => 'root',
+    ]);
+    evaluationDefinition($this, [
+        'short_name' => 'OP', 'name' => 'Optional', 'teaching_entry_grading_part_id' => $optionalPart->id,
+    ]);
+    $basisEntry = evaluationEntry($this, $basisType, '5', ['date' => '2026-10-01']);
+    $examEntry = evaluationEntry($this, $examType, '4', ['date' => '2026-10-02']);
+    $this->area->update([
+        'grading_part_groups' => [[
+            'id' => $groupId, 'name' => 'Basisgruppe',
+            'weights' => [['part_id' => $this->part->id, 'weight' => 1]],
+        ]],
+        'grading_level_weights' => [
+            ['group_id' => $groupId, 'weight' => 2],
+            ['part_id' => $examPart->id, 'weight' => 1],
+            ['part_id' => $optionalPart->id, 'weight' => 5],
+        ],
+    ]);
+
+    $url = "/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1";
+    $this->actingAs($this->teacher, 'sanctum');
+    $semester = $this->getJson($url)->assertOk()->json('data.students.0.semesters.0');
+    $group = collect($semester['groups'])->firstWhere('id', $groupId);
+
+    expect($semester['result_exact'])->toBe('14/3')
+        ->and($semester['result'])->toBe(5)
+        ->and($semester['trace']['contributors'])->toBe([
+            ['name' => 'Basisgruppe', 'value_exact' => '5', 'weight_exact' => '2'],
+            ['name' => 'Prüfung', 'value_exact' => '4', 'weight_exact' => '1'],
+        ])
+        ->and($group['trace']['method'])->toBe('weighted_children')
+        ->and($group['trace']['contributors'])->toBe([
+            ['name' => 'Basisarbeit', 'value_exact' => '5', 'weight_exact' => '1'],
+        ]);
+
+    $simulated = $this->getJson($url.'&simulation=1&without_assessment=auto')->assertOk()->json('data');
+    expect($simulated['without_assessment']['value'])->toBe('type:'.$examType->id)
+        ->and($simulated['without_assessment']['students'][0]['semesters'][0]['result_exact'])->not->toBe('14/3');
+
+    $examEntry->update(['grade' => 'unbekannt']);
+    $incomplete = $this->getJson($url)->assertOk()->json('data.students.0.semesters.0');
+    expect($incomplete['result_exact'])->toBeNull()
+        ->and($incomplete['trace'])->not->toHaveKey('contributors')
+        ->and($basisEntry->fresh()->grade)->toBe('5');
+});
+
+test('legacy total trace contributors expose effective and configured active part weights', function () {
+    $this->area->update(['grading_part_groups' => [], 'grading_level_weights' => null]);
+    $this->part->update(['name' => 'Basisarbeit', 'points_assessment_mode' => 'grade_each', 'weight' => 2]);
+    $basisType = evaluationDefinition($this, [
+        'short_name' => 'BA', 'name' => 'Basisarbeit', 'calculation_mode' => 'grades',
+        'standard_grade_occurrences' => ['mode' => 'single', 'count' => null],
+    ]);
+    $examPart = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id,
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Prüfung', 'points_assessment_mode' => 'grade_each',
+        'weight' => 1,
+    ]);
+    $examType = evaluationDefinition($this, [
+        'short_name' => 'PR', 'name' => 'Prüfung', 'calculation_mode' => 'grades',
+        'teaching_entry_grading_part_id' => $examPart->id,
+        'standard_grade_occurrences' => ['mode' => 'single', 'count' => null],
+    ]);
+    $emptyOptional = TeachingEntryGradingPart::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id,
+        'teaching_entry_area_id' => $this->area->id, 'name' => 'Leer optional', 'is_required' => false, 'weight' => 7,
+    ]);
+    evaluationDefinition($this, [
+        'short_name' => 'LO', 'name' => 'Leer', 'teaching_entry_grading_part_id' => $emptyOptional->id,
+    ]);
+    evaluationEntry($this, $basisType, '5', ['date' => '2026-10-01']);
+    evaluationEntry($this, $examType, '4', ['date' => '2026-10-02']);
+
+    $semester = evaluationSemester($this);
+
+    expect($semester['trace']['method'])->toBe('part_weighting')
+        ->and($semester['result_exact'])->toBe('14/3')
+        ->and($semester['trace']['contributors'])->toBe([
+            ['name' => 'Basisarbeit', 'value_exact' => '5', 'weight_exact' => '20', 'configured_weight_exact' => '2'],
+            ['name' => 'Prüfung', 'value_exact' => '4', 'weight_exact' => '10', 'configured_weight_exact' => '1'],
+        ]);
+});

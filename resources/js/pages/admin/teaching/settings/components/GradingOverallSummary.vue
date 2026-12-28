@@ -17,8 +17,9 @@
                 <div
                     class="grading-overall-contributor-row"
                     :class="{
-                        'grading-overall-weighted-row': contributor.roleWeightLabel,
+                        'grading-overall-weighted-row': contributor.roleWeightLabel && !contributor.isCourseExam,
                         'grading-overall-group-row': contributor.isPartialNoteGroup,
+                        'grading-overall-exam-row': contributor.isCourseExam,
                     }">
                     <v-btn
                         class="grading-overall-contributor"
@@ -32,13 +33,16 @@
                         <span v-if="contributor.roleLabel" class="grading-overall-contributor-copy">
                             <span class="grading-overall-contributor-name">{{ contributor.name }}</span>
                             <span class="grading-overall-contributor-role">{{ contributor.roleLabel }}</span>
+                            <span v-if="contributor.entryNames?.length" class="grading-overall-contributor-entries">
+                                {{ contributor.entryNames.join(' · ') }}
+                            </span>
                         </span>
                         <template v-else>
                             <span class="grading-overall-contributor-name">{{ contributor.name }}</span>
                             <span v-if="contributor.weightLabel" class="grading-overall-weight">{{ contributor.weightLabel }}</span>
                         </template>
                     </v-btn>
-                    <template v-if="contributor.roleWeightLabel">
+                    <template v-if="contributor.roleWeightLabel && !contributor.isCourseExam">
                         <span class="grading-overall-weight-connector" aria-hidden="true"></span>
                         <div
                             v-if="isPartialNoteWeightEditing(contributor)"
@@ -92,7 +96,7 @@
                             class="grading-overall-weight-button"
                             type="button"
                             variant="tonal"
-                            color="primary"
+                            color="var(--grading-overall-weight-color)"
                             min-height="44"
                             min-width="44"
                             :data-weight-key="contributor.key"
@@ -108,9 +112,6 @@
                     :id="`partial-note-weight-error-${contributor.key}`"
                     class="grading-overall-weight-error"
                     role="alert">{{ partialNoteWeightEditorMessage }}</p>
-                <p v-if="contributor.entryNames?.length" class="grading-overall-contributor-entries">
-                    {{ contributor.entryNames.join(' · ') }}
-                </p>
                 <p v-if="contributor.targetHint" class="grading-overall-contributor-hint">
                     {{ contributor.targetHint }}
                 </p>
@@ -139,6 +140,9 @@
                                     <span class="grading-overall-contributor-copy">
                                         <span class="grading-overall-contributor-name">{{ child.name }}</span>
                                         <span v-if="child.roleLabel || child.adjustmentLabel" class="grading-overall-contributor-role">{{ child.roleLabel }}<span v-if="child.adjustmentLabel" class="grading-overall-contributor-adjustment"> · {{ child.adjustmentLabel }}</span></span>
+                                        <span v-if="child.entryNames?.length" class="grading-overall-contributor-entries">
+                                            {{ child.entryNames.join(' · ') }}
+                                        </span>
                                     </span>
                                 </v-btn>
                                 <template v-if="child.roleWeightLabel">
@@ -195,7 +199,7 @@
                                         class="grading-overall-weight-button"
                                         type="button"
                                         variant="tonal"
-                                        color="primary"
+                                        color="var(--grading-overall-weight-color)"
                                         min-height="44"
                                         min-width="44"
                                         :data-weight-key="child.key"
@@ -211,9 +215,6 @@
                                 :id="`partial-note-weight-error-${child.key}`"
                                 class="grading-overall-weight-error"
                                 role="alert">{{ partialNoteWeightEditorMessage }}</p>
-                            <p v-if="child.entryNames?.length" class="grading-overall-contributor-entries">
-                                {{ child.entryNames.join(' · ') }}
-                            </p>
                             <ul v-if="child.children?.length" class="grading-overall-subcontributors" role="list">
                                 <li v-for="subchild in child.children" :key="subchild.key" class="grading-overall-subitem">
                                     <v-icon
@@ -234,11 +235,11 @@
                                             <span class="grading-overall-contributor-copy">
                                                 <span class="grading-overall-contributor-name">{{ subchild.name }}</span>
                                                 <span v-if="subchild.roleLabel || subchild.adjustmentLabel" class="grading-overall-contributor-role">{{ subchild.roleLabel }}<span v-if="subchild.adjustmentLabel" class="grading-overall-contributor-adjustment"> · {{ subchild.adjustmentLabel }}</span></span>
+                                                <span v-if="subchild.entryNames?.length" class="grading-overall-contributor-entries">
+                                                    {{ subchild.entryNames.join(' · ') }}
+                                                </span>
                                             </span>
                                         </v-btn>
-                                        <p v-if="subchild.entryNames?.length" class="grading-overall-contributor-entries">
-                                            {{ subchild.entryNames.join(' · ') }}
-                                        </p>
                                     </div>
                                 </li>
                             </ul>
@@ -418,10 +419,24 @@ export default {
 }
 
 .grading-overall-contributor-entries {
-    margin: 4px 0 0;
+    align-self: stretch;
+    margin-top: 3px;
+    padding: 6px 8px;
+    border-block-start: 1px solid rgba(var(--v-border-color), 0.18);
+    border-radius: 0 0 4px 4px;
+    background: rgba(var(--v-theme-primary), 0.07);
     color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
     font-size: 0.8125rem;
+    font-weight: 400;
     line-height: 1.4;
+}
+
+.grading-overall-contributor-copy:has(.grading-overall-contributor-entries) {
+    width: 100%;
+}
+
+.grading-overall-contributor:has(.grading-overall-contributor-entries) :deep(.v-btn__prepend) {
+    align-self: start;
 }
 
 .grading-overall-contributors .grading-overall-contributor {
@@ -478,11 +493,17 @@ export default {
 }
 
 .grading-overall-weighted-row {
+    --grading-overall-weight-color: rgb(var(--v-theme-primary));
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     column-gap: 0;
     row-gap: 6px;
+}
+
+.grading-overall-group-members > .grading-overall-subitem > .grading-overall-subitem-content > .grading-overall-weighted-row {
+    --grading-overall-weight-color: color-mix(in srgb, rgb(var(--v-theme-success)) 65%, rgb(var(--v-theme-on-surface)));
+    padding-inline-end: clamp(12px, 3vw, 24px);
 }
 
 .grading-overall-contributors .grading-overall-weighted-row > .grading-overall-contributor {
@@ -510,36 +531,37 @@ export default {
     min-width: 12px;
     height: 1px;
     margin-inline: 6px;
-    background: rgba(var(--v-theme-primary), 0.45);
+    background: color-mix(in srgb, var(--grading-overall-weight-color) 45%, transparent);
     pointer-events: none;
 }
 
 .grading-overall-contributors .grading-overall-weight-button {
     flex: 0 0 auto;
-    width: auto;
+    width: 7.5rem;
     max-width: 100%;
     height: auto;
     min-height: 44px;
     min-width: 44px;
-    padding: 8px 12px;
-    border: 1px solid rgba(var(--v-theme-primary), 0.3);
+    margin-inline-start: auto;
+    padding: 8px;
+    border: 1px solid color-mix(in srgb, var(--grading-overall-weight-color) 30%, transparent);
     border-radius: 6px;
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     line-height: 1.3;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .grading-overall-contributors .grading-overall-weight-button :deep(.v-btn__content) {
     flex-wrap: nowrap;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .grading-overall-contributors .grading-overall-weight-button:focus-visible,
 .grading-overall-contributors .grading-overall-weight-save:focus-visible,
 .grading-overall-contributors .grading-overall-weight-cancel:focus-visible {
-    outline: 2px solid rgb(var(--v-theme-primary));
+    outline: 2px solid var(--grading-overall-weight-color);
     outline-offset: 2px;
 }
 
@@ -569,7 +591,7 @@ export default {
     max-width: 100%;
     min-height: 44px;
     padding: 6px 8px;
-    border: 1px solid rgba(var(--v-theme-primary), 0.45);
+    border: 1px solid color-mix(in srgb, var(--grading-overall-weight-color) 45%, transparent);
     border-radius: 6px;
     background: rgb(var(--v-theme-surface));
     color: rgb(var(--v-theme-on-surface));
@@ -579,7 +601,7 @@ export default {
 }
 
 .grading-overall-weight-input:focus-visible {
-    outline: 2px solid rgb(var(--v-theme-primary));
+    outline: 2px solid var(--grading-overall-weight-color);
     outline-offset: 1px;
 }
 

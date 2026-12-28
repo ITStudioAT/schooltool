@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.59.8
+
+- Unter Unterricht → Einstellungen → Einträge → Simulation lassen sich die bisherige und die neue Notenberechnung für einen Kurs vergleichen. Pro Person und Modell sind die Gesamtnote, die Punktequote und der Rechenweg sichtbar. Die Simulation speichert keine Noten.
+- In „Berechnung neu“ verändert eine erfasste Prüfungsnote die Gesamtnote nach der Prüfungstabelle statt über ein Gewicht. Plus-/Minus-Anpassungen für Punkte-Leistungen werden in Prozentpunkten auf die erreichbare Höchstpunktzahl bezogen.
+
 ## 3.59.7
 
 - Aktualisiert die PHP-Bibliothek `fruitcake/laravel-debugbar` auf die Sicherheitsversion 4.4.6. Dieser Patch enthält auch die Änderungen aus 3.59.6.

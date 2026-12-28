@@ -500,13 +500,6 @@ class TeachingEntryAreaController extends Controller
                 }
             }
 
-            $storedIds = $targetIndex !== null
-                ? collect($drafts[$targetIndex]['entry_definition_ids'] ?? [])
-                    ->map(fn (mixed $id): int => (int) $id)
-                    ->all()
-                : [];
-            $newIds = array_values(array_diff($submittedIds, $storedIds));
-
             $entries = TeachingEntryDefinition::query()
                 ->whereIn('id', $submittedIds)
                 ->where('user_id', $area->user_id)
@@ -529,29 +522,6 @@ class TeachingEntryAreaController extends Controller
                         default => 'Nur Punkte-Leistungsarten der Benotung aus diesem Bereich können verwendet werden.',
                     },
                 ]);
-            }
-
-            if ($newIds !== []) {
-                $areaPartIds = TeachingEntryGradingPart::query()
-                    ->where('teaching_entry_area_id', $area->id)
-                    ->where('user_id', $area->user_id)
-                    ->where('school_id', $area->school_id)
-                    ->where('schoolyear_id', $area->schoolyear_id)
-                    ->lockForUpdate()
-                    ->pluck('id')
-                    ->map(fn (mixed $id): int => (int) $id)
-                    ->all();
-
-                foreach ($newIds as $entryId) {
-                    $partId = $entries->get($entryId)?->teaching_entry_grading_part_id;
-                    if ($partId !== null && in_array((int) $partId, $areaPartIds, true)) {
-                        throw ValidationException::withMessages([
-                            'entry_definition_ids' => $expectedEntryTypeGroup === 'signs'
-                                ? 'Nur keinem Benotungsteil dieses Bereichs zugeordnete Plus-/Minus-Typen können aufgenommen werden.'
-                                : 'Nur keinem Benotungsteil dieses Bereichs zugeordnete Punktetypen können aufgenommen werden.',
-                        ]);
-                    }
-                }
             }
 
             foreach ($drafts as $index => $existingDraft) {
@@ -622,14 +592,6 @@ class TeachingEntryAreaController extends Controller
                         'mode' => 'Diese Teilnote wird bereits von einer anderen Teilnote beeinflusst und muss eine eigene Note bleiben.',
                     ]);
                 }
-                if ($editedDraftId !== null && collect($drafts)->contains(
-                    fn (array $draft): bool => ($draft['mode'] ?? null) === TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE
-                        && in_array($editedDraftId, (array) ($draft['member_ids'] ?? []), true)
-                )) {
-                    throw ValidationException::withMessages([
-                        'mode' => 'Diese Teilnote gehört zu einer Gruppennote. Entferne sie zuerst aus der Gruppe.',
-                    ]);
-                }
             }
 
             $draft = [
@@ -655,10 +617,51 @@ class TeachingEntryAreaController extends Controller
                 $drafts[] = $draft;
             }
 
+            if ($mode === 'sign_adjust' && $editedDraftId !== null) {
+                $drafts = $this->removeAdjustedPartialNoteFromGroups($drafts, $editedDraftId);
+            }
+
             $area->update(['partial_note_drafts' => array_values($drafts)]);
         });
 
         return new TeachingEntryAreaResource($entryArea->refresh()->loadCount('entryDefinitions'));
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $drafts
+     * @return array<int, array<string, mixed>>
+     */
+    private function removeAdjustedPartialNoteFromGroups(array $drafts, string $adjustedDraftId): array
+    {
+        foreach ($drafts as $groupIndex => $group) {
+            if (($group['mode'] ?? null) !== TeachingEntryArea::PARTIAL_NOTE_GROUP_MODE) {
+                continue;
+            }
+
+            $memberIds = (array) ($group['member_ids'] ?? []);
+            if (! in_array($adjustedDraftId, $memberIds, true)) {
+                continue;
+            }
+
+            $remainingIds = array_values(array_filter($memberIds, fn (mixed $id): bool => $id !== $adjustedDraftId));
+            if (count($remainingIds) >= 2) {
+                $drafts[$groupIndex]['member_ids'] = $remainingIds;
+
+                continue;
+            }
+
+            if ($remainingIds !== []) {
+                $remainingIndex = array_find_key($drafts, fn (array $draft): bool => $draft['id'] === $remainingIds[0]
+                    && in_array($draft['mode'] ?? null, SaveTeachingPartialNoteDraftRequest::OWN_GRADE_MODES, true));
+
+                if ($remainingIndex !== null) {
+                    $drafts[$remainingIndex]['weight'] = $group['weight'] ?? 1;
+                }
+            }
+            unset($drafts[$groupIndex]);
+        }
+
+        return $drafts;
     }
 
     private function partialNoteEntryTypeGroup(string $mode): ?string

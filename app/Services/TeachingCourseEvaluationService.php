@@ -16,6 +16,7 @@ use Brick\Math\BigRational;
 use Brick\Math\Exception\NumberFormatException;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 class TeachingCourseEvaluationService
 {
@@ -52,7 +53,7 @@ class TeachingCourseEvaluationService
         return $boundaries;
     }
 
-    public function report(TeachingCourse $course, int $semester, bool $studentView = false): array
+    public function report(TeachingCourse $course, int $semester, bool $studentView = false, bool $simulation = false, ?string $withoutAssessment = null): array
     {
         abort_unless($course->calculationsEnabled(), 403, 'Berechnungen sind ausgeschaltet.');
 
@@ -78,21 +79,104 @@ class TeachingCourseEvaluationService
         $semesterCount = (int) ($grading['semester_count'] ?? 1);
         $year->sem_2_start = $year->sem_2_start ?: $course->user?->teaching_count_for_semester_2_date;
         $semesters = $semesterCount === 1 ? [1] : ($semester === 3 ? [1, 2] : [$semester]);
+        $buildStudents = fn (Collection $sourceEntries): array => $this->studentsForEntries($course, $sourceEntries, $semesterCount, $year, $definitions, $parts, $area, $unprocessedWorkIds, $semesters, $grading, $simulation);
+
+        $result = ['course_id' => $course->id, 'schoolyear_id' => $year->id, 'semester' => $semester, 'semester_count' => $semesterCount,
+            'rounding' => ($area?->grading_part_groups ?? []) !== [] || $area?->grading_level_weights !== null || $parts->contains(fn ($part): bool => in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true)) ? 'half_up' : false, 'issues' => $area ? [] : [$this->issue('missing_area', 'Dem Kurs ist kein gültiger eigener Eintragsbereich zugeordnet.')], 'students' => $buildStudents($entries)];
+
+        if (! $simulation) {
+            return $result;
+        }
+
+        $entriesById = $entries->keyBy('id');
+        $typeOptions = [];
+        $workEntryIds = [];
+        foreach ($result['students'] as $studentReport) {
+            foreach ($studentReport['semesters'] as $semesterReport) {
+                $reportTypes = [...collect($semesterReport['parts'])->flatMap(fn (array $part): array => $part['types'])->all(), ...$semesterReport['unassigned_types']];
+                foreach ($reportTypes as $type) {
+                    $includedRows = array_values(array_filter($type['entries'], fn (array $row): bool => ($row['status'] ?? null) === 'included'));
+                    if ($includedRows === []) {
+                        continue;
+                    }
+                    $typeOptions[$type['id']] = ['value' => 'type:'.$type['id'], 'label' => 'Leistungsart: '.$type['name'].' (alle Einträge)'];
+                    foreach ($includedRows as $row) {
+                        if ($row['work_id'] !== null && ! isset($workEntryIds[(int) $row['work_id']])) {
+                            $workEntryIds[(int) $row['work_id']] = $row['id'];
+                        }
+                    }
+                }
+            }
+        }
+
+        $assessmentOptions = [];
+        ksort($workEntryIds, SORT_NUMERIC);
+        foreach ($workEntryIds as $workId => $entryId) {
+            $work = $entriesById[$entryId]?->teachingCourseWork;
+            if ($work === null || (int) $work->id !== $workId || (int) $work->teaching_course_id !== (int) $course->id) {
+                continue;
+            }
+            $title = trim((string) $work->title);
+            $assessmentOptions[] = ['value' => 'work:'.$work->id, 'label' => $title !== '' ? $title : 'Arbeit '.$work->id];
+        }
+        foreach ($typeOptions as $option) {
+            $assessmentOptions[] = $option;
+        }
+        $result['assessment_options'] = $assessmentOptions;
+
+        if ($withoutAssessment === 'auto') {
+            $assessableValues = array_column($assessmentOptions, 'value');
+            $examTypeIds = $definitions->filter(function (TeachingEntryDefinition $definition) use ($assessableValues): bool {
+                $matchesExam = mb_strtolower(trim((string) $definition->name)) === 'prüfung'
+                    || mb_strtolower(trim((string) $definition->short_name)) === 'prüfung';
+
+                return $matchesExam && in_array('type:'.$definition->id, $assessableValues, true);
+            })->pluck('id')->values();
+            $withoutAssessment = $examTypeIds->count() === 1 ? 'type:'.$examTypeIds->first() : null;
+        }
+
+        if ($withoutAssessment !== null) {
+            if (! in_array($withoutAssessment, array_column($assessmentOptions, 'value'), true)) {
+                throw ValidationException::withMessages(['without_assessment' => ['Die gewählte Bewertung ist für diesen Kurs im gewählten Zeitraum nicht auswertbar.']]);
+            }
+            if (str_starts_with($withoutAssessment, 'work:')) {
+                $workId = (int) substr($withoutAssessment, 5);
+                $filteredEntries = $entries->reject(fn (TeachingCourseStudentEntry $entry): bool => $entry->teaching_course_work_id !== null && (int) $entry->teaching_course_work_id === $workId);
+            } else {
+                $typeId = (int) substr($withoutAssessment, 5);
+                $shortName = $definitions->firstWhere('id', $typeId)?->short_name;
+                $filteredEntries = $entries->reject(fn (TeachingCourseStudentEntry $entry): bool => $entry->type === $shortName);
+            }
+            $result['without_assessment'] = ['value' => $withoutAssessment, 'students' => $buildStudents($filteredEntries)];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  Collection<int, TeachingCourseStudentEntry>  $entries
+     * @param  Collection<int, TeachingEntryDefinition>  $definitions
+     * @param  Collection<int, TeachingEntryGradingPart>  $parts
+     * @param  list<int>  $unprocessedWorkIds
+     * @param  list<int>  $semesters
+     * @param  array<string, mixed>  $grading
+     */
+    private function studentsForEntries(TeachingCourse $course, Collection $entries, int $semesterCount, Schoolyear $year, Collection $definitions, Collection $parts, ?TeachingEntryArea $area, array $unprocessedWorkIds, array $semesters, array $grading, bool $simulation = false): array
+    {
         $students = [];
         foreach ($course->teachingCourseStudents as $student) {
             $aliases = array_filter([$student->user_id, $student->import116?->user_id]);
             $studentEntries = $entries->filter(fn ($entry): bool => in_array($entry->user_id, $aliases, true));
-            $reports = array_map(fn (int $value): array => $this->semester($value, $semesterCount, $year, $definitions, $parts, $studentEntries, $area, $unprocessedWorkIds), $semesters);
+            $reports = array_map(fn (int $value): array => $this->semester($value, $semesterCount, $year, $definitions, $parts, $studentEntries, $area, $unprocessedWorkIds, $simulation), $semesters);
             $students[] = ['course_student_id' => $student->id, 'user_id' => $student->user_id, 'import116_id' => $student->import116_id,
                 'semesters' => $reports, 'year' => $this->year($reports, $grading, $semesterCount)];
         }
 
-        return ['course_id' => $course->id, 'schoolyear_id' => $year->id, 'semester' => $semester, 'semester_count' => $semesterCount,
-            'rounding' => ($area?->grading_part_groups ?? []) !== [] || $area?->grading_level_weights !== null || $parts->contains(fn ($part): bool => in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true)) ? 'half_up' : false, 'issues' => $area ? [] : [$this->issue('missing_area', 'Dem Kurs ist kein gültiger eigener Eintragsbereich zugeordnet.')], 'students' => $students];
+        return $students;
     }
 
     /** @param list<int> $unprocessedWorkIds */
-    private function semester(int $semester, int $semesterCount, Schoolyear $year, Collection $definitions, Collection $parts, Collection $entries, ?TeachingEntryArea $area, array $unprocessedWorkIds): array
+    private function semester(int $semester, int $semesterCount, Schoolyear $year, Collection $definitions, Collection $parts, Collection $entries, ?TeachingEntryArea $area, array $unprocessedWorkIds, bool $simulation = false): array
     {
         $included = collect();
         $excluded = [];
@@ -108,9 +192,16 @@ class TeachingCourseEvaluationService
             }
             if ($entry->source === 'course_work'
                 && (in_array($entry->teaching_course_work_id, $unprocessedWorkIds, true) || $this->isPendingManualResult($entry))) {
-                $excluded[] = ['id' => $entry->id, 'work_id' => $entry->teaching_course_work_id, 'date' => $this->entryDate($entry),
+                $excludedEntry = ['id' => $entry->id, 'work_id' => $entry->teaching_course_work_id, 'date' => $this->entryDate($entry),
                     'raw_value' => $entry->grade, 'type' => $entry->type,
                     'issues' => [$this->issue('unprocessed_work', 'Für diesen Eintrag liegt noch keine Bewertung vor. Er wird samt Gewicht nicht berücksichtigt.', 'info')]];
+                if ($simulation) {
+                    $work = $entry->teachingCourseWork;
+                    $courseBoundWork = $work !== null && (int) $work->teaching_course_id === (int) $entry->teaching_course_id ? $work : null;
+                    $excludedEntry['work_title'] = $courseBoundWork?->title !== null ? (string) $courseBoundWork->title : null;
+                    $excludedEntry['type_name'] = $definitions->firstWhere('short_name', $entry->type)?->name;
+                }
+                $excluded[] = $excludedEntry;
 
                 continue;
             }
@@ -194,11 +285,14 @@ class TeachingCourseEvaluationService
         $groups = $area?->grading_part_groups ?? [];
         $groupReports = [];
         $emptyOptionalGroups = [];
+        $contributorsByContext = [];
+        $partNames = $parts->mapWithKeys(fn ($part): array => [$part->id => (string) $part->name])->all();
+        $groupNames = collect($groups)->mapWithKeys(fn (array $group): array => [(string) $group['id'] => (string) ($group['name'] ?? '')])->all();
         $byId = [];
         foreach ($reports as $index => $report) {
             $byId[$report['id']] = $index;
         }
-        $resolve = function (string $context, array $visited = []) use (&$resolve, &$reports, &$groupReports, &$emptyOptionalGroups, $groups, $parts, $byId, $area): ?BigRational {
+        $resolve = function (string $context, array $visited = []) use (&$resolve, &$reports, &$groupReports, &$emptyOptionalGroups, &$contributorsByContext, $partNames, $groupNames, $groups, $parts, $byId, $area): ?BigRational {
             if (in_array($context, $visited, true)) {
                 return null;
             }
@@ -242,6 +336,7 @@ class TeachingCourseEvaluationService
             }
             $result = null;
             $method = 'weighted_children';
+            $appliedRows = [];
             if ($adjustments->isNotEmpty()) {
                 $method = $adjustments->first()->points_assessment_mode;
                 foreach ($adjustments->where('points_assessment_mode', 'sign_points') as $pointsAdjustment) {
@@ -333,6 +428,7 @@ class TeachingCourseEvaluationService
                     $weightSum = BigRational::of(0);
                     $seen = [];
                     $validWeights = true;
+                    $currentApplied = [];
                     foreach ($weights as $row) {
                         $groupId = $row['grading_group_id'] ?? $row['group_id'] ?? null;
                         $key = $groupId !== null ? 'group:'.$groupId : 'part:'.($row['teaching_entry_grading_part_id'] ?? $row['part_id'] ?? '');
@@ -354,23 +450,35 @@ class TeachingCourseEvaluationService
                         $weight = BigRational::of((string) $weight);
                         $weighted = $weighted->plus($children[$key]->multipliedBy($weight));
                         $weightSum = $weightSum->plus($weight);
+                        $currentApplied[] = ['key' => $key, 'value' => $children[$key], 'weight' => $weight];
                     }
                     if ($weightSum->compareTo(0) > 0) {
                         $result = $weighted->dividedBy($weightSum);
+                        $appliedRows = $currentApplied;
                     } elseif ($validWeights && count($omitted) === count($children)) {
                         $emptyOptionalGroups[$context] = true;
                     }
                 }
             }
+            if ($result !== null && $method === 'weighted_children' && $appliedRows !== []) {
+                $contributorsByContext[$context] = array_map(function (array $row) use ($partNames, $groupNames): array {
+                    $key = $row['key'];
+                    $name = str_starts_with($key, 'part:')
+                        ? ($partNames[(int) substr($key, 5)] ?? '')
+                        : ($groupNames[substr($key, 6)] ?? '');
+
+                    return ['name' => $name, 'value_exact' => (string) $row['value'], 'weight_exact' => (string) $row['weight']];
+                }, $appliedRows);
+            }
             if ($context !== 'root') {
-                $groupReports[$context] = ['id' => $context, 'result' => $result?->toFloat(), 'result_exact' => $result ? (string) $result : null, 'status' => $result ? 'complete' : (isset($emptyOptionalGroups[$context]) ? 'empty' : 'incomplete'), 'trace' => ['method' => $method]];
+                $groupReports[$context] = ['id' => $context, 'result' => $result?->toFloat(), 'result_exact' => $result ? (string) $result : null, 'status' => $result ? 'complete' : (isset($emptyOptionalGroups[$context]) ? 'empty' : 'incomplete'), 'trace' => ['method' => $method] + (isset($contributorsByContext[$context]) ? ['contributors' => $contributorsByContext[$context]] : [])];
             }
 
             return $result;
         };
         $result = $resolve('root');
 
-        return ['result' => $result?->toScale(0, RoundingMode::HalfUp)->toInt(), 'result_exact' => $result ? (string) $result : null, 'status' => $result ? 'complete' : 'incomplete', 'trace' => ['method' => 'grading_structure', 'rounding' => 'half_up'], 'groups' => array_values($groupReports), 'issues' => $result ? [] : [$this->issue('grading_structure_incomplete', 'Eine Kindnote, Anpassungsregel oder vollständige Gewichtung fehlt; die Gesamtnote ist nicht berechenbar.')]];
+        return ['result' => $result?->toScale(0, RoundingMode::HalfUp)->toInt(), 'result_exact' => $result ? (string) $result : null, 'status' => $result ? 'complete' : 'incomplete', 'trace' => ['method' => 'grading_structure', 'rounding' => 'half_up'] + (isset($contributorsByContext['root']) ? ['contributors' => $contributorsByContext['root']] : []), 'groups' => array_values($groupReports), 'issues' => $result ? [] : [$this->issue('grading_structure_incomplete', 'Eine Kindnote, Anpassungsregel oder vollständige Gewichtung fehlt; die Gesamtnote ist nicht berechenbar.')]];
     }
 
     private function type(TeachingEntryDefinition $definition, Collection $entries, ?TeachingEntryGradingPart $part): array
@@ -984,6 +1092,7 @@ class TeachingCourseEvaluationService
         $issues = [];
         $values = [];
         $weights = [];
+        $contributors = [];
         $fixed = $this->sum(array_map(fn ($part) => $part['config']['fixed_percentage'] ?? 0, $parts));
         $relative = $this->sum(array_map(fn ($part) => $part['config']['fixed_percentage'] === null ? $part['config']['weight'] : 0, $parts));
         foreach ($active as $part) {
@@ -992,14 +1101,21 @@ class TeachingCourseEvaluationService
 
                 continue;
             }
+            $weight = $part['config']['fixed_percentage'] ?? (string) ($relative->compareTo(0) > 0 ? $this->number(100)->minus($fixed)->multipliedBy($this->number($part['config']['weight']))->dividedBy($relative) : $this->number(0));
+            $configuredWeight = $part['config']['fixed_percentage'] ?? $part['config']['weight'] ?? 0;
             $values[] = $part['result_exact'];
-            $weights[] = $part['config']['fixed_percentage'] ?? (string) ($relative->compareTo(0) > 0 ? $this->number(100)->minus($fixed)->multipliedBy($this->number($part['config']['weight']))->dividedBy($relative) : $this->number(0));
+            $weights[] = $weight;
+            $contributors[] = ['name' => (string) $part['name'], 'value_exact' => (string) $part['result_exact'],
+                'weight_exact' => (string) $this->number($weight), 'configured_weight_exact' => (string) $this->number($configuredWeight)];
         }
         if ($fixed->compareTo(100) > 0 || ($active !== [] && $relative->compareTo(0) === 0 && $fixed->compareTo(100) !== 0)) {
             $issues[] = $this->issue('unallocated_weight', 'Die festen Anteile ergeben keine vollständige Gesamtgewichtung.');
         }
         $trace = ['method' => 'part_weighting', 'rule_label' => 'Feste Prozentanteile und proportional gewichteter Rest', 'values' => $values, 'weights' => $weights];
         $result = $issues === [] && $this->sum($weights)->compareTo(0) > 0 ? $this->weightedMean($values, $weights, $trace) : null;
+        if ($result !== null && $contributors !== []) {
+            $trace['contributors'] = $contributors;
+        }
 
         return ['result' => $result?->toFloat(), 'result_exact' => $result ? (string) $result : null, 'status' => $issues !== [] ? 'incomplete' : ($active === [] ? 'empty' : 'complete'), 'trace' => $trace, 'issues' => $issues];
     }

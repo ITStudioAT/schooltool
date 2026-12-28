@@ -69,7 +69,7 @@ class SaveTeachingPartialNoteDraftRequest extends FormRequest
             'target_partial_note_id.uuid' => 'Wähle eine gültige Teilnote aus.',
             'adjustment_method.required' => 'Wähle eine Anpassungsart.',
             'adjustment_method.in' => 'Wähle eine gültige Anpassungsart.',
-            'adjustment_percent.*' => 'Gib einen Wert über 0 bis 100 % mit höchstens vier Nachkommastellen ein.',
+            'adjustment_percent.*' => 'Gib mehr als 0 und höchstens 100 Prozentpunkte pro Saldopunkt mit bis zu vier Nachkommastellen ein.',
         ];
     }
 
