@@ -169,11 +169,7 @@ describe('frontend bundle boundaries', () => {
         expect(source).toContain("import CurriculaOverview from './CurriculaOverview.vue'")
         expect(source).toContain("const loadCurriculumDetail = () => import('./CurriculumDetail.vue')")
         expect(source).toContain('const CurriculumDetail = defineAsyncComponent(loadCurriculumDetail)')
-        expect(source).toContain(
-            "const CurriculaPrint = defineAsyncComponent(() => import('./CurriculaPrint.vue'))",
-        )
         expect(source).not.toContain("import CurriculumDetail from './CurriculumDetail.vue'")
-        expect(source).not.toContain("import CurriculaPrint from './CurriculaPrint.vue'")
     })
 
     it('loads material settings only when opened', () => {

@@ -180,16 +180,17 @@
                         </v-btn>
                         <v-btn
                             v-else
+                            ref="printButton"
                             size="small"
                             :variant="v4Layout ? 'tonal' : 'flat'"
                             :color="v4Layout ? 'primary' : 'error'"
                             rounded="xl"
                             prepend-icon="mdi-printer-outline"
                             class="text-none curriculum-detail__print-btn"
-                            :loading="isPrintingCurriculum"
-                            :disabled="isPrintingCurriculum || isExportingCurriculum"
-                            @click="printCurriculumPdf">
-                            PDF drucken
+                            aria-haspopup="dialog"
+                            :disabled="isPageActionLocked || Boolean(printingCurriculumFormat) || isExportingCurriculum"
+                            @click="printDialogOpen = true">
+                            Drucken
                         </v-btn>
                         <v-btn
                             size="small"
@@ -199,21 +200,9 @@
                             prepend-icon="mdi-download-outline"
                             class="text-none"
                             :loading="isExportingCurriculum"
-                            :disabled="isExportingCurriculum || isPrintingCurriculum || isCopyingCurriculumContent"
+                            :disabled="isExportingCurriculum || Boolean(printingCurriculumFormat) || isCopyingCurriculumContent"
                             @click="exportDialogOpen = true">
                             Curriculum exportieren
-                        </v-btn>
-                        <v-btn
-                            v-if="v4Layout"
-                            size="small"
-                            variant="text"
-                            color="primary"
-                            rounded="lg"
-                            prepend-icon="mdi-file-document-outline"
-                            class="text-none"
-                            :disabled="isPageActionLocked"
-                            @click="$emit('print-options')">
-                            Druckvorlagen
                         </v-btn>
                     </div>
                 </div>
@@ -1509,13 +1498,13 @@
             <v-dialog
                 v-model="notesDialogOpen"
                 aria-labelledby="curriculum-notes-heading"
-                max-width="640"
+                content-class="curriculum-detail__notes-dialog"
                 :persistent="notesSaving"
                 scrollable
                 @after-leave="$refs.notesButton?.$el.focus()">
                 <v-card rounded="xl" :class="{ 'curriculum-detail-modal--v4': v4Layout }">
                     <v-card-title id="curriculum-notes-heading">Notizen</v-card-title>
-                    <v-card-text>
+                    <v-card-text class="curriculum-detail__notes-body">
                         <v-form class="curriculum-detail__notes-form" @submit.prevent="saveNotes">
                             <v-textarea
                                 v-model="notes"
@@ -1523,7 +1512,7 @@
                                 variant="outlined"
                                 density="comfortable"
                                 rows="3"
-                                auto-grow
+                                no-resize
                                 maxlength="10000"
                                 :disabled="notesSaving"
                                 :error-messages="notesError ? [notesError] : []"
@@ -1533,7 +1522,7 @@
                                 variant="tonal"
                                 color="primary"
                                 size="small"
-                                class="text-none"
+                                class="text-none align-self-start"
                                 :loading="notesSaving"
                                 :disabled="!notesDirty || topicSaving || isPageActionLocked">
                                 Notiz speichern
@@ -1585,6 +1574,19 @@
                                         </template>
                                     </span>
                                 </div>
+                                <v-btn
+                                    v-if="doc.preview_url"
+                                    icon="mdi-eye-outline"
+                                    variant="text"
+                                    size="x-small"
+                                    color="primary"
+                                    class="ml-1 flex-shrink-0"
+                                    :disabled="isPageActionLocked"
+                                    :href="doc.preview_url"
+                                    target="_blank"
+                                    rel="noopener"
+                                    :aria-label="`Vorschau für ${doc.name} öffnen`"
+                                    title="Vorschau" />
                                 <v-btn
                                     v-if="doc.download_url"
                                     icon="mdi-download-outline"
@@ -1788,6 +1790,39 @@
                 </v-card>
             </v-dialog>
 
+            <v-dialog
+                v-model="printDialogOpen"
+                aria-labelledby="curriculum-print-heading"
+                max-width="480"
+                :persistent="Boolean(printingCurriculumFormat)"
+                @after-leave="$refs.printButton?.$el.focus()">
+                <v-card rounded="xl" :class="{ 'curriculum-detail-modal--v4': v4Layout }">
+                    <v-card-title id="curriculum-print-heading">Curriculum drucken</v-card-title>
+                    <v-card-text>In welchem Format möchtest du das Curriculum herunterladen?</v-card-text>
+                    <v-card-actions class="flex-wrap ga-2 px-4 pb-4">
+                        <v-btn variant="text" :disabled="Boolean(printingCurriculumFormat)" @click="printDialogOpen = false">Abbrechen</v-btn>
+                        <v-spacer />
+                        <v-btn
+                            variant="tonal"
+                            prepend-icon="mdi-file-word-outline"
+                            :loading="printingCurriculumFormat === 'docx'"
+                            :disabled="Boolean(printingCurriculumFormat)"
+                            @click="downloadCurriculumPrint('docx')">
+                            Word
+                        </v-btn>
+                        <v-btn
+                            color="primary"
+                            variant="flat"
+                            prepend-icon="mdi-file-pdf-box"
+                            :loading="printingCurriculumFormat === 'pdf'"
+                            :disabled="Boolean(printingCurriculumFormat)"
+                            @click="downloadCurriculumPrint('pdf')">
+                            PDF
+                        </v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
+
             <v-dialog v-model="exportDialogOpen" max-width="560" :persistent="isExportingCurriculum">
                 <v-card rounded="xl">
                     <v-card-title>Curriculum exportieren</v-card-title>
@@ -1848,7 +1883,11 @@ import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import FileUpload from '@/pages/components/FileUpload.vue'
 import { update as updateCurriculum } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumController'
 import { upload as uploadCurriculumDocument } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumDocumentController'
-import { json as curriculumExport } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumExportController'
+import {
+    json as curriculumExport,
+    pdf as curriculumPdf,
+    word as curriculumWord,
+} from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumExportController'
 
 const CurriculumUnitFilesDialog = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumUnitFilesDialog.vue'))
 
@@ -1865,7 +1904,7 @@ export default {
         curriculum: { type: Object, required: true },
         v4Layout: Boolean,
     },
-    emits: ['back', 'updated', 'print-options'],
+    emits: ['back', 'updated'],
 
     mounted() {
         this.restoreCurriculumCardWidth()
@@ -1900,7 +1939,8 @@ export default {
             weekDisplayMode: 'days',
             isExportingCurriculum: false,
             exportDialogOpen: false,
-            isPrintingCurriculum: false,
+            printDialogOpen: false,
+            printingCurriculumFormat: null,
             curriculumStatusSaving: false,
             curriculumContentCopyDialogOpen: false,
             curriculumContentSources: [],
@@ -6163,30 +6203,33 @@ export default {
             }
         },
 
-        async printCurriculumPdf() {
-            if (this.isPrintingCurriculum) return
+        async downloadCurriculumPrint(format) {
+            if (this.printingCurriculumFormat) return
 
-            this.isPrintingCurriculum = true
+            const isWord = format === 'docx'
+            const printRoute = isWord ? curriculumWord : curriculumPdf
+            this.printingCurriculumFormat = format
 
             try {
-                const response = await axios.get(`/api/admin/teaching/curricula/${this.curriculum.id}/export/pdf`, {
+                const response = await axios.get(printRoute.url(this.curriculum.id), {
                     responseType: 'blob',
                 })
 
                 this.downloadCurriculumResponse(
                     response,
-                    `Curriculum_${this.curriculum.title}.pdf`,
-                    'application/pdf',
+                    `Curriculum_${this.curriculum.title}.${format}`,
+                    isWord ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf',
                 )
+                this.printDialogOpen = false
             } catch (error) {
                 useNotificationStore().notify({
                     status: error?.response?.status,
-                    message: error?.response?.data?.message || 'PDF konnte nicht erstellt werden.',
+                    message: error?.response?.data?.message || (isWord ? 'Word-Dokument konnte nicht erstellt werden.' : 'PDF konnte nicht erstellt werden.'),
                     type: 'error',
                     timeout: 3000,
                 })
             } finally {
-                this.isPrintingCurriculum = false
+                this.printingCurriculumFormat = null
             }
         },
 
@@ -8484,6 +8527,37 @@ export default {
     letter-spacing: normal;
 }
 
+:global(.curriculum-detail__notes-dialog) {
+    flex: none;
+    inline-size: min(640px, calc(100% - 48px));
+    min-inline-size: min(340px, calc(100% - 48px));
+    block-size: 360px;
+    min-block-size: min(290px, calc(100% - 48px));
+    overflow: hidden;
+    resize: both;
+}
+
+.curriculum-detail__notes-body,
+.curriculum-detail__notes-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+}
+
+.curriculum-detail__notes-form {
+    gap: 8px;
+}
+
+.curriculum-detail__notes,
+.curriculum-detail__notes :deep(.v-input__control),
+.curriculum-detail__notes :deep(.v-field),
+.curriculum-detail__notes :deep(.v-field__field),
+.curriculum-detail__notes :deep(textarea) {
+    min-block-size: 0;
+}
+
 .curriculum-detail__notes-preview {
     max-height: 40vh;
     overflow: auto;
@@ -8645,8 +8719,7 @@ export default {
 
 @container curriculum-topics (min-width: 56rem) {
     .curriculum-detail--v4 .curriculum-detail__topic-list {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        max-inline-size: calc((min(100%, 80rem) - 12px) / 2);
     }
 }
 

@@ -73,6 +73,11 @@ class CurriculumExportService
         $phpWord->getSettings()->setThemeFontLang(new Language(config('app.locale', 'de') === 'de' ? 'de-AT' : config('app.locale')));
 
         $section = $phpWord->addSection();
+        $section->addFooter()->addPreserveText(
+            'Seite: {PAGE}/{NUMPAGES}',
+            ['size' => 9, 'color' => '64748B'],
+            ['alignment' => 'right'],
+        );
 
         $section->addText(
             'CURRICULUM',
@@ -174,7 +179,7 @@ class CurriculumExportService
             ? "'CurriculumPdfArial', Arial, Helvetica, sans-serif"
             : 'Arial, Helvetica, sans-serif';
 
-        Pdf::view('pdfs.curriculum-export', [
+        $pdf = Pdf::view('pdfs.curriculum-export', [
             'curriculum' => $curriculum,
             'topics' => $topics,
             'userName' => $teacherName,
@@ -185,9 +190,25 @@ class CurriculumExportService
             'embeddedFontCss' => $embeddedFontCss,
             'pdfFontFamily' => $pdfFontFamily,
         ])
-            ->format(Format::A4)
-            ->margins(top: 8, right: 9, bottom: 9, left: 9, unit: 'mm')
-            ->save($path);
+            ->format(Format::A4);
+
+        if (config('laravel-pdf.driver', 'dompdf') === 'dompdf') {
+            $driverConfig = config('laravel-pdf.dompdf', []);
+
+            $pdf
+                ->setDriver(new CurriculumDompdfDriver(is_array($driverConfig) ? $driverConfig : []))
+                ->margins(top: 8, right: 9, bottom: 9, left: 9, unit: 'mm');
+        } else {
+            $pdf
+                ->footerHtml(
+                    '<div style="width: 100%; box-sizing: border-box; padding: 0 9mm; text-align: right; '
+                    .'font-family: Arial, Helvetica, sans-serif; font-size: 8pt; color: #64748b;">'
+                    .'Seite: <span class="pageNumber"></span>/<span class="totalPages"></span></div>'
+                )
+                ->margins(top: 8, right: 9, bottom: 16, left: 9, unit: 'mm');
+        }
+
+        $pdf->save($path);
 
         return $path;
     }

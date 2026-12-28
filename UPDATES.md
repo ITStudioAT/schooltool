@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.60.2
+
+- Ferientage der aktuellen Schule bleiben im Stundenplan grün, auch wenn eine Zweitschule eingeblendet ist. Das Stundenraster der aktuellen Schule bleibt erhalten und wird bei Bedarf um frühere oder spätere Termine ergänzt.
+- Curriculum-Themen stehen untereinander, ohne breiter zu werden. Anhänge bieten bei verfügbarer Vorschau ein eigenes Symbol, und der Notizendialog lässt sich vergrößern.
+- Curricula lassen sich über einen gemeinsamen Druckdialog als Word-Datei oder PDF herunterladen. Beide Formate zeigen rechts unten die aktuelle und die gesamte Seitenzahl.
+
 ## 3.60.1
 
 - Aktualisiert die PHP-Bibliotheken `egulias/email-validator` auf 4.0.7 und `masterminds/html5` auf 2.13.1, um bekannte Sicherheitslücken zu schließen. Enthält auch die Änderungen aus 3.60.0.

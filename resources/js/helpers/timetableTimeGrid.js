@@ -58,7 +58,11 @@ function assignLanes(entries) {
     })
 }
 
-export function timetableTimeGrid(days) {
+function formatMinutes(minutes) {
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+export function timetableTimeGrid(days, primaryPeriods = []) {
     const gridDays = days.map(({ entries, ...day }) => ({
         ...day,
         timed: assignLanes(entries.filter((entry) => entry.time)),
@@ -72,12 +76,54 @@ export function timetableTimeGrid(days) {
         columnRatios: [44, ...widths].map((width) => width / minWidth),
         gridColumns: `minmax(44px, 44fr) ${widths.map((width) => `minmax(0, ${width}fr)`).join(' ')}`,
     }
-    if (!entries.length) return { days: gridDays, rows: '', rowCount: 0, ticks: [], ...columns }
+    const periods = (Array.isArray(primaryPeriods) ? primaryPeriods : [])
+        .filter((period) => Number.isFinite(period?.hour) && Number.isFinite(period.time?.start)
+            && Number.isFinite(period.time?.end) && period.time.start < period.time.end)
+        .sort((first, second) => first.hour - second.hour)
 
-    const first = Math.floor(Math.min(...entries.map((entry) => entry.time.start)) / 60) * 60
-    const last = Math.ceil(Math.max(...entries.map((entry) => entry.time.end)) / 60) * 60
-    const hours = Array.from({ length: (last - first) / 60 }, (_, index) => first + index * 60)
-    const points = [...new Set([...hours, last, ...entries.flatMap(({ time }) => [time.start, time.end])])].sort((left, right) => left - right)
+    let boundaries
+    let buildTicks
+
+    if (periods.length) {
+        const primaryStart = Math.min(...periods.map(({ time }) => time.start))
+        const primaryEnd = Math.max(...periods.map(({ time }) => time.end))
+        boundaries = [
+            ...periods.flatMap(({ time }) => [time.start, time.end]),
+            ...entries.flatMap(({ time }) => [time.start, time.end]),
+        ]
+        buildTicks = (lineByTime) => {
+            const outerEndsByStart = new Map()
+            const addOuterSegment = (start, end) => {
+                if (start < end) outerEndsByStart.set(start, Math.max(outerEndsByStart.get(start) ?? 0, end))
+            }
+            for (const { time } of entries) {
+                if (time.start < primaryStart) addOuterSegment(time.start, Math.min(time.end, primaryStart))
+                if (time.end > primaryEnd) addOuterSegment(Math.max(time.start, primaryEnd), time.end)
+            }
+            return [
+                ...[...outerEndsByStart.entries()]
+                    .sort(([firstStart], [secondStart]) => firstStart - secondStart)
+                    .map(([start, end]) => ({
+                        row: lineByTime.get(start), endRow: lineByTime.get(end), from: formatMinutes(start), until: formatMinutes(end),
+                    })),
+                ...periods.map(({ hour, time }) => ({
+                    row: lineByTime.get(time.start), endRow: lineByTime.get(time.end), hour, from: time.from, until: time.until,
+                })),
+            ].sort((first, second) => first.row - second.row)
+        }
+    } else {
+        if (!entries.length) return { days: gridDays, rows: '', rowCount: 0, ticks: [], ...columns }
+
+        const first = Math.floor(Math.min(...entries.map((entry) => entry.time.start)) / 60) * 60
+        const last = Math.ceil(Math.max(...entries.map((entry) => entry.time.end)) / 60) * 60
+        const hours = Array.from({ length: (last - first) / 60 }, (_, index) => first + index * 60)
+        boundaries = [...hours, last, ...entries.flatMap(({ time }) => [time.start, time.end])]
+        buildTicks = (lineByTime) => hours.map((time) => ({
+            row: lineByTime.get(time), label: `${String(time / 60).padStart(2, '0')}:00`,
+        }))
+    }
+
+    const points = [...new Set(boundaries)].sort((left, right) => left - right)
     const lineByTime = new Map(points.map((time, index) => [time, index + 1]))
     return {
         days: gridDays.map((day) => ({ ...day, timed: day.timed.map((entry) => ({
@@ -86,7 +132,7 @@ export function timetableTimeGrid(days) {
         })) })),
         rows: points.slice(1).map((time, index) => `minmax(${(time - points[index]) * 1.15}px, auto)`).join(' '),
         rowCount: points.length - 1,
-        ticks: hours.map((time) => ({ row: lineByTime.get(time), label: `${String(time / 60).padStart(2, '0')}:00` })),
+        ticks: buildTicks(lineByTime),
         ...columns,
     }
 }

@@ -1,10 +1,17 @@
 <template>
     <div v-if="grid.rowCount" class="timetable-time-grid" :style="{ gridTemplateColumns: grid.gridColumns, gridTemplateRows: grid.rows }">
-        <div v-for="tick in grid.ticks" :key="tick.row" class="timetable-time-tick" :style="{ gridRow: tick.row }" aria-hidden="true">{{ tick.label }}</div>
+        <div v-for="tick in grid.ticks" :key="`${tick.row}:${tick.hour ?? ''}`" class="timetable-time-tick"
+            :style="{ gridRow: tick.endRow ? `${tick.row} / ${tick.endRow}` : tick.row }">
+            <template v-if="tick.from">
+                <div v-if="tick.hour != null" class="timetable-time-period-number">{{ tick.hour }}.</div>
+                <div>{{ tick.from }}<br>{{ tick.until }}</div>
+            </template>
+            <template v-else>{{ tick.label }}</template>
+        </div>
         <div v-for="(day, index) in grid.days" :key="day.date" class="timetable-time-day" role="group" :aria-label="day.label"
             :class="{ 'day-free': day.free, 'day-holiday': day.holiday }"
             :style="{ gridColumn: index + 2, gridRow: `1 / ${grid.rowCount + 1}` }">
-            <div v-for="tick in grid.ticks" :key="tick.row" class="timetable-time-line" :style="{ gridRow: tick.row }" aria-hidden="true"></div>
+            <div v-for="tick in grid.ticks" :key="`${tick.row}:${tick.hour ?? ''}`" class="timetable-time-line" :style="{ gridRow: tick.row }" aria-hidden="true"></div>
             <div v-for="entry in day.timed" :key="entry.key" class="timetable-time-entry"
                 :data-start="entry.time.from" :data-end="entry.time.until"
                 :style="{ gridRow: entry.row, width: `${100 / entry.laneCount}%`, marginInlineStart: `${100 * entry.lane / entry.laneCount}%` }">
@@ -14,7 +21,8 @@
     </div>
     <div v-if="grid.days.some((day) => day.untimed.length)" class="timetable-untimed-grid" :style="{ gridTemplateColumns: grid.gridColumns }">
         <span class="timetable-untimed-label">Ohne Uhrzeit</span>
-        <div v-for="day in grid.days" :key="day.date" class="timetable-untimed-day" role="group" :aria-label="day.label">
+        <div v-for="day in grid.days" :key="day.date" class="timetable-untimed-day" role="group" :aria-label="day.label"
+            :class="{ 'day-free': day.free, 'day-holiday': day.holiday }">
             <slot v-for="entry in day.untimed" :key="entry.key" name="entry" :entry="entry" />
         </div>
     </div>
@@ -40,6 +48,12 @@ defineProps({ grid: { type: Object, required: true } })
     font-size: 0.69rem;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+.timetable-time-period-number {
+    font-weight: 600;
+    font-size: 0.8rem;
+    color: rgb(var(--v-theme-on-surface));
 }
 
 .timetable-time-day {

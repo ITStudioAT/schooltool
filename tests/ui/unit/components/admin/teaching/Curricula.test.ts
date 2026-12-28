@@ -206,65 +206,88 @@ describe('Teaching curricula route sync', () => {
         expect(ctx.isResolvingCurriculum).toBe(false)
     })
 
-    it('returns from print to the selected curriculum without clearing it', () => {
+    it('normalizes a legacy ?view=print curriculum link to the detail view via history replace', async () => {
+        const curriculum = { id: 15, title: 'Deutsch', topics: [], unit_files: {} }
+        const showMock = vi.fn().mockResolvedValue(curriculum)
+        const routerPush = vi.fn()
+        const route = reactive({ query: { curriculum: '15', view: 'print', page: '2', panel: 'table' } })
+        const routerReplace = vi.fn().mockImplementation(({ query }) => {
+            route.query = { ...query }
+            return Promise.resolve()
+        })
+
+        vi.mocked(useCurriculumStore).mockReturnValue({ show: showMock } as any)
+
+        const wrapper = mount(Curricula, {
+            global: {
+                mocks: {
+                    $route: route,
+                    $router: { replace: routerReplace, push: routerPush },
+                },
+                stubs: {
+                    transition: false,
+                    VCol: { template: '<div><slot /></div>' },
+                    VProgressCircular: true,
+                    CurriculaOverview: { template: '<h2>Overview</h2>' },
+                    CurriculaPrint: { template: '<h2>Print template</h2>' },
+                    CurriculumDetail: { props: ['curriculum'], template: '<h2>{{ curriculum.title }}</h2>' },
+                },
+            },
+        })
+
+        try {
+            await flushPromises()
+
+            expect(routerReplace).toHaveBeenCalledWith({
+                query: {
+                    curriculum: '15',
+                    page: '2',
+                    panel: 'table',
+                },
+            })
+            expect(routerPush).not.toHaveBeenCalled()
+            expect(route.query).toEqual({ curriculum: '15', page: '2', panel: 'table' })
+            expect(wrapper.get('h2').text()).toBe('Deutsch')
+            expect(showMock).toHaveBeenCalledTimes(1)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('leaves non-print view query values untouched when normalizing legacy print links', () => {
         const routerReplace = vi.fn().mockResolvedValue(undefined)
         const ctx = {
-            sub_action: 'print',
-            selectedCurriculum: {
-                id: 15,
-                title: 'Deutsch',
-            },
             $route: {
                 query: {
                     curriculum: '15',
-                    view: 'print',
+                    view: 'settings',
                     page: '2',
                 },
             },
             $router: {
                 replace: routerReplace,
             },
-            setViewQuery(view: string | null) {
-                return (Curricula as any).methods.setViewQuery.call(this, view)
-            },
         }
 
-        ;(Curricula as any).methods.returnFromPrint.call(ctx)
+        ;(Curricula as any).methods.normalizeLegacyPrintView.call(ctx)
 
-        expect(ctx.sub_action).toBe('overview')
-        expect(ctx.selectedCurriculum).toEqual({
-            id: 15,
-            title: 'Deutsch',
-        })
-        expect(routerReplace).toHaveBeenCalledWith({
-            query: {
-                curriculum: '15',
-                page: '2',
-            },
-        })
+        expect(routerReplace).not.toHaveBeenCalled()
+        expect(ctx.$route.query).toEqual({ curriculum: '15', view: 'settings', page: '2' })
     })
 
-    it('falls back to the overview when the removed settings view remains in the URL', () => {
-        const ctx = {
-            sub_action: 'settings',
-            submenuItems: [
-                { key: 'print' },
-            ],
-        }
-
-        ;(Curricula as any).watch['$route.query.view'].handler.call(ctx, 'settings')
-
-        expect(ctx.sub_action).toBe('overview')
-    })
-
-    it('does not expose overview or settings submenu items', async () => {
-        const data = (Curricula as any).data.call({})
+    it('does not expose a print template view or Ausdruck submenu in Curricula', async () => {
+        const data = (Curricula as any).data.call({ curriculumStore: {} })
         const source = await import('node:fs/promises').then((fs) =>
             fs.readFile('resources/js/pages/admin/teaching/curricula/Curricula.vue', 'utf8')
         )
 
-        expect(data.submenuItems.map((item: { key: string }) => item.key)).toEqual(['print'])
-        expect(source).toContain('<v-sheet v-if="visibleSubmenuItems.length"')
+        expect(data.sub_action).toBeUndefined()
+        expect(data.submenuItems).toBeUndefined()
+        expect(source).not.toContain('CurriculaPrint')
+        expect(source).not.toContain('visibleSubmenuItems')
+        expect(source).not.toContain('handleSubmenu')
+        expect(source).not.toContain('returnFromPrint')
+        expect(source).not.toContain('print-options')
     })
 
     it('includes an imported curricula card with import, preview, and takeover actions', async () => {

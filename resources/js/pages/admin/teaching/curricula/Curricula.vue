@@ -1,23 +1,5 @@
 <template>
     <v-col cols="12">
-        <v-sheet v-if="visibleSubmenuItems.length" rounded="xl" class="curricula-submenu mb-3 pa-2">
-            <div class="curricula-submenu__inner">
-                <v-btn
-                    v-for="item in visibleSubmenuItems"
-                    :key="item.key"
-                    size="small"
-                    rounded="xl"
-                    :variant="sub_action === item.key ? 'flat' : 'tonal'"
-                    :color="sub_action === item.key ? 'primary' : 'secondary'"
-                    class="curricula-submenu__btn"
-                    @click="handleSubmenu(item.key)">
-                    <v-icon size="16" :icon="item.icon" class="mr-2" />
-                    {{ item.label }}
-                </v-btn>
-
-            </div>
-        </v-sheet>
-
         <Transition name="curricula-view" :mode="v4Layout ? 'out-in' : undefined" :css="v4Layout">
             <div v-if="isResolvingCurriculum" key="loading" class="curricula-loading text-center py-6">
                 <v-progress-circular indeterminate color="primary" size="28" class="mb-2" />
@@ -30,19 +12,12 @@
                 :v4-layout="v4Layout"
                 @select="openCurriculum" />
 
-            <CurriculaPrint
-                v-else-if="sub_action === 'print'"
-                key="print"
-                :curriculum="selectedCurriculum"
-                @back="returnFromPrint" />
-
             <CurriculumDetail
                 v-else
                 :key="selectedCurriculum.id"
                 :curriculum="selectedCurriculum"
                 :v4-layout="v4Layout"
                 @back="closeCurriculum"
-                @print-options="handleSubmenu('print')"
                 @updated="updateCurriculum" />
         </Transition>
 
@@ -56,29 +31,18 @@ import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 
 const loadCurriculumDetail = () => import('./CurriculumDetail.vue')
 const CurriculumDetail = defineAsyncComponent(loadCurriculumDetail)
-const CurriculaPrint = defineAsyncComponent(() => import('./CurriculaPrint.vue'))
 
 export default {
     name: 'TeachingCurricula',
-    components: { CurriculaOverview, CurriculumDetail, CurriculaPrint },
+    components: { CurriculaOverview, CurriculumDetail },
     props: { v4Layout: Boolean },
     data() {
         return {
             curriculumStore: useCurriculumStore(),
-            sub_action: 'overview',
             selectedCurriculum: null,
             isResolvingCurriculum: false,
             routeSyncToken: 0,
-            submenuItems: [
-                { key: 'print', label: 'Ausdruck', icon: 'mdi-printer-outline', requiresCurriculum: true },
-            ],
         }
-    },
-    computed: {
-        visibleSubmenuItems() {
-            if (this.v4Layout) return []
-            return this.submenuItems.filter((item) => !item.requiresCurriculum || this.selectedCurriculum)
-        },
     },
     watch: {
         '$route.query.curriculum': {
@@ -89,23 +53,19 @@ export default {
         },
         '$route.query.view': {
             immediate: true,
-            handler(view) {
-                const validKeys = this.submenuItems.map((i) => i.key)
-                this.sub_action = validKeys.includes(view) ? view : 'overview'
+            handler() {
+                this.normalizeLegacyPrintView()
             },
         },
     },
     methods: {
-        handleSubmenu(key) {
-            this.sub_action = key
-            this.setViewQuery(key)
-            if (key === 'overview') {
-                this.closeCurriculum()
-            }
-        },
-        returnFromPrint() {
-            this.sub_action = 'overview'
-            this.setViewQuery('overview')
+        normalizeLegacyPrintView() {
+            if (this.$route.query.view !== 'print') return
+
+            const nextQuery = { ...this.$route.query }
+            delete nextQuery.view
+
+            this.$router.replace({ query: nextQuery }).catch(() => {})
         },
         openCurriculum(curriculum) {
             if (Array.isArray(curriculum?.topics)) {
@@ -121,17 +81,6 @@ export default {
         closeCurriculum() {
             this.selectedCurriculum = null
             this.setCurriculumQuery(null)
-        },
-        setViewQuery(view) {
-            const nextQuery = { ...this.$route.query }
-
-            if (view && view !== 'overview') {
-                nextQuery.view = view
-            } else {
-                delete nextQuery.view
-            }
-
-            this.$router.replace({ query: nextQuery }).catch(() => {})
         },
         setCurriculumQuery(curriculumId) {
             const nextQuery = { ...this.$route.query }
@@ -197,24 +146,6 @@ export default {
 @media (prefers-reduced-motion: reduce) {
     .curricula-view-enter-active,
     .curricula-view-leave-active { transition-duration: 150ms; }
-}
-
-.curricula-submenu {
-    border: 1px solid rgba(99, 102, 241, 0.2);
-    background: rgba(15, 23, 42, 0.7);
-}
-
-.curricula-submenu__inner {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-}
-
-.curricula-submenu__btn {
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 600;
 }
 
 .curricula-loading {

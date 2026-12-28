@@ -166,7 +166,7 @@
                                         <th
                                             v-for="day in tableWeekDays"
                                             :key="normalizeDateToString(day)"
-                                            :class="['timetable-day-header-cell', { 'day-today': isDayToday(day), 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeCalendarDay(day), 'day-holiday': isRecordedHoliday(day) && isFreeCalendarDay(day) }]"
+                                            :class="['timetable-day-header-cell', { 'day-today': isDayToday(day), 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeCalendarDay(day), 'day-holiday': isRecordedHoliday(day) }]"
                                             :title="isSchoolHoliday(day) ? `Ferien/Feiertag: ${formatDayDate(day)}` : isFreeCalendarDay(day) ? `Freier Tag: ${formatDayDate(day)}` : undefined"
                                             :aria-label="isHighlightedTeachingDay(day) ? `${isDayToday(day) ? 'Heutiger Unterrichtstag' : 'Nächster Unterrichtstag'}: ${formatDayDate(day)}` : undefined">
                                             <div>{{ formatDayOfWeek(day) }}</div>
@@ -526,7 +526,7 @@ export default {
                     date,
                     label: `${this.formatDayOfWeek(day)} ${this.formatDayDate(day)}`,
                     free: this.isFreeCalendarDay(day),
-                    holiday: this.isRecordedHoliday(day) && this.isFreeCalendarDay(day),
+                    holiday: this.isRecordedHoliday(day),
                     entries: [...(this.linkedLessonsByDay.get(date) || [])],
                 }
             })
@@ -543,7 +543,12 @@ export default {
                 const entries = entriesByDay.get(appointment.occurrenceDate)
                 if (entries) entries.push(...this.timetableAppointmentEntries(appointment))
             }
-            return timetableTimeGrid(days)
+            const primaryPeriods = this.tableHours.flatMap((hour) => {
+                const period = this.schoolHoursByHour[hour]
+                const time = timetableInterval(period?.from, period?.until)
+                return time ? [{ hour, time }] : []
+            })
+            return timetableTimeGrid(days, primaryPeriods)
         },
         linkedLessonDates() {
             return [...this.linkedLessonsByDay.keys()].sort().map((date) => ({
@@ -1817,15 +1822,19 @@ export default {
     color: #e65100;
 }
 
-.timetable-grid-table .day-free {
+.timetable-grid-table .day-free,
+.timetable-grid-table :deep(.timetable-time-day.day-free),
+.timetable-grid-table :deep(.timetable-untimed-day.day-free) {
     background-color: #e8f5e9;
 }
 
-.timetable-grid-table th.day-free {
+.timetable-grid-table th:is(.day-free, .day-holiday) {
     color: #1b5e20;
 }
 
-.timetable-grid-table .day-holiday {
+.timetable-grid-table .day-holiday,
+.timetable-grid-table :deep(.timetable-time-day.day-holiday),
+.timetable-grid-table :deep(.timetable-untimed-day.day-holiday) {
     background-color: #c8e6c9;
 }
 

@@ -86,7 +86,7 @@ function mountCurriculumDetail(
                 'v-chip': { template: '<span class="v-chip"><slot /></span>' },
                 'v-dialog': {
                     props: ['modelValue'],
-                    template: `<div v-if="modelValue || !['curriculum-documents-heading', 'curriculum-notes-heading'].includes($attrs['aria-labelledby'])"><slot /></div>`,
+                    template: `<div v-if="modelValue || !['curriculum-documents-heading', 'curriculum-notes-heading', 'curriculum-print-heading'].includes($attrs['aria-labelledby'])"><slot /></div>`,
                 },
                 'v-divider': { template: '<hr />' },
                 'v-autocomplete': { template: '<div><slot /></div>' },
@@ -511,33 +511,51 @@ describe('CurriculumDetail preview layout', () => {
         }
     })
 
-    it('lists every upload and ignores a previously opened document', async () => {
+    it('lists every upload with a separate preview link for previewable files and never opens a document automatically', async () => {
         window.localStorage.setItem('schooltool.admin.teaching.curriculum-document-preview.user.42.curriculum.15', '902')
+        const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
         const wrapper = mountCurriculumDetail({}, { user: { id: 42 } })
         await wrapper.setData({
             documents: [
                 { id: 902, source_type: 'upload', name: 'Deutsch Lehrplan.pdf', size_bytes: 4096,
                     preview_url: '/documents/902/preview', download_url: '/documents/902/download' },
-                { id: 903, source_type: 'upload', name: 'Anhang.docx' },
+                { id: 903, source_type: 'upload', name: 'Anhang ohne Vorschau', download_url: '/documents/903/download' },
             ],
         })
 
-        expect(wrapper.find('.curriculum-attachments__list').exists()).toBe(false)
-        const button = wrapper.get('.curriculum-detail__attachments-button')
-        expect(button.text()).toBe('Anhänge (2)')
-        await button.trigger('click')
+        try {
+            expect(wrapper.find('.curriculum-attachments__list').exists()).toBe(false)
+            expect(openSpy).not.toHaveBeenCalled()
+            const button = wrapper.get('.curriculum-detail__attachments-button')
+            expect(button.text()).toBe('Anhänge (2)')
+            await button.trigger('click')
 
-        const list = wrapper.get('.curriculum-attachments__list')
-        expect(list.findAll('li')).toHaveLength(2)
-        expect(list.text()).toContain('Deutsch Lehrplan.pdf')
-        expect(list.text()).toContain('Hochgeladen')
-        expect(list.text()).toContain('Anhang.docx')
-        expect(list.get('[aria-label="Deutsch Lehrplan.pdf herunterladen"]').attributes('href')).toBe('/documents/902/download')
+            const list = wrapper.get('.curriculum-attachments__list')
+            expect(list.findAll('li')).toHaveLength(2)
+            expect(list.text()).toContain('Deutsch Lehrplan.pdf')
+            expect(list.text()).toContain('Hochgeladen')
+            expect(list.text()).toContain('Anhang ohne Vorschau')
 
-        await list.get('li').trigger('click')
+            const previewLink = list.get('[aria-label="Vorschau für Deutsch Lehrplan.pdf öffnen"]')
+            expect(previewLink.attributes('href')).toBe('/documents/902/preview')
+            expect(previewLink.attributes('target')).toBe('_blank')
+            expect(previewLink.attributes('rel')).toBe('noopener')
+            expect(list.get('[aria-label="Deutsch Lehrplan.pdf herunterladen"]').attributes('href')).toBe('/documents/902/download')
+            expect(list.find('[aria-label="Vorschau für Anhang ohne Vorschau öffnen"]').exists()).toBe(false)
+            expect(list.get('[aria-label="Anhang ohne Vorschau herunterladen"]').attributes('href')).toBe('/documents/903/download')
 
-        const infoBox = wrapper.get('[aria-labelledby="curriculum-documents-heading"]')
-        expect(infoBox.find('iframe, canvas, img, [href$="/preview"]').exists()).toBe(false)
+            const infoBox = wrapper.get('[aria-labelledby="curriculum-documents-heading"]')
+            expect(infoBox.find('iframe, canvas, img').exists()).toBe(false)
+
+            await list.get('li').trigger('click')
+            await list.get('.curriculum-attachments__item-name').trigger('click')
+
+            expect(openSpy).not.toHaveBeenCalled()
+            expect(infoBox.find('iframe, canvas, img').exists()).toBe(false)
+        } finally {
+            openSpy.mockRestore()
+            wrapper.unmount()
+        }
     })
 
     it('distinguishes an empty document list from a loading error', async () => {
@@ -553,14 +571,15 @@ describe('CurriculumDetail preview layout', () => {
         expect(loadDocumentsSpy).toHaveBeenCalledTimes(2)
     })
 
-    it('lists material attachments and offers a separate attachment selector', async () => {
+    it('lists material attachments with preview links only when preview_url exists and offers a separate attachment selector', async () => {
         const wrapper = mountCurriculumDetail()
         const selectedDocument = {
             id: 901,
             source_type: 'material',
             name: 'Lehrplan aus Materialien',
             material_card_attachment_id: 55,
-            selected_attachment_name: 'Lehrplan.docx',
+            selected_attachment_name: 'Lehrplan.pdf',
+            preview_url: '/documents/901/preview',
             download_url: '/documents/901/download',
         }
         const unselectedDocument = { id: 902, source_type: 'material', name: 'Noch ohne Anhang' }
@@ -569,9 +588,17 @@ describe('CurriculumDetail preview layout', () => {
         await wrapper.get('.curriculum-detail__attachments-button').trigger('click')
 
         const list = wrapper.get('.curriculum-attachments__list')
-        expect(list.text()).toContain('Material · Lehrplan.docx')
+        expect(list.text()).toContain('Material · Lehrplan.pdf')
         expect(list.text()).toContain('Kein Anhang ausgewählt')
-        expect(list.findAll('[title="Herunterladen"]')).toHaveLength(1)
+
+        const materialPreviewLink = list.get('[aria-label="Vorschau für Lehrplan aus Materialien öffnen"]')
+        expect(materialPreviewLink.attributes('href')).toBe('/documents/901/preview')
+        expect(list.get('[aria-label="Lehrplan aus Materialien herunterladen"]').attributes('href')).toBe('/documents/901/download')
+
+        expect(list.find('[aria-label="Vorschau für Noch ohne Anhang öffnen"]').exists()).toBe(false)
+        expect(list.find('[aria-label="Noch ohne Anhang herunterladen"]').exists()).toBe(false)
+        expect(list.find('iframe, canvas, img').exists()).toBe(false)
+
         await list.get('[aria-label="Anhang für Noch ohne Anhang auswählen"]').trigger('click')
 
         expect(openMaterialAttachmentDialogSpy).toHaveBeenCalledWith(unselectedDocument)
@@ -1471,9 +1498,6 @@ describe.skip('CurriculumDetail removed calendar behavior', () => {
         expect(source).toContain('Curriculum exportieren')
         expect(source).toContain('@click="exportDialogOpen = true"')
         expect(source).toContain('curriculumExport.url')
-        expect(source).toContain('PDF drucken')
-        expect(source).toContain('@click="printCurriculumPdf"')
-        expect(source).toContain("/export/pdf")
         expect(source).toContain('class="curriculum-detail__side-card curriculum-detail__side-card--documents curriculum-detail__side-card--scrollable"')
         expect(source).toContain('class="curriculum-detail__side-card curriculum-detail__side-card--content"')
         expect(source).toContain('class="curriculum-detail__content-footer"')
@@ -2155,15 +2179,19 @@ describe.skip('CurriculumDetail removed calendar behavior', () => {
         }
     })
 
-    it('creates and downloads a clear curriculum PDF from the detail page', async () => {
+    it.each([
+        ['PDF', 'pdf', 'pdf', 'application/pdf'],
+        ['Word', 'word', 'docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ])('downloads %s only after choosing it in the curriculum print dialog', async (buttonLabel, routeFormat, extension, mimeType) => {
         const wrapper = mountCurriculumDetail({
             title: 'Deutsch 5A',
+            topics: [{ id: 'lesen', title: 'Lesen', units: [] }],
         })
         const originalAxios = (globalThis as any).axios
         const response = {
-            data: new Blob(['pdf'], { type: 'application/pdf' }),
+            data: new Blob(['document'], { type: mimeType }),
             headers: {
-                'content-disposition': 'attachment; filename="Curriculum_Deutsch_5A.pdf"',
+                'content-disposition': `attachment; filename="Curriculum_Deutsch_5A.${extension}"`,
             },
         }
         const getMock = vi.fn().mockResolvedValue(response)
@@ -2172,15 +2200,25 @@ describe.skip('CurriculumDetail removed calendar behavior', () => {
         ;(globalThis as any).axios = { get: getMock }
 
         try {
-            await (wrapper.vm as any).printCurriculumPdf()
+            const dialogSelector = '[aria-labelledby="curriculum-print-heading"]'
+            expect(wrapper.find(dialogSelector).exists()).toBe(false)
+            expect(wrapper.text()).not.toContain('Druckvorlagen')
+            await wrapper.get('.curriculum-detail__print-btn').trigger('click')
+            expect(getMock).not.toHaveBeenCalled()
 
-            expect(getMock).toHaveBeenCalledWith('/api/admin/teaching/curricula/15/export/pdf', {
+            const dialog = wrapper.get(dialogSelector)
+            const formatButtons = dialog.findAll('button')
+            expect(formatButtons.map((button) => button.text())).toEqual(['Abbrechen', 'Word', 'PDF'])
+            await formatButtons.find((button) => button.text() === buttonLabel)!.trigger('click')
+
+            expect(getMock).toHaveBeenCalledExactlyOnceWith(`/api/admin/teaching/curricula/15/export/${routeFormat}`, {
                 responseType: 'blob',
             })
-            expect(downloadSpy).toHaveBeenCalledWith(response, 'Curriculum_Deutsch 5A.pdf', 'application/pdf')
-            expect((wrapper.vm as any).isPrintingCurriculum).toBe(false)
+            expect(downloadSpy).toHaveBeenCalledWith(response, `Curriculum_Deutsch 5A.${extension}`, mimeType)
+            expect(wrapper.find(dialogSelector).exists()).toBe(false)
         } finally {
             ;(globalThis as any).axios = originalAxios
+            wrapper.unmount()
         }
     })
 

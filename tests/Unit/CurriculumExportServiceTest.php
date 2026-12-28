@@ -6,6 +6,7 @@ use App\Models\TeachingCurriculum;
 use App\Models\User;
 use App\Services\Teaching\CurriculumExportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Smalot\PdfParser\Parser;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Tests\TestCase;
 
@@ -80,6 +81,8 @@ afterEach(function () {
 });
 
 it('uses the curriculum owner name and school when saving the pdf export', function () {
+    config()->set('laravel-pdf.driver', 'dompdf');
+
     $fontDirectory = storage_path('app/pdf-fonts');
     if (! is_dir($fontDirectory)) {
         mkdir($fontDirectory, 0777, true);
@@ -141,13 +144,94 @@ it('uses the curriculum owner name and school in the word export', function () {
     expect($zip->open($path))->toBeTrue();
 
     $documentXml = $zip->getFromName('word/document.xml');
+    $footerXml = '';
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        $entryName = $zip->getNameIndex($index);
+        if (is_string($entryName) && preg_match('/^word\/footer\d+\.xml$/', $entryName) === 1) {
+            $footerXml .= "\n".$zip->getFromName($entryName);
+        }
+    }
     $zip->close();
 
     expect($documentXml)->toBeString()
         ->and($documentXml)->toContain('Lehrperson: '.$this->curriculumOwner->full_name)
         ->and($documentXml)->toContain('Schule: Curriculum Test School')
         ->and($documentXml)->toContain('Leistungsfeststellung')
+        ->and($documentXml)->toContain('footerReference')
         ->and($documentXml)->not->toContain('(Prüfung)')
         ->and($documentXml)->not->toContain('2026-02-16')
-        ->and($documentXml)->not->toContain('Lehrperson: '.$this->loggedInUser->full_name);
+        ->and($documentXml)->not->toContain('Lehrperson: '.$this->loggedInUser->full_name)
+        ->and($footerXml)->toContain('Seite: ')
+        ->and($footerXml)->toMatch('/<w:instrText[^>]*>\s*PAGE\s*<\/w:instrText>/')
+        ->and($footerXml)->toMatch('/<w:instrText[^>]*>\s*NUMPAGES\s*<\/w:instrText>/')
+        ->and($footerXml)->toContain('w:val="right"');
+});
+
+it('renders real page numbers on the first and last page of a multi-page pdf with dompdf', function () {
+    config()->set('laravel-pdf.driver', 'dompdf');
+
+    $topics = [];
+    for ($topicIndex = 1; $topicIndex <= 50; $topicIndex++) {
+        $units = [];
+        for ($unitIndex = 1; $unitIndex <= 6; $unitIndex++) {
+            $units[] = [
+                'id' => "unit-{$topicIndex}-{$unitIndex}",
+                'title' => "Einheit {$topicIndex}.{$unitIndex} mit ausreichend Inhalt für den Umbruch",
+                'assignment_type' => 'none',
+                'is_exam' => $unitIndex === 6,
+            ];
+        }
+
+        $topics[] = [
+            'id' => "topic-{$topicIndex}",
+            'title' => "Thema {$topicIndex} Seitenumbruchprüfung",
+            'assignment_type' => 'none',
+            'units' => $units,
+        ];
+    }
+
+    $this->curriculum->update(['topics' => $topics]);
+
+    $path = app(CurriculumExportService::class)->toPdf($this->curriculum->fresh(), $this->loggedInUser);
+
+    expect(is_file($path))->toBeTrue();
+
+    $pages = (new Parser)->parseFile($path)->getPages();
+    $pageCount = count($pages);
+    $lastPage = $pages[$pageCount - 1];
+    $firstPageText = $pages[0]->getText();
+    $lastPageText = $lastPage->getText();
+
+    $footerEntries = array_values(array_filter(
+        $lastPage->getDataTm(),
+        fn (array $entry): bool => is_string($entry[1] ?? null)
+            && str_contains(str_replace(' ', '', $entry[1]), "Seite:{$pageCount}/{$pageCount}")
+    ));
+    $footerTm = $footerEntries[0][0] ?? [];
+
+    expect($pageCount)->toBeGreaterThanOrEqual(2)
+        ->and($firstPageText)->toContain("Seite: 1/{$pageCount}")
+        ->and($lastPageText)->toContain("Seite: {$pageCount}/{$pageCount}")
+        ->and($lastPageText)->not->toContain("Seite: 1/{$pageCount}")
+        ->and($footerEntries)->toHaveCount(1)
+        ->and((float) $footerTm[4])->toBeGreaterThan(500.0)
+        ->and((float) $footerTm[5])->toBeGreaterThan(8.0)
+        ->and((float) $footerTm[5])->toBeLessThan(20.0);
+});
+
+it('uses footer html page placeholders and a deeper bottom margin for other pdf drivers', function () {
+    config()->set('laravel-pdf.driver', 'browsershot');
+    Pdf::fake();
+
+    app(CurriculumExportService::class)->toPdf($this->curriculum->fresh(), $this->loggedInUser);
+
+    Pdf::assertSaved(function ($pdf, string $savedPath): bool {
+        expect($savedPath)->toBe(storage_path('app/private/curriculum_export_'.$this->curriculum->id.'.pdf'))
+            ->and($pdf->footerHtml)->toContain('Seite: ')
+            ->and($pdf->footerHtml)->toContain('class="pageNumber"')
+            ->and($pdf->footerHtml)->toContain('class="totalPages"')
+            ->and($pdf->margins)->toBe(['top' => 8.0, 'right' => 9.0, 'bottom' => 16.0, 'left' => 9.0, 'unit' => 'mm']);
+
+        return true;
+    });
 });

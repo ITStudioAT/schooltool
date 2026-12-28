@@ -2,8 +2,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { compileStyle, parse } from '@vue/compiler-sfc'
+import axios from 'axios'
 import { createVuetify } from 'vuetify'
 import { VIcon } from 'vuetify/components/VIcon'
 import { VCard, VCardText, VCardTitle } from 'vuetify/components/VCard'
@@ -12,6 +13,7 @@ import puppeteer, { type Browser } from 'puppeteer'
 import Overview from '@/pages/admin/teaching/overview/Overview.vue'
 import MyTimetable from '@/pages/admin/teaching/overview/components/MyTimetable.vue'
 import PersonalAppointmentCard from '@/pages/admin/teaching/overview/components/PersonalAppointmentCard.vue'
+import TimetableTimeGrid from '@/pages/admin/teaching/overview/components/TimetableTimeGrid.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useHolidayStore } from '@/stores/admin/teaching/HolidayStore'
@@ -433,6 +435,123 @@ it('fills the available width with equal weekdays and keeps long entries readabl
     } finally {
         wrapper.unmount()
         overview.unmount()
+        vi.useRealTimers()
+        await page.close()
+    }
+}, 30_000)
+
+it('keeps the active school hours and holiday colors when linked-school lessons are shown', async () => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 21, 12))
+    const httpGet = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: [] } })
+    useAdminStore().config = { user: { id: 7 }, selected_school: { id: 1, short_name: 'Hauptschule' } } as any
+    useSchoolHourStore().school_hours = [
+        { hour: 1, from: '08:00', until: '08:50' },
+        { hour: 2, from: '09:00', until: '09:50' },
+    ] as any
+    useHolidayStore().my_holidays = [{ date: '2026-12-24', scope: 'school', reason: 'Ferien' }] as any
+    const courseStore = useCourseStore()
+    courseStore.timetable_view_mode = 'table'
+    courseStore.courses = [{ id: 1, user_id: 7, title: 'Mathematik', classes: ['5L1'],
+        course_dates: [{ id: 11, date: '2026-12-23', hours: [2], status: [], cancelled_hours: [] }] }] as any
+    const wrapper = mount(MyTimetable, {
+        props: { v4Timetable: true },
+        global: {
+            plugins: [createVuetify()],
+            stubs: { ItsGridBox: { template: '<div><slot /></div>' }, VDivider: true, VListItemTitle: true, 'v-checkbox': true },
+        },
+    })
+    const page = await browser.newPage()
+
+    try {
+        await flushPromises()
+        await wrapper.setData({ range: 'week', offset: 0 })
+        const primaryHourLabels = wrapper.findAll('tr[data-hour] .timetable-hour-cell').map((cell) => cell.text())
+        expect(primaryHourLabels).toEqual(['1.08:0008:50', '2.09:0009:50'])
+
+        await wrapper.setData({
+            linkedSchools: [{
+                id: 2,
+                label: 'Zweitschule',
+                show: true,
+                message: '',
+                schedules: [{
+                    school_id: 2,
+                    schoolLabel: 'Zweitschule',
+                    schoolTitle: 'Zweitschule',
+                    user_id: 7,
+                    hours: [
+                        { hour: 1, from: '08:15', until: '08:55' },
+                        { hour: 3, from: '10:10', until: '10:55' },
+                    ],
+                    holiday_dates: [],
+                    appointments: [],
+                    courses: [{ id: 21, title: 'Physik an der Zweitschule',
+                        course_dates: [{ id: 211, date: '2026-12-24', hours: [1, 3], status: [], cancelled_hours: [] }] }],
+                }],
+            }],
+        })
+        await flushPromises()
+        const styles = [
+            ['MyTimetable', (MyTimetable as any).__scopeId],
+            ['TimetableTimeGrid', (TimetableTimeGrid as any).__scopeId],
+        ].flatMap(([name, id]) => {
+            const file = resolve(`resources/js/pages/admin/teaching/overview/components/${name}.vue`)
+            return parse(readFileSync(file, 'utf8')).descriptor.styles.map(({ content, scoped }) =>
+                compileStyle({ source: content, filename: file, id, scoped }).code)
+        }).join('\n')
+        const vuetifyStyles = readFileSync(resolve('node_modules/vuetify/lib/styles/main.css'), 'utf8')
+        await page.setViewport({ width: 1440, height: 800 })
+        await page.setContent(`<style>${vuetifyStyles}\n${styles}</style><main class="v-theme--light">${wrapper.get('.timetable-table-wrapper').html()}</main>`)
+
+        const result = await page.evaluate(() => {
+            const headers = [...document.querySelectorAll<HTMLElement>('.timetable-day-header-cell')]
+            const timeDays = [...document.querySelectorAll<HTMLElement>('.timetable-time-day')]
+            const hourLabels = [...document.querySelectorAll('.timetable-time-tick')].map((tick) => tick.textContent?.replace(/\s+/g, ''))
+            const linkedTimes = [...document.querySelectorAll('.timetable-time-entry')]
+                .filter((entry) => entry.querySelector('.timetable-linked-lesson'))
+                .map((entry) => [entry.getAttribute('data-start'), entry.getAttribute('data-end')])
+            const dayInfo = (dateLabel: string) => {
+                const index = headers.findIndex(header => header.querySelector('.timetable-day-date')?.textContent?.trim() === dateLabel)
+                const header = headers[index]
+                const timeDay = timeDays[index]
+                const lesson = timeDay?.querySelector<HTMLElement>('.timetable-linked-lesson')
+                return {
+                    index,
+                    headerHolidayClass: header?.classList.contains('day-holiday'),
+                    headerBackground: header ? getComputedStyle(header).backgroundColor : null,
+                    timeDayHolidayClass: timeDay?.classList.contains('day-holiday'),
+                    timeDayBackground: timeDay ? getComputedStyle(timeDay).backgroundColor : null,
+                    lessonText: lesson?.textContent?.replace(/\s+/g, ' ').trim() || null,
+                    lessonCancelled: lesson?.classList.contains('timetable-item--free') ?? null,
+                    lessonVisible: lesson ? lesson.getBoundingClientRect().width > 0 && lesson.getBoundingClientRect().height > 0 : false,
+                }
+            }
+            return { holiday: dayInfo('24.12.'), ordinary: dayInfo('22.12.'), dayCount: headers.length, timeDayCount: timeDays.length, hourLabels, linkedTimes }
+        })
+
+        expect(result.hourLabels).toEqual([...primaryHourLabels, '10:1010:55'])
+        expect(result.linkedTimes).toEqual([['08:15', '08:55'], ['10:10', '10:55']])
+        expect(result.dayCount).toBe(5)
+        expect(result.timeDayCount).toBe(result.dayCount)
+        expect(result.holiday.index).toBeGreaterThanOrEqual(0)
+        expect(result.holiday.headerHolidayClass).toBe(true)
+        expect(result.holiday.timeDayHolidayClass).toBe(true)
+        expect(result.holiday.headerBackground).toBe('rgb(200, 230, 201)')
+        expect(result.holiday.timeDayBackground).toBe('rgb(200, 230, 201)')
+        expect(result.holiday.lessonVisible).toBe(true)
+        expect(result.holiday.lessonCancelled).toBe(false)
+        expect(result.holiday.lessonText).toContain('Physik an der Zweitschule')
+        expect(result.holiday.lessonText).toContain('Zweitschule')
+        expect(result.ordinary.index).toBeGreaterThanOrEqual(0)
+        expect(result.ordinary.headerHolidayClass).toBe(false)
+        expect(result.ordinary.timeDayHolidayClass).toBe(false)
+        expect(result.ordinary.headerBackground).not.toBe('rgb(200, 230, 201)')
+        expect(result.ordinary.timeDayBackground).not.toBe('rgb(200, 230, 201)')
+    } finally {
+        wrapper.unmount()
+        httpGet.mockRestore()
         vi.useRealTimers()
         await page.close()
     }
