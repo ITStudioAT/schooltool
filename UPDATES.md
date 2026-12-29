@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.60.5
+
+- In der neuen Unterrichtsansicht bündelt die Schülerübersicht Leistungen, Anwesenheit und Notizen. In der Kurstabelle lassen sich Leistungsbalken sowie verfügbare E-Mail-Adressen und Geburtsdaten ein- oder ausblenden.
+- Aktualisiert Livewire auf 4.4.14 und Predis auf 3.9.0, um bekannte Sicherheitslücken zu schließen.
+
 ## 3.60.4
 
 - In der neuen Unterrichtsansicht sind Kursauswahl und Kursbereiche direkt erreichbar. Angaben zum Schuljahr und zum Semesterfortschritt lassen sich bei Bedarf aufklappen.

@@ -4,7 +4,6 @@
             <span>Spiele</span>
             <div v-if="loading && !sessionsLoaded" class="text-caption" role="status">Wird geladen …</div>
             <button v-if="error" type="button" class="course-game-link" @click="load">Spiele erneut laden</button>
-            <button v-if="sessionsLoaded" type="button" class="course-game-link" @click="showAll($event.currentTarget)">Alle Runden ({{ sessions.length }})</button>
             <v-dialog v-model="dialogOpen" :persistent="saving" scrollable
                 :max-width="dateOverview ? 440 : 1200" @after-leave="restoreFocus">
                 <v-card>
@@ -49,6 +48,8 @@
                     </v-card-text>
                     <v-card-actions>
                         <v-btn v-if="selectedSessionId" variant="text" @click="selectedSessionId = null">Alle Runden</v-btn>
+                        <v-btn v-else-if="sessionsLoaded && (dateOverview || selecting)" variant="text"
+                            :disabled="saving" @click="resetSelection">Alle Runden ({{ sessions.length }})</v-btn>
                         <v-btn v-if="assignmentToRemove" variant="text" color="error" :disabled="saving" @click="confirmRemoval = true">Spiel vom Termin entfernen</v-btn>
                         <v-spacer />
                         <v-btn variant="text" :disabled="saving" @click="dialogOpen = false">{{ selecting ? 'Abbrechen' : 'Schließen' }}</v-btn>
@@ -67,11 +68,13 @@
             </v-dialog>
         </th>
         <td v-for="{ courseDate, games, rounds } in dateEntries" :key="courseDate.id || courseDate.date"
-            class="course-games-cell" @click="v4Layout && showDateOverview(courseDate, $event)">
+            class="course-games-cell" :class="dateCellClasses?.(courseDate)"
+            @click="v4Layout && showDateOverview(courseDate, $event)">
             <CourseDateCellAction
-                v-if="v4Layout && (courseDate.id || games.length || rounds.length)"
+                v-if="v4Layout"
                 :label="`Spiele am ${dateLabel(courseDate) || 'Termin ohne Datum'} öffnen`"
-                :empty="!games.length && !rounds.length" />
+                :empty="!games.length && !rounds.length"
+                hide-more />
             <component v-for="game in games" :is="v4Layout ? 'div' : 'button'" :key="game"
                 :type="v4Layout ? undefined : 'button'" class="course-game-card"
                 :aria-label="v4Layout ? undefined : `${courseDateGameTitles.get(game)} für ${dateLabel(courseDate)} öffnen`"
@@ -106,7 +109,12 @@ import CourseDateCellAction from './CourseDateCellAction.vue'
 const NumberSystemsGame = defineAsyncComponent(() => import('@/pages/admin/teachingTools/NumberSystemsGame.vue'))
 const TeachingGames = defineAsyncComponent(() => import('@/pages/admin/teachingTools/TeachingGames.vue'))
 const NetworksGame = defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworksGame.vue'))
-const props = defineProps({ course: { type: Object, required: true }, dates: { type: Array, required: true }, v4Layout: Boolean })
+const props = defineProps({
+    course: { type: Object, required: true },
+    dates: { type: Array, required: true },
+    dateCellClasses: Function,
+    v4Layout: Boolean,
+})
 const emit = defineEmits(['games-updated'])
 defineExpose({ openDateOverview, openGameSelection })
 const selecting = ref(false), selectedDate = ref(null), selectedGame = ref(null), saving = ref(false), assignmentError = ref('')
@@ -178,7 +186,6 @@ function restoreFocus() {
     dialogTrigger?.focus({ preventScroll: true })
     dialogTrigger = null
 }
-function showAll(trigger) { resetSelection(); openDialog(trigger) }
 function showDateOverview(courseDate, event) {
     const trigger = event.currentTarget.querySelector('.course-date-cell-action')
     if (trigger) openDateOverview(courseDate, trigger)
@@ -264,18 +271,32 @@ onBeforeUnmount(() => request?.abort())
 <style scoped>
 .course-games-label, .course-games-cell { border: 1px solid #cbd5e1; padding: 8px; vertical-align: top; text-align: left; font-size: 0.78rem; background: #f0f9ff; color: #243447; }
 .course-games-label { position: sticky; left: 0; z-index: 2; }
+.course-games-row--v4 > :is(th, td) {
+    height: 38px;
+    padding-block: 4px;
+    vertical-align: middle;
+}
+
 .course-games-row--v4 .course-games-cell {
-    height: 58px;
-    /* Keep game cards and actions below the sticky row label. */
+    /* Keep game entries and the action below the sticky row label. */
     isolation: isolate;
     position: relative;
 }
-.course-games-row--v4 .course-games-cell:has(> .course-date-cell-action):has(> .course-game-card) { padding-top: 30px; }
-.course-games-row--v4 .course-games-cell > .course-game-card { position: relative; z-index: 2; }
 .course-game-link { display: block; color: #075985; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
 .course-game-link:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
 .course-game-card { display: flex; flex-direction: column; gap: 4px; width: max-content; min-width: 112px; box-sizing: border-box; padding: 5px 6px; border: 1px solid rgba(37, 99, 235, 0.3); border-radius: 7px; background: rgba(37, 99, 235, 0.12); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18); color: #1e3a8a; text-align: left; cursor: pointer; }
 .course-game-card + .course-game-card { margin-top: 8px; }
+.course-games-row--v4 .course-games-cell > .course-game-card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    gap: 2px;
+    padding-block: 2px;
+    position: relative;
+    z-index: 2;
+}
+.course-games-row--v4 .course-game-card + .course-game-card { margin-top: 3px; }
 .course-game-add { display: grid; place-items: center; width: 32px; height: 32px; margin-top: 6px; border: 1px dashed #7babc5; border-radius: 7px; color: #075985; font-size: 1.4rem; cursor: pointer; }
 .course-game-add:hover, .course-game-add:focus-visible { background: #dbeefa; outline: 2px solid #2563eb; outline-offset: 1px; }
 button.course-game-card:hover, button.course-game-card:focus-visible { background: rgba(37, 99, 235, 0.2); outline: 2px solid #2563eb; outline-offset: 1px; }

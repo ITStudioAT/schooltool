@@ -43,7 +43,9 @@ it('keeps rounds outside course dates and unstarted rounds accessible without in
     ] } })
     const wrapper = render(); await flushPromises()
     expect(wrapper.findAll('td .course-game-card')).toHaveLength(0)
-    await wrapper.get('th > button').trigger('click')
+    expect(wrapper.find('th > button').exists()).toBe(false)
+    await wrapper.get('td .course-game-add').trigger('click')
+    await wrapper.findAll('[role="dialog"] button').find(button => button.text() === 'Alle Runden (2)').trigger('click')
     const list = wrapper.get('[role="dialog"]')
     expect(list.text()).toContain('Ferienrunde').toContain('01.08. 10:00')
     expect(list.text()).toContain('Vorbereitung').toContain('Vorbereitet: 01.07. 10:00')
@@ -97,7 +99,7 @@ it('closes the opened round and refreshes the course after deletion', async () =
     await wrapper.get('[data-test="game-result"] button').trigger('click'); await flushPromises()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Gelöschte Runde')
-    expect(wrapper.text()).toContain('Alle Runden (0)')
+    expect(wrapper.get('th').text()).toBe('Spiele')
 })
 
 it('removes the selected game assignment after confirmation while preserving other dates and games', async () => {
@@ -192,14 +194,21 @@ it('opens existing rounds and game selection for the exact lesson from the date 
     const dates = [
         { id: 1, date: '2026-07-02' },
         { id: 2, date: '2026-07-02', games: ['number-systems'] },
+        { date: '2026-07-03' },
     ]
     const wrapper = render()
     await wrapper.setProps({ dates, v4Layout: true })
     await flushPromises()
 
-    wrapper.vm.openDateOverview(dates[1])
-    await flushPromises()
+    const cells = wrapper.findAll('td')
+    const action = cells[1].get('button[aria-label^="Spiele am"]')
+    expect(action.find('.course-date-cell-action__more').exists()).toBe(false)
+    await cells[1].get('.course-game-title').trigger('click')
     expect(wrapper.get('[role="dialog"]').text()).toContain('Runde der zweiten Einheit')
+
+    await cells[2].get('button[aria-label^="Spiele am"]').trigger('click')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Für diesen Termin sind keine Spiele vorhanden.')
+    expect(wrapper.get('[role="dialog"]').text()).not.toContain('Spiel hinzufügen')
 
     wrapper.vm.openGameSelection(dates[0])
     await vi.dynamicImportSettled()
@@ -220,5 +229,5 @@ it('discards a late response after switching courses and provides retry after a 
     expect(wrapper.text()).toContain('Spiele erneut laden')
     expect(wrapper.text()).not.toContain('Alte Runde')
     await wrapper.get('th > button').trigger('click'); await flushPromises()
-    expect(wrapper.text()).toContain('Alle Runden (0)')
+    expect(wrapper.get('th').text()).toBe('Spiele')
 })

@@ -96,10 +96,36 @@
                     @pointerleave="finishCourseTableDrag"
                     @lostpointercapture.self="finishCourseTableDrag"
                     @click.capture="suppressCourseTableDragClick">
-                    <table class="course-table" data-testid="course-table">
+                    <table
+                        class="course-table"
+                        data-testid="course-table"
+                        @pointerover="hoverCourseTableColumn"
+                        @pointermove="moveCourseTableRowHover"
+                        @pointerleave="clearCourseTableHover">
                         <thead>
                             <tr class="course-table-title-row">
                                 <th class="course-table-student-col">
+                                    <div v-if="v4Layout" class="course-table-student-toggles" role="group" aria-label="Anzeige in der Schülerspalte">
+                                        <button type="button" class="course-table-student-toggle" aria-label="Leistungsbalken"
+                                            title="Leistungsbalken ein- oder ausblenden" :aria-pressed="studentColumnDisplay.progress"
+                                            @click="toggleStudentColumnDisplay('progress')">
+                                            <v-icon icon="mdi-chart-bar" size="16" aria-hidden="true" />
+                                        </button>
+                                        <button type="button" class="course-table-student-toggle" aria-label="E-Mail-Adressen"
+                                            title="E-Mail-Adressen ein- oder ausblenden" :aria-pressed="studentColumnDisplay.email"
+                                            @click="toggleStudentColumnDisplay('email')">
+                                            <v-icon icon="mdi-email-outline" size="16" aria-hidden="true" />
+                                        </button>
+                                        <button type="button" class="course-table-student-toggle" aria-label="Geburtsdatum und Alter"
+                                            :title="selected_course.teaching_show_student_age
+                                                ? 'Geburtsdatum und Alter ein- oder ausblenden'
+                                                : 'Geburtsdatum und Alter sind in den Kurseinstellungen ausgeblendet'"
+                                            :aria-pressed="studentColumnDisplay.birthDetails && Boolean(selected_course.teaching_show_student_age)"
+                                            :disabled="!selected_course.teaching_show_student_age"
+                                            @click="toggleStudentColumnDisplay('birthDetails')">
+                                            <v-icon icon="mdi-cake-variant-outline" size="16" aria-hidden="true" />
+                                        </button>
+                                    </div>
                                     <div class="course-table-header-label">
                                         {{ sortedSelectedStudents.length }} Schüler:innen
                                     </div>
@@ -121,15 +147,10 @@
                                         courseDateColumnMarkingClass(courseDate),
                                     ]">
                                     <div class="course-table-date-header">
-                                        <span
-                                            v-if="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey"
-                                            class="course-table-date-current-label">
-                                            <template v-if="outlinedCourseDateKey === todayDateKey">Heute</template>
-                                            <template v-else>
-                                                <span aria-hidden="true">Nächster</span>
-                                                <span class="d-sr-only">Nächster Unterrichtstag</span>
-                                            </template>
-                                        </span>
+                                        <template v-if="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey">
+                                            <span v-if="outlinedCourseDateKey === todayDateKey" class="course-table-date-current-label">Heute</span>
+                                            <span v-else class="course-table-date-next-label d-sr-only">Nächster Unterrichtstag</span>
+                                        </template>
                                         <div class="course-table-date-heading">
                                             <button type="button" class="course-table-date-trigger"
                                                 :data-testid="`course-date-cancellation-${courseDate.id}`"
@@ -229,10 +250,8 @@
                                             </template>
                                             <div class="course-table-date-menu-content py-1" role="group"
                                                 :aria-label="`Terminaktionen für ${compactCourseDateTitle(courseDate)}`">
-                                                <div class="course-table-menu-details px-3 pt-1 pb-2 text-caption">
-                                                    <div v-if="courseDateHoursLabel(courseDate) || courseDateTimeLabel(courseDate)">
-                                                        {{ [courseDateHoursLabel(courseDate), courseDateTimeLabel(courseDate)].filter(Boolean).join(' · ') }}
-                                                    </div>
+                                                <div v-if="cancellationHours(courseDate).length || isFreeCourseDate(courseDate)"
+                                                    class="course-table-menu-details px-3 pt-1 pb-2 text-caption">
                                                     <div v-for="hour in cancellationHours(courseDate)" :key="`menu-hour-${courseDateScrollKey(courseDate)}-${hour}`">
                                                         {{ cancellationHourLabel(hour) }}<template v-if="isHourCancelled(courseDate, hour)"> (entfällt)</template>
                                                     </div>
@@ -258,66 +277,28 @@
                                                 <button
                                                     type="button"
                                                     class="course-table-date-menu-item course-table-menu-cancellation"
-                                                    @click="runCourseDateMenuAction(courseDate, () => openCancellationDialog(courseDate))">
+                                                    @click="runCourseDateMenuAction(() => openCancellationDialog(courseDate))">
                                                     <v-icon icon="mdi-calendar-edit-outline" size="15" aria-hidden="true" />
                                                     <span>Entfall bearbeiten</span>
                                                 </button>
                                                 <template v-if="tableView === 'attendance'">
                                                     <template v-if="isAttendanceToggleable(courseDate)">
                                                         <button type="button" class="course-table-date-menu-item course-table-menu-bulk-present"
-                                                            @click="runCourseDateMenuAction(courseDate, () => openBulkAttendanceDialog(courseDate, true))">
+                                                            @click="runCourseDateMenuAction(() => openBulkAttendanceDialog(courseDate, true))">
                                                             <v-icon icon="mdi-check" size="15" aria-hidden="true" />
                                                             <span>Alle anwesend setzen</span>
                                                         </button>
                                                         <button type="button" class="course-table-date-menu-item course-table-menu-bulk-absent"
-                                                            @click="runCourseDateMenuAction(courseDate, () => openBulkAttendanceDialog(courseDate, false))">
+                                                            @click="runCourseDateMenuAction(() => openBulkAttendanceDialog(courseDate, false))">
                                                             <v-icon icon="mdi-close" size="15" aria-hidden="true" />
                                                             <span>Alle abwesend setzen</span>
                                                         </button>
                                                         <button type="button" class="course-table-date-menu-item course-table-menu-bulk-reset"
-                                                            @click="runCourseDateMenuAction(courseDate, () => openBulkAttendanceDialog(courseDate, null))">
+                                                            @click="runCourseDateMenuAction(() => openBulkAttendanceDialog(courseDate, null))">
                                                             <v-icon icon="mdi-eraser" size="15" aria-hidden="true" />
                                                             <span>Anwesenheiten zurücksetzen</span>
                                                         </button>
                                                     </template>
-                                                </template>
-                                                <template v-else>
-                                                    <template v-if="worksVisible">
-                                                        <button type="button" class="course-table-date-menu-item course-table-menu-open-work"
-                                                            @click="runCourseDateMenuAction(courseDate, (trigger) => openWorkDialog(courseDate, trigger))">
-                                                            <v-icon icon="mdi-text-box-outline" size="15" aria-hidden="true" />
-                                                            <span>Arbeit öffnen</span>
-                                                        </button>
-                                                        <button type="button" class="course-table-date-menu-item course-table-menu-new-work"
-                                                            @click="runCourseDateMenuAction(courseDate, (trigger) => openNewCourseDateWork(courseDate, trigger))">
-                                                            <v-icon icon="mdi-plus-circle-outline" size="15" aria-hidden="true" />
-                                                            <span>Arbeit anlegen</span>
-                                                        </button>
-                                                    </template>
-                                                    <template v-if="config?.user?.teaching_show_games !== false">
-                                                        <button type="button" class="course-table-date-menu-item course-table-menu-open-games"
-                                                            @click="runCourseDateMenuAction(courseDate, (trigger) => openCourseDateGamesOverview(courseDate, trigger))">
-                                                            <v-icon icon="mdi-gamepad-variant-outline" size="15" aria-hidden="true" />
-                                                            <span>Spiele öffnen</span>
-                                                        </button>
-                                                        <button type="button" class="course-table-date-menu-item course-table-menu-add-game"
-                                                            :disabled="!courseDate.id"
-                                                            @click="runCourseDateMenuAction(courseDate, (trigger) => openCourseDateGameSelection(courseDate, trigger))">
-                                                            <v-icon icon="mdi-playlist-plus" size="15" aria-hidden="true" />
-                                                            <span>Spiel hinzufügen</span>
-                                                        </button>
-                                                    </template>
-                                                    <button v-if="curriculaEnabled" type="button"
-                                                        class="course-table-date-menu-item course-table-menu-open-curriculum"
-                                                        @click="runCourseDateMenuAction(courseDate, (trigger) => openCurriculumDialog(courseDate, trigger))">
-                                                        <v-icon icon="mdi-book-education-outline" size="15" aria-hidden="true" />
-                                                        <span>Curriculum öffnen</span>
-                                                    </button>
-                                                    <button type="button" class="course-table-date-menu-item course-table-menu-open-content"
-                                                        @click="runCourseDateMenuAction(courseDate, () => openContentDialog(courseDate))">
-                                                        <v-icon icon="mdi-text-box-plus-outline" size="15" aria-hidden="true" />
-                                                        <span>Stoff bearbeiten</span>
-                                                    </button>
                                                 </template>
                                             </div>
                                         </v-menu>
@@ -360,6 +341,7 @@
                                         v-if="v4Layout"
                                         :label="`Arbeiten am ${compactCourseDateTitle(courseDate)} öffnen`"
                                         :empty="!courseWorksForDate(courseDate).length && !courseWorkTimelinesForDate(courseDate).length"
+                                        hide-more
                                         @focus="activateCourseWorkTimelinesForDate(courseDate)"
                                         @blur="clearHoveredCourseWorkTimelines" />
                                     <div
@@ -496,17 +478,17 @@
                             </tr>
                             <CourseGamesRow
                                 v-if="tableView === 'entries' && config?.user?.teaching_show_games !== false"
-                                ref="courseGamesRow"
                                 :key="selected_course.id" :course="selected_course" :dates="sortedCourseDates" :v4-layout="v4Layout"
+                                :date-cell-classes="courseDate => [
+                                    courseDateColumnMarkingClass(courseDate),
+                                    { 'course-games-cell--free': isFreeCourseDate(courseDate) },
+                                ]"
                                 @games-updated="applyUpdatedCourseDate($event, true)" />
                             <tr
                                 v-if="tableView === 'entries' && curriculaEnabled"
                                 class="course-table-curriculum-row">
-                                <th scope="row" class="course-table-curriculum-label cursor-pointer"
-                                    @click="$emit('manage-curriculum')">
-                                    <button type="button" class="course-table-curriculum-label-content cursor-pointer"
-                                        aria-label="Curriculum zuweisen oder Zuordnung entfernen"
-                                        @click.stop="$emit('manage-curriculum')">
+                                <th scope="row" class="course-table-curriculum-label">
+                                    <div class="course-table-curriculum-label-content">
                                         <v-icon color="deep-purple" size="18">mdi-book-education-outline</v-icon>
                                         <span>
                                             <span>Curriculum</span>
@@ -515,7 +497,7 @@
                                                 <span>{{ assignedCurriculumTitle }}</span>
                                             </template>
                                         </span>
-                                    </button>
+                                    </div>
                                 </th>
                                 <td
                                     v-for="{ courseDate, contents, firstTitleWords } in curriculumCells"
@@ -618,12 +600,15 @@
                                 v-for="(student, studentIndex) in sortedSelectedStudents"
                                 :key="`student-${student.id}`"
                                 class="course-table-row">
-                                <th scope="row" class="course-table-student-cell cursor-pointer" @click="$refs.studentNotes.open(student)">
+                                <th scope="row" class="course-table-student-cell cursor-pointer" tabindex="0"
+                                    aria-haspopup="dialog" aria-keyshortcuts="Enter Space"
+                                    :data-course-student-id="student.id"
+                                    @click="openStudentProfile(student, $event.currentTarget)"
+                                    @keydown.enter.self.prevent="$event.currentTarget.click()"
+                                    @keydown.space.self.prevent="$event.currentTarget.click()">
                                     <div class="course-table-main-text">
                                         <span class="course-table-name-badges d-inline-flex align-center ga-1 flex-nowrap">
-                                            <button type="button" class="course-table-student-name text-left cursor-pointer"
-                                                :aria-label="`Informationen zu ${studentName(student)} öffnen`"
-                                                @click.stop="$refs.studentNotes.open(student)">{{ studentLastName(student) }}</button>
+                                            <span class="course-table-student-name text-left">{{ studentLastName(student) }}</span>
                                             <CourseStudentIndicators :student="student" :course-id="selected_course.id" stars-only
                                                 @select="$refs.studentNotes.open(student, $event)" />
                                             <button
@@ -651,6 +636,17 @@
                                             {{ studentPresencePercentage(student) }} %
                                         </span>
                                     </div>
+                                    <div
+                                        v-if="tableView === 'entries' && entrySummaryByStudent.get(String(registeredStudentUserId(student)))?.length"
+                                        class="course-table-entry-summary"
+                                        data-testid="course-table-entry-summary">
+                                        <span
+                                            v-for="item in entrySummaryByStudent.get(String(registeredStudentUserId(student)))"
+                                            :key="item.key"
+                                            class="course-table-entry-summary-item"
+                                            :class="`course-table-entry-summary-item--${item.category}`"
+                                            :title="item.title">{{ item.label }}</span>
+                                    </div>
                                     <div class="course-table-student-subline">
                                         <v-icon
                                             v-if="studentSexIcon(student)"
@@ -663,6 +659,16 @@
                                         <span v-if="studentClassValue(student)" class="course-table-student-class">
                                             {{ studentClassValue(student) }}
                                         </span>
+                                        <CourseStudentIndicators :student="student" :course-id="selected_course.id"
+                                            @select="$refs.studentNotes.open(student, $event)" />
+                                    </div>
+                                    <div v-if="v4Layout && studentColumnDisplay.email && student.email && !student.email_is_placeholder"
+                                        class="course-table-student-extra" :title="student.email">
+                                        {{ student.email }}
+                                    </div>
+                                    <div v-if="v4Layout && studentColumnDisplay.birthDetails && selected_course.teaching_show_student_age && student.birth_date"
+                                        class="course-table-student-extra">
+                                        {{ formatDateShort(student.birth_date, { year: 'numeric' }) }}<template v-if="student.age != null"> · {{ student.age }} Jahre</template>
                                     </div>
                                     <label v-if="entryTransfer?.earlyWarning && isEntryTransferTarget(student, null)"
                                         class="course-table-warning-target" @click.stop>
@@ -680,8 +686,6 @@
                                         <v-icon size="14" aria-hidden="true">mdi-alert</v-icon>
                                         Frühwarnungen ({{ studentWarnings(student).length }})
                                     </button>
-                                    <CourseStudentIndicators :student="student" :course-id="selected_course.id"
-                                        @select="$refs.studentNotes.open(student, $event)" />
                                     <v-tooltip
                                         activator="parent"
                                         content-class="course-table-student-tooltip"
@@ -716,7 +720,7 @@
                                             Keine weiteren Angaben.
                                         </div>
                                     </v-tooltip>
-                                    <CourseStudentPerformance v-if="worksVisible && assignmentGradingReport" compact-assignments
+                                    <CourseStudentPerformance v-if="worksVisible && assignmentGradingReport && (!v4Layout || studentColumnDisplay.progress)" compact-assignments
                                         :student="student"
                                         :course="selected_course"
                                         :schoolyear="config.selected_schoolyear"
@@ -851,6 +855,7 @@
                                     <td
                                         v-else-if="studentIndex === 0"
                                         class="course-table-entry-cell course-table-entry-cell--free course-table-entry-cell--free-reason"
+                                        :class="{ 'course-table-column--hovered': hoveredCourseDateColumnKey === courseDateScrollKey(courseDate) }"
                                         :rowspan="sortedSelectedStudents.length">
                                         <span class="course-table-free-reason">{{ freeCourseDateReason(courseDate) }}</span>
                                     </td>
@@ -2959,7 +2964,15 @@
         </v-dialog>
         <CourseStudentNotes ref="studentNotes" :course="selected_course"
             :allow-undated-entry="v4Layout && tableView === 'entries' && !entryTransfer"
-            @create-undated-entry="openUndatedEntryCreation" />
+            profile-mode
+            :active-semester="activeSemester"
+            :semester-two-start-date="semesterTwoStartDate"
+            :profile-performance="studentProfilePerformance"
+            :student-presence-percentage="studentPresencePercentage"
+            :can-open-performance-entries="tableView === 'entries' && !entryTransfer"
+            @create-undated-entry="openUndatedEntryCreation"
+            @load-performance="ensureStudentProfilePerformance"
+            @open-performance-entry="openStudentProfilePerformanceEntry" />
         <WorkQueueProgress v-for="work in backgroundAssessmentWorks" :key="work.id" :work="work"
             :user-id="config?.user?.id" monitor-only />
     </template>
@@ -2994,6 +3007,7 @@ import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { activeCourseDateHours, courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
+import { index as categoryEvaluationsIndex } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentCategoryEvaluationController'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
@@ -3037,6 +3051,7 @@ const courseDateViews = [
     { view: 'attendance', label: 'Anwesenheiten', icon: 'mdi-account-check' },
 ]
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
+const defaultStudentColumnDisplay = { progress: true, email: false, birthDetails: false }
 const CurriculumPdfPreview = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'))
 const courseContentAllowedTags = new Set([
     'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'hr', 'i', 'li', 'ol', 'p', 'pre',
@@ -3168,9 +3183,20 @@ export default {
     data() {
         return {
             assignmentGradingReport: null,
+            studentColumnDisplay: { ...defaultStudentColumnDisplay },
+            profileEvaluations: [],
+            profileEvaluationsCourseId: null,
+            profileGradingReport: null,
+            profileGradingReportKey: null,
+            profileGradingReportInputs: null,
+            profilePerformanceLoading: false,
+            profilePerformanceLoadFailed: false,
+            profilePerformanceJob: null,
+            profilePerformanceRequestId: 0,
             entryCreationDate: '',
             courseTableDrag: null,
             courseTableDragClickPending: false,
+            hoveredCourseDateColumnKey: null,
             courseDateViewAnchorKey: null,
             openCourseDateMenuKey: null,
             deadlineNow: Date.now(),
@@ -3338,6 +3364,10 @@ export default {
     },
 
     beforeMount() {
+        this.hoveredCourseTableStudentRow = null
+        this.courseTableFreeBandCells = []
+        this.courseTableFreeBandRowSlices = null
+        this.courseTableFreeBandSuppressRow = null
         this.restoreTableView(this.view)
         this.behaviourEntryStore = useCourseBehaviourEntryStore()
         this.courseStore = useCourseStore()
@@ -3370,10 +3400,18 @@ export default {
         this.resetWarningPdfStatus()
         document.removeEventListener('visibilitychange', this.refreshDeadlineClock)
         this.entryTransferDisposed = true
+        this.profilePerformanceRequestId++
+        this.profilePerformanceJob = null
         this.closeCurriculumFilePreview()
     },
 
     watch: {
+        studentColumnDisplayStorageKey: {
+            immediate: true,
+            handler(key) {
+                this.restoreStudentColumnDisplay(key)
+            },
+        },
         assignmentGradingInputs: {
             immediate: true,
             async handler(inputs, _previous, onCleanup) {
@@ -3464,6 +3502,10 @@ export default {
 
     computed: {
         courseDateViews: () => courseDateViews,
+        studentColumnDisplayStorageKey() {
+            const userId = this.config?.user?.id
+            return userId ? `teaching:student-column-display:${userId}` : null
+        },
         courseTableDataLoading() {
             return Boolean(this.courseTableDataRequestPromise && this.selected_course?.id
                 && String(this.courseTableDataRequestCourseId) === String(this.selected_course.id))
@@ -3487,6 +3529,21 @@ export default {
         },
         worksVisible() {
             return teachingWorksVisible(this.config)
+        },
+        studentProfilePerformance() {
+            const course = this.selected_course
+            const evaluationsLoaded = String(this.profileEvaluationsCourseId || '') !== ''
+                && String(this.profileEvaluationsCourseId) === String(course?.id || '')
+            return {
+                entries: this.entryStore?.courseEntries || [],
+                behaviourEntries: this.behaviourEntryStore?.courseEntries || [],
+                works: this.courseWorks || [],
+                evaluations: evaluationsLoaded ? this.profileEvaluations : [],
+                gradingReport: this.assignmentGradingReport || (this.hasCurrentProfileGradingReport() ? this.profileGradingReport : null),
+                loading: this.profilePerformanceLoading || this.courseTableDataLoading,
+                loadFailed: this.profilePerformanceLoadFailed
+                    || (this.courseTableDataErrorId != null && String(this.courseTableDataErrorId) === String(course?.id)),
+            }
         },
         curriculaEnabled() {
             return this.config?.user?.teaching_curricula_enabled !== false && this.selected_course?.curricula_enabled !== false
@@ -3797,6 +3854,82 @@ export default {
             }
 
             return groups
+        },
+        entrySummaryByStudent() {
+            const summaries = new Map()
+            const course = this.selected_course
+            if (this.tableView !== 'entries' || this.entryCreationStudent || !course?.id
+                || String(this.courseTableDataCourseId) !== String(course.id)) return summaries
+
+            const semester = !this.v4Layout && Number(course.semester_count) === 1 ? 3 : this.activeSemester
+            const schoolyear = this.config?.selected_schoolyear
+            const courseSchoolyear = teachingCourseMatchesSchoolyear(course, schoolyear) ? schoolyear : null
+            const behaviourByStudent = new Map()
+            const otherByStudent = new Map()
+
+            const addBehaviour = (userId, type, entry) => {
+                let types = behaviourByStudent.get(userId)
+                if (!types) {
+                    types = new Map()
+                    behaviourByStudent.set(userId, types)
+                }
+                const group = types.get(type) || { count: 0, title: this.cellEntryTypeLabel(entry) }
+                group.count += 1
+                types.set(type, group)
+            }
+
+            for (const [source, entries] of [
+                ['assessment', this.entryStore?.courseEntries || []],
+                ['behaviour', this.behaviourEntryStore?.courseEntries || []],
+            ]) {
+                for (const rawEntry of entries) {
+                    if (!this.canModifyCellEntry(rawEntry) || !rawEntry.user_id
+                        || (source === 'assessment' && earlyWarningKind(rawEntry, course))
+                        || (rawEntry.teaching_course_id != null && String(rawEntry.teaching_course_id) !== String(course.id))) continue
+
+                    const date = this.normalizeDateKey(rawEntry.date)
+                    if (!isInTeachingSemester(date, semester, this.semesterTwoStartDate)
+                        || teachingPerformanceDateScope(date, 3, null, courseSchoolyear) === 'excluded') continue
+
+                    const entry = courseTableEntry(rawEntry, source)
+                    const type = String(entry.type || '').trim()
+                    if (!type) continue
+                    const userId = String(entry.user_id)
+
+                    if (source === 'behaviour') {
+                        if (entry.kind === 'behaviour') addBehaviour(userId, type, entry)
+                        continue
+                    }
+
+                    const category = this.entryDefinitionCategory(entry)
+                    if (category === 'Verhalten') {
+                        addBehaviour(userId, type, entry)
+                    } else if (category === 'Weitere') {
+                        const items = otherByStudent.get(userId) || []
+                        items.push({
+                            category: 'other',
+                            key: `other-${entry.uid}`,
+                            label: type,
+                            title: this.cellEntryTypeLabel(entry),
+                        })
+                        otherByStudent.set(userId, items)
+                    }
+                }
+            }
+
+            for (const userId of new Set([...behaviourByStudent.keys(), ...otherByStudent.keys()])) {
+                const behaviourTypes = [...(behaviourByStudent.get(userId) || new Map()).entries()]
+                    .sort(([firstType], [secondType]) => firstType.localeCompare(secondType, 'de', { sensitivity: 'base' }))
+                const behaviourItems = behaviourTypes.map(([type, { count, title }]) => ({
+                    category: 'behaviour',
+                    key: `behaviour-${type}`,
+                    label: count > 1 ? `${type} ×${count}` : type,
+                    title: count > 1 ? `${title} (${count} Einträge)` : title,
+                }))
+                summaries.set(userId, [...behaviourItems, ...(otherByStudent.get(userId) || [])])
+            }
+
+            return summaries
         },
         bulkAttendanceCourseDateTitle() {
             return this.bulkAttendanceDialog.courseDate
@@ -4407,16 +4540,10 @@ export default {
                 this.openCourseDateMenuKey = null
             }
         },
-        courseDateMenuTrigger(courseDate) {
-            const dateKey = this.courseDateScrollKey(courseDate)
-            const column = this.$refs.courseTableScroll?.querySelector(`[data-course-date-key="${dateKey}"]`)
-            return column?.querySelector('.course-table-date-actions-trigger') || null
-        },
-        async runCourseDateMenuAction(courseDate, action) {
-            const trigger = this.courseDateMenuTrigger(courseDate)
+        async runCourseDateMenuAction(action) {
             this.openCourseDateMenuKey = null
             await this.$nextTick()
-            await action(trigger)
+            await action()
         },
         async switchCourseDateFromMenu(view, courseDate) {
             if (this.viewSwitchDisabled) return
@@ -4426,17 +4553,6 @@ export default {
             }
             this.openCourseDateMenuKey = null
             await this.switchCourseDateView(view, courseDate)
-        },
-        openNewCourseDateWork(courseDate, trigger = null) {
-            this.openNewWorkDialog(courseDate)
-            if (this.v4Layout) this.workDialogTrigger = trigger
-        },
-        openCourseDateGamesOverview(courseDate, trigger = null) {
-            this.$refs.courseGamesRow?.openDateOverview(courseDate, trigger)
-        },
-        openCourseDateGameSelection(courseDate, trigger = null) {
-            if (!courseDate?.id) return
-            this.$refs.courseGamesRow?.openGameSelection(courseDate, trigger)
         },
         async saveCancellation() {
             if (this.cancellationSaving || !this.cancellationDialog.courseDate?.id) return
@@ -4850,9 +4966,132 @@ export default {
                 ...(earlyWarnings ? { withoutColumn: true, earlyWarnings: true }
                     : trigger ? { withoutColumn: true } : {}),
             }
-            if (trigger) this.entryDialogFocus = { trigger, fallback: trigger.closest('th')?.querySelector('.course-table-student-name') }
+            if (trigger) this.entryDialogFocus = { trigger, fallback: trigger.closest('.course-table-student-cell') }
             this.resetCourseWorkEntryDrafts()
             this.loadAssessmentQuestionsForCell?.(student, courseDate)
+        },
+        openStudentProfile(student, trigger = null) {
+            if (!student || !this.selected_course?.id) return
+            this.$refs.studentNotes?.open(student, 'overview', trigger)
+        },
+        studentProfileFocusTrigger(studentId) {
+            const cells = Array.from(this.$el?.querySelectorAll?.('th.course-table-student-cell[data-course-student-id]') || [])
+            const cell = cells.find((element) => String(element.getAttribute('data-course-student-id')) === String(studentId))
+            return cell?.isConnected ? cell : null
+        },
+        hasCurrentProfileGradingReport() {
+            const courseId = this.selected_course?.id
+            const schoolyearId = this.config?.selected_schoolyear?.id
+            const inputs = this.profileGradingReportInputs
+            return this.worksVisible && this.uses_entry_areas_for_grading_schema
+                && Boolean(this.selected_course?.teaching_entry_area?.id)
+                && useTeachingStore().settings?.teaching_calculations_enabled !== false && Boolean(courseId && schoolyearId)
+                && Boolean(inputs) && this.profileGradingReportKey === `${courseId}:${schoolyearId}`
+                && inputs.entries === this.entryStore?.courseEntries
+                && inputs.behaviourEntries === this.behaviourEntryStore?.courseEntries
+                && inputs.works === this.courseWorks
+        },
+        ensureStudentProfilePerformance() {
+            const courseId = this.selected_course?.id
+            if (!courseId) return Promise.resolve(false)
+            if (this.profilePerformanceJob && String(this.profilePerformanceJob.courseId) === String(courseId)) {
+                return this.profilePerformanceJob.promise
+            }
+
+            const requestId = ++this.profilePerformanceRequestId
+            const job = { courseId: String(courseId), requestId, promise: null }
+            this.profilePerformanceJob = job
+            this.profilePerformanceLoading = true
+            this.profilePerformanceLoadFailed = false
+            const isCurrentRequest = () => requestId === this.profilePerformanceRequestId
+                && String(this.selected_course?.id || '') === String(courseId)
+
+            job.promise = (async () => {
+                let failed = false
+                try {
+                    const tableLoaded = await this.loadCourseTableData(courseId)
+                    if (tableLoaded === false) failed = true
+                    if (!isCurrentRequest()) return false
+
+                    if (String(this.profileEvaluationsCourseId || '') !== String(courseId)) {
+                        try {
+                            const response = await axios.get(categoryEvaluationsIndex.url({ query: { course_id: courseId } }))
+                            if (!isCurrentRequest()) return false
+                            const rows = Array.isArray(response?.data?.data) ? response.data.data : null
+                            if (rows?.every((row) => row && String(row.teaching_course_id) === String(courseId))) {
+                                this.profileEvaluations = rows
+                                this.profileEvaluationsCourseId = courseId
+                            } else failed = true
+                        } catch {
+                            if (!isCurrentRequest()) return false
+                            failed = true
+                        }
+                    }
+
+                    const schoolyearId = this.config?.selected_schoolyear?.id
+                    const reportNeeded = this.worksVisible && this.uses_entry_areas_for_grading_schema
+                        && this.selected_course?.teaching_entry_area?.id
+                        && useTeachingStore().settings?.teaching_calculations_enabled !== false && Boolean(schoolyearId)
+                    if (reportNeeded && !this.assignmentGradingReport && !this.hasCurrentProfileGradingReport()) {
+                        const inputs = {
+                            entries: this.entryStore?.courseEntries,
+                            behaviourEntries: this.behaviourEntryStore?.courseEntries,
+                            works: this.courseWorks,
+                        }
+                        try {
+                            const report = await loadCourseGradingReport(courseId, schoolyearId)
+                            if (!isCurrentRequest()) return false
+                            const inputsUnchanged = inputs.entries === this.entryStore?.courseEntries
+                                && inputs.behaviourEntries === this.behaviourEntryStore?.courseEntries
+                                && inputs.works === this.courseWorks
+                            if (report && inputsUnchanged) {
+                                this.profileGradingReport = report
+                                this.profileGradingReportKey = `${courseId}:${schoolyearId}`
+                                this.profileGradingReportInputs = inputs
+                            } else if (!report) failed = true
+                        } catch {
+                            if (isCurrentRequest()) failed = true
+                        }
+                    }
+
+                    if (isCurrentRequest()) this.profilePerformanceLoadFailed = failed
+                    return !failed
+                } finally {
+                    if (this.profilePerformanceJob?.requestId === requestId) this.profilePerformanceJob = null
+                    if (isCurrentRequest()) this.profilePerformanceLoading = false
+                }
+            })()
+            return job.promise
+        },
+        findStudentProfilePerformanceEntry(student, { source, id } = {}) {
+            if (this.tableView !== 'entries' || this.entryTransfer || this.entrySaving || !this.selected_course?.id) return null
+            if (!['assessment', 'behaviour', 'evaluation'].includes(source) || !id) return null
+
+            const rosterStudent = (this.selected_course.students_info || []).find((item) => String(item.id) === String(student?.id))
+            const userId = this.registeredStudentUserId(rosterStudent)
+            if (!rosterStudent || !userId || String(student?.user_id) !== String(userId) || this.isStudentCanceled(rosterStudent)) return null
+
+            const courseId = this.selected_course.id
+            const lists = {
+                assessment: this.entryStore?.courseEntries,
+                behaviour: this.behaviourEntryStore?.courseEntries,
+                evaluation: this.studentProfilePerformance.evaluations,
+            }
+            const entry = (lists[source] || []).find((item) => String(item.id) === String(id)
+                && String(item.user_id) === String(userId) && String(item.teaching_course_id) === String(courseId))
+            return entry ? { student: rosterStudent, entry, source } : null
+        },
+        openStudentProfilePerformanceEntry(student, entryRef = {}) {
+            if (!this.findStudentProfilePerformanceEntry(student, entryRef)) return
+            this.$nextTick(() => {
+                const currentMatch = this.findStudentProfilePerformanceEntry(student, entryRef)
+                if (!currentMatch) return
+
+                const focusTrigger = this.studentProfileFocusTrigger(currentMatch.student.id)
+                this.$refs.studentNotes?.closeForEntryDialog()
+                this.openEntryDialog(currentMatch.student, null, focusTrigger)
+                this.openStandaloneCellEntry({ entry: currentMatch.entry, source: currentMatch.source })
+            })
         },
         openUndatedEntryCreation(student, trigger) {
             if (!this.v4Layout || this.tableView !== 'entries' || this.entryTransfer
@@ -5311,8 +5550,14 @@ export default {
             const color = this.courseDateColumnMarkingColor(courseDate)
 
             const outlined = this.outlinedCourseDateKey && this.normalizeDateKey(courseDate?.date) === this.outlinedCourseDateKey
+            const hovered = this.hoveredCourseDateColumnKey
+                && this.hoveredCourseDateColumnKey === this.courseDateScrollKey(courseDate)
 
-            return [color ? `course-table-column--marked-${color}` : null, outlined ? 'course-table-column--current' : null].filter(Boolean).join(' ') || null
+            return [
+                color ? `course-table-column--marked-${color}` : null,
+                outlined ? 'course-table-column--current' : null,
+                hovered ? 'course-table-column--hovered' : null,
+            ].filter(Boolean).join(' ') || null
         },
         courseDateContentPreview(courseDate) {
             const content = String(courseDate?.content || '').trim()
@@ -7912,6 +8157,149 @@ export default {
             return datedCourseDates.find((courseDate) => this.normalizeDateKey(courseDate.date) > todayKey)
                 || datedCourseDates[datedCourseDates.length - 1]
         },
+        updateCourseTableRowHover(event) {
+            if (event.pointerType && event.pointerType !== 'mouse' || this.courseTableDrag?.active) {
+                this.clearCourseTableRowHover()
+                return
+            }
+
+            const table = event.currentTarget
+            const target = event.target instanceof Element ? event.target : null
+            const cell = target?.closest('td, th') || null
+            if (!cell || cell.closest('table') !== table || cell.parentElement?.parentElement?.parentElement !== table) {
+                this.clearCourseTableRowHover()
+                return
+            }
+
+            if (cell.classList.contains('course-table-entry-cell--free-reason')) {
+                this.positionCourseTableRowHoverFromFreeCell(cell, event.clientY)
+                return
+            }
+
+            const row = cell.parentElement
+            this.setCourseTableRowHover(row.classList.contains('course-table-row') ? row : null)
+        },
+        moveCourseTableRowHover(event) {
+            const target = event.target instanceof Element ? event.target : null
+            const freeCell = target?.closest('.course-table-entry-cell--free-reason') || null
+            if (!freeCell || freeCell.closest('table') !== event.currentTarget) return
+            if (event.pointerType && event.pointerType !== 'mouse' || this.courseTableDrag?.active) {
+                this.clearCourseTableRowHover()
+                return
+            }
+
+            this.positionCourseTableRowHoverFromFreeCell(freeCell, event.clientY)
+        },
+        positionCourseTableRowHoverFromFreeCell(freeCell, clientY) {
+            const table = freeCell.closest('table')
+            if (!this.courseTableFreeBandRowSlices) {
+                const cellTop = freeCell.getBoundingClientRect().top
+                const rows = Array.from(table.querySelectorAll('tr.course-table-row'))
+                    .filter((row) => row.parentElement?.parentElement === table)
+                this.courseTableFreeBandRowSlices = rows.map((row) => {
+                    const rect = row.getBoundingClientRect()
+                    return { row, top: rect.top - cellTop, height: rect.height }
+                })
+            }
+
+            const y = clientY - freeCell.getBoundingClientRect().top
+            const match = this.courseTableFreeBandRowSlices.find((slice) => y >= slice.top && y < slice.top + slice.height)
+            this.setCourseTableRowHover(match ? match.row : null)
+        },
+        setCourseTableRowHover(row) {
+            if (row === this.hoveredCourseTableStudentRow) return
+
+            if (this.hoveredCourseTableStudentRow) {
+                this.hoveredCourseTableStudentRow.classList.remove('course-table-row--hover')
+            }
+            this.hoveredCourseTableStudentRow = row || null
+            this.clearCourseTableFreeBand()
+
+            if (!row) return
+            row.classList.add('course-table-row--hover')
+
+            const table = row.parentElement?.parentElement
+            const freeCells = table
+                ? Array.from(table.querySelectorAll('.course-table-entry-cell--free-reason')).filter((cell) => cell.closest('table') === table)
+                : []
+            if (!freeCells.length) return
+
+            const rowRect = row.getBoundingClientRect()
+            const top = rowRect.top - freeCells[0].getBoundingClientRect().top
+            const height = rowRect.height
+            for (const cell of freeCells) {
+                cell.style.setProperty('--course-table-free-band-top', `${top}px`)
+                cell.style.setProperty('--course-table-free-band-height', `${height}px`)
+                cell.style.setProperty('--course-table-free-band-display', 'block')
+            }
+            this.courseTableFreeBandCells = freeCells
+            const freeRow = freeCells[0].parentElement
+            if (freeRow) {
+                freeRow.classList.add('course-table-row--suppress-hover')
+                this.courseTableFreeBandSuppressRow = freeRow
+            }
+        },
+        clearCourseTableFreeBand() {
+            for (const cell of this.courseTableFreeBandCells) {
+                cell.style.removeProperty('--course-table-free-band-top')
+                cell.style.removeProperty('--course-table-free-band-height')
+                cell.style.removeProperty('--course-table-free-band-display')
+            }
+            this.courseTableFreeBandCells = []
+            this.courseTableFreeBandRowSlices = null
+            if (this.courseTableFreeBandSuppressRow) {
+                this.courseTableFreeBandSuppressRow.classList.remove('course-table-row--suppress-hover')
+                this.courseTableFreeBandSuppressRow = null
+            }
+        },
+        clearCourseTableRowHover() {
+            this.setCourseTableRowHover(null)
+        },
+        clearCourseTableHover() {
+            this.clearHoveredCourseTableColumn()
+            this.clearCourseTableRowHover()
+        },
+        hoverCourseTableColumn(event) {
+            this.updateCourseTableRowHover(event)
+            if (event.pointerType && event.pointerType !== 'mouse') {
+                this.clearHoveredCourseTableColumn()
+                return
+            }
+            if (this.courseTableDrag?.active) return
+
+            const table = event.currentTarget
+            const cell = event.target instanceof Element ? event.target.closest('td, th') : null
+            const row = cell?.parentElement
+            const dateCellSelector = '.course-table-date-col, .course-table-work-cell, .course-games-cell, '
+                + '.course-table-curriculum-cell, .course-table-content-cell, .course-table-entry-cell'
+            if (
+                !cell
+                || cell.closest('table') !== table
+                || row?.tagName !== 'TR'
+                || row.parentElement?.parentElement !== table
+                || cell.cellIndex < 1
+                || cell.colSpan !== 1
+                || !cell.matches(dateCellSelector)
+            ) {
+                this.clearHoveredCourseTableColumn()
+                return
+            }
+
+            const courseDates = this.sortedCourseDates
+            let courseDate = null
+            if (row.cells.length - 1 === courseDates.length) {
+                courseDate = courseDates[cell.cellIndex - 1] || null
+            } else if (row.classList.contains('course-table-row') && cell.classList.contains('course-table-entry-cell--interactive')) {
+                const nonFreeCourseDates = courseDates.filter((item) => !this.isFreeCourseDate(item))
+                courseDate = nonFreeCourseDates[cell.cellIndex - 1] || null
+            }
+
+            const key = courseDate ? this.courseDateScrollKey(courseDate) : null
+            if (key !== this.hoveredCourseDateColumnKey) this.hoveredCourseDateColumnKey = key
+        },
+        clearHoveredCourseTableColumn() {
+            if (this.hoveredCourseDateColumnKey !== null) this.hoveredCourseDateColumnKey = null
+        },
         startCourseTableDrag(event) {
             if (event.pointerType !== 'mouse') return
 
@@ -7924,7 +8312,7 @@ export default {
                 + '[draggable="true"], [role="button"]:not(td, th), [role="link"], [role="switch"]',
             )
             if (control && !control.matches(
-                '.course-table-curriculum-cell-button, .course-table-curriculum-label-content, .course-date-cell-action',
+                '.course-table-curriculum-cell-button, .course-date-cell-action',
             )) return
 
             this.courseTableDrag = {
@@ -7957,6 +8345,8 @@ export default {
 
                 scrollContainer.setPointerCapture(event.pointerId)
                 drag.active = true
+                this.clearHoveredCourseTableColumn()
+                this.clearCourseTableRowHover()
                 this.courseTableDragClickPending = true
             }
 
@@ -8057,6 +8447,31 @@ export default {
         },
         studentClassValue(student) {
             return (student?.schoolclass || student?.class || '').toString()
+        },
+        restoreStudentColumnDisplay(key) {
+            const display = { ...defaultStudentColumnDisplay }
+            if (key) {
+                try {
+                    const saved = JSON.parse(localStorage.getItem(key) || 'null')
+                    for (const option of Object.keys(display)) {
+                        if (typeof saved?.[option] === 'boolean') display[option] = saved[option]
+                    }
+                } catch {
+                    // Private browsing or invalid storage must not block the table.
+                }
+            }
+            this.studentColumnDisplay = display
+        },
+        toggleStudentColumnDisplay(option) {
+            this.studentColumnDisplay[option] = !this.studentColumnDisplay[option]
+            const key = this.studentColumnDisplayStorageKey
+            if (!key) return
+
+            try {
+                localStorage.setItem(key, JSON.stringify(this.studentColumnDisplay))
+            } catch {
+                // The selection still applies to the current table.
+            }
         },
         studentComment(student) {
             const comment = String(student?.comment || '').trim()
@@ -8298,8 +8713,11 @@ export default {
 }
 
 .course-table-panel--v4 .course-table-title-row .course-table-date-col {
+    --course-table-date-actions-height: 28px;
+
     min-width: 112px;
     padding: 6px;
+    padding-block-end: calc(var(--course-table-date-actions-height) + 10px);
     width: 112px;
 }
 
@@ -8310,10 +8728,14 @@ export default {
     border-radius: 4px;
     display: inline-flex;
     gap: 2px;
+    inset-block-end: 6px;
+    inset-inline: 0;
     justify-content: center;
-    margin-top: 4px;
-    min-height: 28px;
+    margin-inline: auto;
+    min-height: var(--course-table-date-actions-height);
     padding: 2px 4px;
+    position: absolute;
+    width: max-content;
     color: #f1f6f7;
     font: inherit;
     font-size: 0.7rem;
@@ -8368,6 +8790,18 @@ export default {
     color: #f1f6f7;
 }
 
+.course-table-panel--v4 .course-table thead tr.course-table-title-row > th.course-table-date-col:where(:not(.course-table-date-col--free, .course-table-date-col--warning)) {
+    background: linear-gradient(
+        to top,
+        var(--course-table-work-column-background, var(--course-table-date-header-surface, #173d4b)) 4px,
+        var(--course-table-date-header-surface, #173d4b) 4px
+    ) !important;
+}
+
+.course-table-panel--v4 .course-table thead tr.course-table-title-row > th.course-table-date-col--free:where(:not(.course-table-date-col--warning)) {
+    background: #206b45 !important;
+}
+
 .course-table-panel--v4 .course-table thead tr.course-table-title-row > th.course-table-date-col :is(
     .course-table-date-title,
     .course-table-date-trigger,
@@ -8419,10 +8853,9 @@ export default {
     outline-offset: 1px;
 }
 
-.course-table-panel--v4 .course-table thead tr.course-table-title-row > th.course-table-date-col.course-table-column--current {
-    border-left-color: #f1f6f7 !important;
-    border-right-color: #f1f6f7 !important;
-    border-top-color: #f1f6f7 !important;
+.course-table-panel--v4 .course-table thead tr.course-table-title-row > th.course-table-column--current:has(.course-table-date-next-label) {
+    background: linear-gradient(to top, var(--course-table-work-column-background, #275a96) 4px, #275a96 4px) !important;
+    box-shadow: inset 0 3px 0 #92c5fc;
 }
 
 .course-table-panel--v4 .course-table :deep(tr > th:first-child) {
@@ -8451,7 +8884,7 @@ export default {
 }
 
 .course-table-panel--v4 .course-table :deep(tr > th:first-child :is(
-    .course-game-link, .course-table-curriculum-label-content, .course-table-student-name
+    .course-game-link, .course-table-curriculum-label-content
 )) {
     background: transparent;
 }
@@ -8496,13 +8929,9 @@ export default {
     background: #e9eef3;
 }
 
-.course-table-panel--v4 .course-table-row:hover .course-table-student-cell {
-    background: #e1e9f1;
-}
-
-.course-table-panel--v4 .course-table-student-name:focus-visible {
+.course-table-student-cell:focus-visible {
     outline: 2px solid #1d4ed8;
-    outline-offset: 2px;
+    outline-offset: -2px;
 }
 
 .course-table-scroll--dragging,
@@ -8512,7 +8941,9 @@ export default {
 }
 
 .course-table {
-    --course-table-free-cell-background: #e8f5e9;
+    --course-table-free-cell-fill: #b4e2bb;
+    --course-table-free-cell-background: var(--course-table-free-cell-fill);
+    --course-table-hover-fill: #e9f2fb;
     --course-table-preview-width-limit: 11rem;
     --course-table-work-preview-width-limit: 12rem;
 
@@ -8524,6 +8955,7 @@ export default {
 }
 
 .course-table-panel--v4 .course-table {
+    --course-table-row-header-hover: #245166;
     flex: none;
     min-width: max(100%, 760px);
 }
@@ -8560,10 +8992,81 @@ export default {
     z-index: 4 !important;
 }
 
+.course-table-student-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.course-table-student-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid currentColor;
+    border-radius: 5px;
+    color: inherit;
+}
+
+.course-table-student-toggle:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.course-table-student-toggle[aria-pressed='true'] {
+    background: #f1f6f7;
+    color: #173d4b;
+}
+
+.course-table-student-toggle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.course-table-student-toggle:disabled {
+    opacity: 0.48;
+}
+
+.course-table-student-extra {
+    inline-size: max-content;
+    max-inline-size: 70vw;
+    margin-top: 3px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: 0.72rem;
+    font-weight: 400;
+}
+
 .course-table-student-cell {
     background: linear-gradient(180deg, #ffffff 0%, #fbfefc 100%);
     text-align: left;
     z-index: 2;
+}
+
+.course-table-panel--v4 .course-table .course-table-student-cell {
+    padding-block: 4px;
+}
+
+.course-table-panel--v4 .course-table-student-subline :deep(.student-indicators) {
+    flex-wrap: wrap;
+    gap: 2px !important;
+}
+
+.course-table-panel--v4 .course-table-student-cell :deep(.assignment-progress--compact) {
+    align-items: center;
+    display: grid;
+    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-top: 2px;
+}
+
+.course-table-panel--v4 .course-table-student-cell :deep(.assignment-progress-label) {
+    grid-area: 1 / 2;
+    margin-bottom: 0;
+}
+
+.course-table-panel--v4 .course-table-student-cell :deep(.assignment-progress-track) {
+    grid-area: 1 / 1;
 }
 
 .course-table-title-row .course-table-date-col {
@@ -8755,6 +9258,12 @@ export default {
     height: 58px;
 }
 
+.course-table-panel--v4 .course-table .course-table-work-row > :is(th, td) {
+    --course-table-work-card-height: 42px;
+    height: 38px;
+    padding-block: 4px;
+}
+
 .course-table-work-label {
     color: #1d4ed8;
     font-size: 0.78rem;
@@ -8892,8 +9401,14 @@ export default {
 }
 
 .course-table-curriculum-cell-button {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: inherit;
     display: block;
     min-width: 100%;
+    padding: 0;
     text-align: inherit;
     width: min-content;
 }
@@ -8921,10 +9436,7 @@ export default {
 }
 
 .course-table-curriculum-content-more {
-    background: #ede9fe;
-    border-radius: 4px;
-    margin-inline-start: 3px;
-    padding-inline: 4px;
+    margin-inline-start: 2px;
 }
 
 .course-table-curriculum-empty {
@@ -9401,6 +9913,7 @@ export default {
 
 .course-table-panel--v4 .course-table-work-list {
     max-width: var(--course-table-work-preview-width-limit);
+    min-height: 28px;
 }
 
 .course-table-work-timelines {
@@ -9497,6 +10010,14 @@ export default {
     padding-top: 30px;
 }
 
+.course-table-panel--v4 .course-table-work-list--has-work {
+    padding-top: 2px;
+}
+
+.course-table-panel--v4 .course-table-work-timelines {
+    top: 6px;
+}
+
 .course-table-work-cell:hover .course-table-work-empty-icon,
 .course-table-work-cell:focus-visible .course-table-work-empty-icon {
     opacity: 1;
@@ -9506,10 +10027,6 @@ export default {
 .course-table-work-summary {
     display: flex;
     flex-direction: column;
-    background: rgba(37, 99, 235, 0.12);
-    border: 1px solid rgba(37, 99, 235, 0.3);
-    border-radius: 7px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
     box-sizing: border-box;
     color: #1e3a8a;
     height: auto;
@@ -9524,13 +10041,12 @@ export default {
 }
 
 .course-table-work-summary--group {
-    background: rgba(22, 163, 74, 0.12);
-    border-color: rgba(22, 163, 74, 0.32);
     color: #166534;
 }
 
 .course-table-panel--v4 .course-table-work-summary {
     max-width: var(--course-table-work-preview-width-limit);
+    padding-block: 2px;
     width: min-content;
 }
 
@@ -9545,8 +10061,6 @@ export default {
 }
 
 .course-table-work-summary--initial {
-    background: rgb(var(--v-theme-on-surface), 0.035);
-    border-color: rgb(var(--v-theme-on-surface), 0.12);
     color: rgb(var(--v-theme-on-surface));
 }
 
@@ -10152,9 +10666,75 @@ export default {
     background: #f2f6fc;
 }
 
-.course-table-row:hover td,
-.course-table-row:hover .course-table-student-cell {
-    background: #edf3fa;
+@media (hover: hover) {
+    .course-table .course-table-row:hover:not(.course-table-row--suppress-hover) > .course-table-student-cell,
+    .course-table .course-table-row--hover > .course-table-student-cell {
+        background: var(--course-table-row-header-hover, #e3edf7) !important;
+    }
+
+    .course-table-row:hover:not(.course-table-row--suppress-hover) > td:not(.course-table-entry-cell--free),
+    .course-table .course-table-row--hover > td:not(.course-table-entry-cell--free) {
+        background: var(--course-table-hover-fill);
+    }
+
+    :where(.course-table-row:hover:not(.course-table-row--suppress-hover), .course-table-row--hover) > :is(td, .course-table-student-cell) {
+        box-shadow: inset 0 1px #b8cde2, inset 0 -1px #b8cde2;
+    }
+
+    .course-table-entry-cell--free-reason::after {
+        background: rgba(233, 242, 251, 0.55);
+        box-shadow: inset 0 1px #b8cde2, inset 0 -1px #b8cde2;
+        content: '';
+        display: var(--course-table-free-band-display, none);
+        height: var(--course-table-free-band-height, 0px);
+        left: 0;
+        pointer-events: none;
+        position: absolute;
+        right: 0;
+        top: var(--course-table-free-band-top, 0px);
+        z-index: 1;
+    }
+
+    .course-table .course-table-column--hovered.course-table-entry-cell--free-reason::after {
+        box-shadow: inset 1px 0 #b8cde2, inset -1px 0 #b8cde2, inset 0 1px #b8cde2, inset 0 -1px #b8cde2;
+    }
+}
+
+@media (hover: hover) {
+    .course-table :deep(.course-table-column--hovered) {
+        --course-table-free-cell-background: color-mix(in srgb, var(--course-table-free-cell-fill) 75%, var(--course-table-hover-fill));
+        --course-table-date-header-surface: var(--course-table-row-header-hover, #245166);
+    }
+
+    .course-table :deep(td.course-table-column--hovered:where(:not(
+        .course-table-entry-cell--free,
+        .course-table-work-cell--free,
+        .course-games-cell--free,
+        .course-table-curriculum-cell--free,
+        .course-table-content-cell--free
+    ))) {
+        background: var(--course-table-hover-fill);
+    }
+
+    .course-table :where(.course-table-column--hovered):where(:not(
+        .course-table-work-cell--selected,
+        .course-table-entry-cell--selected,
+        .course-table-content-cell--selected
+    )) {
+        box-shadow: inset 1px 0 #b8cde2, inset -1px 0 #b8cde2;
+    }
+
+    .course-table :where(.course-table-row:hover:not(.course-table-row--suppress-hover), .course-table-row--hover) > :where(.course-table-column--hovered):where(:not(
+        .course-table-work-cell--selected,
+        .course-table-entry-cell--selected,
+        .course-table-content-cell--selected
+    )) {
+        box-shadow: inset 1px 0 #b8cde2, inset -1px 0 #b8cde2, inset 0 1px #b8cde2, inset 0 -1px #b8cde2;
+    }
+
+    .course-table :deep(.course-games-cell.course-table-column--hovered) {
+        box-shadow: inset 1px 0 #b8cde2, inset -1px 0 #b8cde2;
+    }
 }
 
 .course-table-main-text {
@@ -10235,6 +10815,33 @@ export default {
 .course-table-entries-without-column:disabled {
     cursor: not-allowed;
     opacity: 0.55;
+}
+
+.course-table-entry-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    margin-block-start: 2px;
+    max-width: 100%;
+}
+
+.course-table-entry-summary-item {
+    border-radius: 4px;
+    font-size: 0.68rem;
+    font-weight: 650;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    padding: 1px 4px;
+}
+
+.course-table-entry-summary-item--behaviour {
+    background: #fff3e0;
+    color: #713509;
+}
+
+.course-table-entry-summary-item--other {
+    background: #e0f2fe;
+    color: #075985;
 }
 
 .course-table-student-confirmation-warning {
@@ -10468,7 +11075,7 @@ export default {
     }
 }
 
-.course-table-column--current {
+.course-table :deep(.course-table-column--current) {
     border-left: 2px solid #1d4ed8 !important;
     border-right: 2px solid #1d4ed8 !important;
 }
@@ -10483,24 +11090,46 @@ export default {
     border-bottom: 2px solid #1d4ed8 !important;
 }
 
-.course-table-column--marked-blue {
-    background: #dbeafe !important;
+.course-table:has(.course-table-date-next-label) .course-table-row td.course-table-column--current,
+.course-table:has(.course-table-date-next-label) :deep(.course-games-cell.course-table-column--current) {
+    background: #e2effd;
 }
 
-.course-table-column--marked-green {
-    background: #dcfce7 !important;
+.course-table :deep(.course-table-column--marked-blue) {
+    --course-table-work-column-background: #caddf7;
 }
 
-.course-table-column--marked-orange {
-    background: #ffedd5 !important;
+.course-table :deep(.course-table-column--marked-green) {
+    --course-table-work-column-background: #ccefd2;
 }
 
-.course-table-column--marked-purple {
-    background: #ede9fe !important;
+.course-table :deep(.course-table-column--marked-orange) {
+    --course-table-work-column-background: #f8dfbf;
 }
 
-.course-table-column--marked-red {
-    background: #fee2e2 !important;
+.course-table :deep(.course-table-column--marked-purple) {
+    --course-table-work-column-background: #e1d3f6;
+}
+
+.course-table :deep(.course-table-column--marked-red) {
+    --course-table-work-column-background: #f5d0d5;
+}
+
+.course-table :deep(:is(
+    .course-table-column--marked-blue,
+    .course-table-column--marked-green,
+    .course-table-column--marked-orange,
+    .course-table-column--marked-purple,
+    .course-table-column--marked-red
+):where(:not(
+    .course-table-date-col--free,
+    .course-table-date-col--warning,
+    .course-games-cell--free,
+    .course-table-work-cell--free,
+    .course-table-curriculum-cell--free,
+    .course-table-content-cell--free
+))) {
+    background: var(--course-table-work-column-background) !important;
 }
 
 .course-table-entry-cell-content {
@@ -10782,6 +11411,7 @@ button.course-table-curriculum-file-name:disabled {
 }
 
 .course-table thead th.course-table-date-col--free,
+.course-table :deep(.course-games-cell--free),
 .course-table-row td.course-table-entry-cell--free,
 .course-table-row:nth-child(even) td.course-table-entry-cell--free {
     background: var(--course-table-free-cell-background);
@@ -10811,6 +11441,7 @@ button.course-table-curriculum-file-name:disabled {
     translate: -50% 0;
     white-space: normal;
     writing-mode: vertical-rl;
+    z-index: 2;
 }
 
 .course-table-empty-row td {

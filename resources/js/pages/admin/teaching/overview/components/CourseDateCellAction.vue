@@ -1,12 +1,12 @@
 <template>
     <button type="button" class="course-date-cell-action" aria-haspopup="dialog" :aria-label="label" :title="label">
         <span v-if="empty" class="course-date-cell-action__hint" aria-hidden="true">Öffnen</span>
-        <v-icon v-else class="course-date-cell-action__more" size="16" aria-hidden="true">mdi-dots-horizontal</v-icon>
+        <v-icon v-else-if="!hideMore" class="course-date-cell-action__more" size="16" aria-hidden="true">mdi-dots-horizontal</v-icon>
     </button>
 </template>
 
 <script setup>
-defineProps({ label: { type: String, required: true }, empty: Boolean })
+defineProps({ label: { type: String, required: true }, empty: Boolean, hideMore: Boolean })
 </script>
 
 <style scoped>

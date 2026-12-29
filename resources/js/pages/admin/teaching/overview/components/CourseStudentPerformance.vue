@@ -1,5 +1,126 @@
 <template>
-    <section class="student-performance" :aria-label="`Leistungen von ${student.first_name} ${student.last_name}`">
+    <section class="student-performance" :class="{ 'student-performance--profile-timeline': profileTimeline && !compactAssignments }"
+        :aria-label="`Leistungen von ${student.first_name} ${student.last_name}`">
+        <template v-if="profileTimeline && !compactAssignments">
+            <div v-if="!courseMatchesSchoolyear" class="text-caption" role="status">Kurse für das ausgewählte Schuljahr werden geladen …</div>
+            <div v-else-if="loading" class="text-caption" role="status">Leistungen werden geladen …</div>
+            <div v-else-if="loadFailed" class="text-caption text-error" role="alert">
+                Leistungen konnten nicht vollständig geladen werden.
+            </div>
+            <div v-else-if="performancesReady" class="profile-performance-grid">
+                <div class="profile-performance-list">
+                    <h4 class="profile-performance-heading">Einzelne Leistungen</h4>
+                    <div v-if="!hasYearBounds || summaryData.unassignedCount" class="profile-performance-meta">
+                        <span v-if="!hasYearBounds" class="text-caption text-warning">Schuljahresgrenzen fehlen: keine datierten Summen.</span>
+                        <v-chip v-if="summaryData.unassignedCount" size="x-small" color="warning" variant="outlined">
+                            Ohne Zeitraumzuordnung: {{ summaryData.unassignedCount }} (nicht mitgezählt)
+                        </v-chip>
+                    </div>
+                    <ol v-if="profileTimelineRows.length" class="profile-timeline-list">
+                        <li v-for="row in profileTimelineRows" :key="row.key" class="profile-timeline-row"
+                            :data-testid="`profile-timeline-entry-${row.source}-${row.entryId}`">
+                            <time class="profile-timeline-date" :datetime="row.date">{{ formatDate(row.date) }}</time>
+                            <button v-if="row.canOpen" type="button" class="profile-timeline-title profile-timeline-title--editable"
+                                aria-haspopup="dialog" :aria-label="`${row.title} (${formatDate(row.date)}) bearbeiten`"
+                                @click="openProfileEntry(row.source, row.entryId, $event)">
+                                <strong>{{ row.title }}</strong>
+                                <small>{{ row.subtitle }}</small>
+                            </button>
+                            <div v-else class="profile-timeline-title">
+                                <strong>{{ row.title }}</strong>
+                                <small>{{ row.subtitle }}</small>
+                            </div>
+                            <span v-if="row.value" class="profile-timeline-value"
+                                :class="`profile-timeline-value--${row.tone}`">{{ row.value }}</span>
+                            <details class="profile-timeline-details">
+                                <summary :aria-label="`Details zu ${row.title} vom ${formatDate(row.date)}`">Details</summary>
+                                <div class="profile-timeline-detail-body">
+                                    <div class="performance-detail-item">
+                                        <div class="text-caption text-medium-emphasis">{{ row.category }}</div>
+                                        <div class="d-flex flex-wrap ga-2">
+                                            <strong>{{ formatDate(row.detail.date) }}</strong>
+                                            <span v-if="row.detail.grade">Ergebnis: {{ row.detail.grade }}</span>
+                                            <span v-if="row.detail.status">{{ row.detail.status }}</span>
+                                        </div>
+                                        <div v-if="row.detail.description" class="performance-detail-text">Aufgabe: {{ row.detail.description }}</div>
+                                        <div v-if="row.detail.comment" class="performance-detail-text">Kommentar: {{ row.detail.comment }}</div>
+                                        <div v-if="row.detail.dueDate">Fällig: {{ formatDate(row.detail.dueDate) }} {{ row.detail.dueTime }}</div>
+                                        <div v-if="row.detail.doneDate">Erledigt: {{ formatDate(row.detail.doneDate) }}</div>
+                                        <WorkEvaluationPdf :work="row.detail.work" :student-id="student.user_id || student.id || ''" />
+                                    </div>
+                                </div>
+                            </details>
+                        </li>
+                    </ol>
+                    <p v-else class="text-caption text-medium-emphasis mb-0">
+                        {{ !summaryData.groups.length && !summaryData.unassignedCount && !studentEvaluations.length && !assignedGrades.length && !hasStars && hasYearBounds
+                            ? 'Keine Leistungen im Zeitraum.'
+                            : 'Keine einzelnen Leistungen im Zeitraum.' }}
+                    </p>
+                    <slot name="entry-action" />
+                </div>
+                <aside class="profile-performance-summary" aria-label="Summen und Noten">
+                    <h4 class="profile-performance-heading">Summen und Noten</h4>
+                    <div v-if="gradingPartSummaries.length" class="grading-part-cards profile-grading-part-cards" role="group" aria-label="Benotungsteile"
+                        :style="{ '--grading-part-columns': gradingPartColumns.length, '--grading-mobile-columns': Math.min(gradingPartColumns.length, 2) }">
+                        <div v-for="part in gradingPartSummaries" :key="part.key" class="grading-part-card"
+                            :title="part.hint"
+                            :style="{ ...gradingPartCardPosition(part), '--calculated-grade-color': part.gradeColor,
+                                '--assignment-color': assignmentCardColors[part.id],
+                                '--balance-fill': `${Math.min(Math.abs(part.trace?.balance ?? 0), 4) * 25}%` }"
+                            :class="[{ 'grading-part-card--incomplete': part.incomplete && !part.balanceTone, 'grading-part-card--note': part.id === 'calculated-semester-grade', 'grading-part-card--calculated-note': part.calculatedGrade,
+                                'grading-part-card--points': ['sum_percent', 'overall_points'].includes(part.trace?.method),
+                                'grading-part-card--full-balance': part.balanceTone && Math.abs(part.trace?.balance ?? 0) >= 4 }, part.balanceTone ? `grading-part-card--${part.balanceTone}` : null]">
+                            <span class="grading-part-card-title">{{ part.label }}:</span>
+                            <strong class="grading-part-card-value">{{ part.value }}</strong>
+                            <span v-if="part.detail" class="text-caption">{{ part.detail }}</span>
+                        </div>
+                    </div>
+                    <div v-for="progress in visibleAssignmentsProgress" :key="progress.id" class="assignment-progress">
+                        <div class="assignment-progress-label">
+                            <span>{{ progress.label }}</span>
+                            <span :class="{ 'text-warning': progress.warning }">{{ progress.text }}</span>
+                        </div>
+                        <div class="assignment-progress-track">
+                            <v-progress-linear :model-value="progress.fill" :max="100" :height="6" rounded
+                                color="transparent" bg-color="grey-lighten-2" :bg-opacity="1"
+                                :title="progress.bandLabel"
+                                :aria-label="progress.label" :aria-valuetext="progress.text"
+                                :aria-description="assignmentGradeDescription"
+                                :aria-hidden="progress.percent === null ? true : undefined" />
+                            <div v-if="progress.percent !== null" class="assignment-progress-fill" aria-hidden="true"
+                                :style="{ backgroundImage: percentageProgressGradient, clipPath: `inset(0 ${100 - progress.fill}% 0 0)` }" />
+                            <span v-for="band in assignmentGradeBoundaries" :key="band.grade" class="assignment-grade-boundary"
+                                :style="{ left: `${band.min}%` }" :title="`Ab ${formatResult(band.min)} %: ${band.label}`" aria-hidden="true" />
+                        </div>
+                    </div>
+                    <ul v-if="assignedGrades.length || studentEvaluations.length" class="profile-grade-list">
+                        <li v-for="grade in assignedGrades" :key="grade.label" class="profile-grade-item">
+                            <span>{{ grade.label }}:</span>
+                            <strong>{{ grade.value }}</strong>
+                        </li>
+                        <li v-for="evaluation in studentEvaluations" :key="evaluation.id" class="profile-grade-item">
+                            <button v-if="openEntry && evaluation.id" type="button" class="profile-grade-button"
+                                aria-haspopup="dialog" :data-testid="`profile-evaluation-${evaluation.id}`"
+                                :aria-label="`${evaluation.category_name} (${evaluationSemesterLabel(evaluation)}): ${evaluation.value} bearbeiten`"
+                                @click="openProfileEntry('evaluation', evaluation.id, $event)">
+                                <span>{{ evaluation.category_name }} · {{ evaluationSemesterLabel(evaluation) }}:</span>
+                                <strong>{{ evaluation.value }}</strong>
+                            </button>
+                            <div v-else class="profile-grade-static">
+                                <span>{{ evaluation.category_name }} · {{ evaluationSemesterLabel(evaluation) }}:</span>
+                                <strong>{{ evaluation.value }}</strong>
+                            </div>
+                        </li>
+                    </ul>
+                    <p v-if="!gradingPartSummaries.length && !visibleAssignmentsProgress.length && !assignedGrades.length && !studentEvaluations.length"
+                        class="text-caption text-medium-emphasis mt-2 mb-0">
+                        Keine Summen oder Noten im Zeitraum.
+                    </p>
+                </aside>
+            </div>
+        </template>
+        <template v-else>
         <template v-if="showPerformances && !compactAssignments">
             <div v-if="!courseMatchesSchoolyear" class="text-caption" role="status">Kurse für das ausgewählte Schuljahr werden geladen …</div>
             <div v-else-if="loading" class="text-caption" role="status">Leistungen werden geladen …</div>
@@ -112,6 +233,7 @@
                         :style="{ left: `${band.min}%` }" :title="`Ab ${formatResult(band.min)} %: ${band.label}`" aria-hidden="true" />
             </div>
         </div>
+        </template>
     </section>
 </template>
 
@@ -146,6 +268,7 @@ const props = defineProps({
     hideEarlyWarnings: { type: Boolean, default: false },
     openEntry: { type: Function, default: null },
     compactAssignments: { type: Boolean, default: false },
+    profileTimeline: { type: Boolean, default: false },
 })
 
 function sameId(left, right) {
@@ -508,6 +631,37 @@ const performanceRows = computed(() => [
     summaryData.value.groups.filter((group) => group.category === 'Verhalten'),
     summaryData.value.groups.filter((group) => !['Benotung', 'Verhalten'].includes(group.category)),
 ])
+
+const profileTimelineRows = computed(() => {
+    if (!props.profileTimeline) return []
+
+    return summaryData.value.groups.flatMap((group) => group.summaries.flatMap((summary) =>
+        summary.details.map((detail, index) => ({
+            key: `${summary.key}-${index}`,
+            entryId: summary.entryId,
+            source: summary.source,
+            category: group.category,
+            title: detail.title || summary.label,
+            subtitle: detail.title ? `${summary.label} · ${group.category}` : group.category,
+            value: summary.values,
+            tone: summary.values === 'Offen' && group.category !== 'Erinnerungen'
+                ? 'error'
+                : group.category === 'Benotung' ? 'primary' : 'warning',
+            date: detail.date,
+            canOpen: Boolean(props.openEntry && summary.entryId),
+            detail,
+        })),
+    )).sort((left, right) => String(right.date || '').localeCompare(String(left.date || '')))
+})
+
+function openProfileEntry(source, id, event) {
+    if (!props.openEntry || !id) return
+    props.openEntry(props.student, { source, id }, event)
+}
+
+function evaluationSemesterLabel(evaluation) {
+    return Number(evaluation.semester) === 3 ? 'Gesamtjahr' : `Sem ${evaluation.semester}`
+}
 </script>
 
 <style scoped>
@@ -748,5 +902,318 @@ const performanceRows = computed(() => [
 
 .performance-detail-text {
     white-space: pre-wrap;
+}
+
+.student-performance--profile-timeline {
+    display: block;
+    width: 100%;
+    min-width: 0;
+}
+
+.profile-performance-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.profile-performance-list,
+.profile-performance-summary {
+    min-width: 0;
+}
+
+.profile-performance-heading {
+    margin: 0 0 10px;
+    font-size: 0.95rem;
+    font-weight: 650;
+    line-height: 1.35;
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.profile-performance-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.profile-timeline-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+}
+
+.profile-timeline-row {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 8px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.profile-timeline-date {
+    grid-column: 1;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    color: rgba(var(--v-theme-on-surface), 0.72);
+    white-space: nowrap;
+}
+
+.profile-timeline-title {
+    grid-column: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    padding: 6px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.profile-timeline-title strong {
+    font-size: 0.875rem;
+    line-height: 1.35;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.profile-timeline-title small {
+    font-size: 0.75rem;
+    line-height: 1.3;
+    color: rgba(var(--v-theme-on-surface), 0.7);
+    overflow-wrap: anywhere;
+}
+
+.profile-timeline-title--editable {
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.profile-timeline-title--editable:hover {
+    background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.profile-timeline-title--editable:focus-visible,
+.profile-grade-button:focus-visible,
+.profile-timeline-details summary:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.profile-timeline-value {
+    grid-column: 3;
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    overflow-wrap: anywhere;
+    max-width: 9rem;
+}
+
+.profile-timeline-value--primary {
+    color: rgb(var(--v-theme-primary));
+}
+
+.profile-timeline-value--error {
+    color: rgb(var(--v-theme-error));
+}
+
+.profile-timeline-value--warning {
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.profile-timeline-details {
+    grid-column: 4;
+    position: relative;
+}
+
+.profile-timeline-details summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 0.75rem;
+    color: rgb(var(--v-theme-primary));
+}
+
+.profile-timeline-details summary::-webkit-details-marker {
+    display: none;
+}
+
+.profile-timeline-details summary:hover {
+    background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.profile-timeline-detail-body {
+    position: absolute;
+    top: calc(100% + 2px);
+    right: 0;
+    z-index: 6;
+    width: min(400px, calc(100vw - 48px));
+    max-height: min(360px, 50vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 14px;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.2);
+    border-radius: 10px;
+    background: rgb(var(--v-theme-surface));
+    color: rgb(var(--v-theme-on-surface));
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.profile-grading-part-cards.grading-part-cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+    gap: 10px;
+    order: initial;
+    max-width: none;
+    margin-left: 0;
+}
+
+.profile-grading-part-cards .grading-part-card {
+    grid-column: auto;
+    grid-row: auto;
+    min-height: 104px;
+    padding: 12px 14px;
+    gap: 6px;
+}
+
+.profile-grading-part-cards .grading-part-card-title {
+    font-size: 0.8125rem;
+}
+
+.profile-grading-part-cards .grading-part-card-value {
+    font-size: 1.25rem;
+}
+
+.profile-grading-part-cards .grading-part-card--calculated-note .grading-part-card-value {
+    font-size: 2rem;
+}
+
+.profile-performance-summary .assignment-progress {
+    margin-top: 12px;
+}
+
+.profile-grade-list {
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.profile-grade-item + .profile-grade-item {
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.profile-grade-item > div,
+.profile-grade-button {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 10px;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 4px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.profile-grade-button {
+    min-height: 44px;
+    cursor: pointer;
+    border-radius: 6px;
+}
+
+.profile-grade-button:hover {
+    background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.profile-grade-item strong {
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 700px) {
+    .profile-performance-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+    }
+
+    .profile-performance-list {
+        order: 1;
+    }
+
+    .profile-performance-summary {
+        order: 2;
+    }
+
+    .profile-timeline-row {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        row-gap: 2px;
+        padding-block: 8px;
+    }
+
+    .profile-timeline-date {
+        grid-row: 1;
+        grid-column: 1 / -1;
+    }
+
+    .profile-timeline-title {
+        grid-row: 2;
+        grid-column: 1;
+        padding-inline-start: 0;
+    }
+
+    .profile-timeline-value {
+        grid-row: 2;
+        grid-column: 2;
+    }
+
+    .profile-timeline-details {
+        grid-row: 2;
+        grid-column: 3;
+    }
+
+    .profile-timeline-details[open] {
+        grid-row: 3;
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+    }
+
+    .profile-timeline-details[open] summary {
+        align-self: flex-end;
+    }
+
+    .profile-timeline-detail-body {
+        position: static;
+        width: 100%;
+        max-height: none;
+        margin-top: 4px;
+        box-shadow: none;
+        background: rgba(var(--v-theme-on-surface), 0.03);
+    }
 }
 </style>

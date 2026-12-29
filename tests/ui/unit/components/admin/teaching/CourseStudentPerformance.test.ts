@@ -863,3 +863,181 @@ describe('Compact course student performance', () => {
         expect(wrapper.findAll('v-chip').map((item) => item.text())).toEqual(['MA: 2', 'MA: 0'])
     })
 })
+
+describe('Profile performance timeline', () => {
+    function mountTimeline(props, options = {}) {
+        return mountPerformance({
+            attachTo: document.body,
+            ...options,
+            props: { student, course, schoolyear, ...props },
+        })
+    }
+
+    function workWithPdf() {
+        return {
+            id: 8, teaching_course_id: course.id, title: 'E-Mails', description: 'Netzwerke dokumentieren',
+            groups: [{ student_ids: [12], comments: [{ student_id: 12, comment: 'Persönliche Rückmeldung' }] }],
+            status: { evaluation_pdfs: [
+                { student_id: null, name: 'Gesamt.pdf', sha256: 'a'.repeat(64), origin: 'evaluation_import' },
+                { student_id: student.user_id, name: 'personal.pdf', sha256: 'b'.repeat(64), origin: 'evaluation_import' },
+                { student_id: 99, name: 'foreign.pdf', sha256: 'c'.repeat(64), origin: 'evaluation_import' },
+            ] },
+        }
+    }
+
+    it('places dated rows newest first on the left and cards, grades, evaluations and progress on the right', async () => {
+        const openEntry = vi.fn()
+        const wrapper = mountTimeline({
+            profileTimeline: true, openEntry, activeSemester: 1, semesterTwoStartDate: '2026-02-09',
+            student: { ...student, sem_1_grade: '2' },
+            schema: { works: [{ short_name: 'MA', name: 'Mitarbeit' }] },
+            entries: [
+                entry({ id: 21, grade: '+', date: '2026-02-03', description: 'Erster Kommentar' }),
+                entry({ id: 22, grade: '+', date: '2026-02-03', description: 'Zweiter Kommentar' }),
+                entry({ id: 30, type: 'PÜ', grade: '2', source: 'course_work', teaching_course_work_id: 8, date: '2026-02-01' }),
+            ],
+            works: [{ ...workWithPdf(), finish_until_date: '2026-02-07' }],
+            behaviourEntries: [entry({ id: 21, kind: 'notification', type: 'E', date: '2026-02-05' })],
+            evaluations: [{ id: 31, teaching_course_id: 18, user_id: 12, semester: 1, category_name: 'Teamarbeit', value: 'Gut' }],
+            gradingReport: { course_id: 18, schoolyear_id: 3, semester_count: 2, students: [{ user_id: 12,
+                semesters: [{ semester: 1, parts: [{ id: 7, name: 'Leistungsfeststellungen', status: 'complete',
+                    trace: { method: 'sum_percent', sum: 40, maximum: 50 } }] }] }] },
+        })
+
+        const grid = wrapper.get('.profile-performance-grid')
+        expect(grid.element.children[0].classList.contains('profile-performance-list')).toBe(true)
+        expect(grid.element.children[1].classList.contains('profile-performance-summary')).toBe(true)
+        const list = wrapper.get('.profile-performance-list')
+        const summary = wrapper.get('aside[aria-label="Summen und Noten"]')
+        expect(list.get('h4').text()).toBe('Einzelne Leistungen')
+        expect(summary.get('h4').text()).toBe('Summen und Noten')
+
+        const dates = list.findAll('.profile-timeline-date').map((item) => item.text())
+        expect(dates).toEqual(['07.02.2026', '05.02.2026', '03.02.2026', '03.02.2026'])
+        expect(list.get('[data-testid="profile-timeline-entry-assessment-30"]').text()).toContain('E-Mails')
+        expect(list.text()).not.toContain('Teamarbeit')
+        expect(summary.text()).toContain('Teamarbeit')
+        expect(summary.text()).toContain('Note Sem 1:')
+        expect(summary.text()).toContain('40,00 / 50,00')
+        expect(summary.findAll('.grading-part-card')).toHaveLength(1)
+        expect(summary.findAll('.assignment-progress')).toHaveLength(1)
+        expect(wrapper.findAll('.assignment-progress')).toHaveLength(1)
+        expect(list.get('[data-testid="profile-timeline-entry-assessment-30"] .profile-timeline-title').text()).not.toContain('Persönliche Rückmeldung')
+
+        const repeated = [
+            wrapper.get('[data-testid="profile-timeline-entry-assessment-22"] button.profile-timeline-title'),
+            wrapper.get('[data-testid="profile-timeline-entry-assessment-21"] button.profile-timeline-title'),
+            wrapper.get('[data-testid="profile-timeline-entry-behaviour-21"] button.profile-timeline-title'),
+            summary.get('[data-testid="profile-evaluation-31"]'),
+        ]
+        for (const button of repeated) {
+            expect(button.element.tagName).toBe('BUTTON')
+            expect(button.attributes('type')).toBe('button')
+            ;(button.element as HTMLElement).focus()
+            expect(document.activeElement).toBe(button.element)
+            await button.trigger('click')
+        }
+        expect(openEntry.mock.calls.map(([owner, target]) => [owner.user_id, target])).toEqual([
+            [12, { source: 'assessment', id: 22 }],
+            [12, { source: 'assessment', id: 21 }],
+            [12, { source: 'behaviour', id: 21 }],
+            [12, { source: 'evaluation', id: 31 }],
+        ])
+        expect(wrapper.get('[data-testid="profile-timeline-entry-assessment-22"]').text()).not.toContain('Erster Kommentar')
+        expect(wrapper.get('[data-testid="profile-timeline-entry-behaviour-21"]').text()).toContain('Offen')
+    })
+
+    it('keeps comments and the exact personal evaluation PDF reachable via native details without hover or nested buttons', async () => {
+        const wrapper = mountTimeline({
+            profileTimeline: true,
+            entries: [entry({ id: 51, source: 'course_work', teaching_course_work_id: 8, grade: '1' })],
+            works: [workWithPdf()],
+        })
+        const row = wrapper.get('[data-testid="profile-timeline-entry-assessment-51"]')
+        const details = row.get('details.profile-timeline-details')
+        const summaryToggle = details.get('summary')
+        expect(summaryToggle.find('button').exists()).toBe(false)
+        expect(row.find('summary button').exists()).toBe(false)
+        expect(details.attributes('open')).toBeUndefined()
+        expect(row.get('.profile-timeline-title').text()).not.toContain('Persönliche Rückmeldung')
+        expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+        ;(details.element as HTMLDetailsElement).open = true
+        await nextTick()
+        const body = details.get('.profile-timeline-detail-body')
+        expect(body.text()).toContain('Persönliche Rückmeldung')
+        const links = body.element.querySelectorAll('[href]')
+        expect(links).toHaveLength(1)
+        expect(links[0].textContent).toContain('Auswertung (PDF)')
+        expect(links[0].getAttribute('href')).toBe(`/api/admin/teaching/course_works/8/evaluations/${'b'.repeat(64)}?inline=1`)
+        expect(details.get('.performance-detail-item').text()).not.toContain('foreign.pdf')
+    })
+
+    it('is read-only in attendance mode without openEntry while keeping details and PDF links accessible', async () => {
+        const wrapper = mountTimeline({
+            profileTimeline: true, openEntry: null,
+            student: { ...student, sem_grade: 2 },
+            entries: [entry({ id: 51, source: 'course_work', teaching_course_work_id: 8 })],
+            works: [workWithPdf()],
+            evaluations: [{ id: 31, teaching_course_id: 18, user_id: 12, semester: 3, category_name: 'Teamarbeit', value: 'Gut' }],
+        })
+        expect(wrapper.find('button[aria-haspopup="dialog"]').exists()).toBe(false)
+        expect(wrapper.find('.profile-timeline-title--editable').exists()).toBe(false)
+        expect(wrapper.get('aside[aria-label="Summen und Noten"]').text()).toContain('Teamarbeit')
+
+        const details = wrapper.get('details.profile-timeline-details')
+        ;(details.element as HTMLDetailsElement).open = true
+        await nextTick()
+        expect(details.get('.profile-timeline-detail-body').text()).toContain('Persönliche Rückmeldung')
+        expect(details.find('[href]').exists()).toBe(true)
+    })
+
+    it('preserves visibility and year/semester filters, hides early warnings and reports missing bounds or sums honestly', async () => {
+        const wrapper = mountTimeline({
+            profileTimeline: true, activeSemester: 1, semesterTwoStartDate: '2026-02-09', hideEarlyWarnings: true,
+            usesEntryAreas: true,
+            course: { ...course, teaching_entry_area: { entry_definitions: [
+                { short_name: 'PÜ', name: 'Praktische Übung', category: 'Benotung' },
+                { short_name: 'FW', name: 'Frühwarnung', category: 'Weitere', has_properties: false },
+            ] } },
+            entries: [
+                entry({ id: 1, type: 'PÜ', grade: '1', date: '2026-02-02' }),
+                entry({ id: 2, type: 'FW', date: '2026-02-04' }),
+                entry({ id: 3, type: 'PÜ', grade: '5', date: null }),
+                entry({ id: 4, type: 'PÜ', grade: '5', date: '2026-02-09' }),
+                entry({ id: 5, type: 'PÜ', grade: '1', source: 'course_work', teaching_course_work_id: 99, date: '2026-02-05' }),
+            ],
+            works: [{ id: 99, teaching_course_id: 18, title: 'Ausgeblendete Arbeit' }],
+            worksVisible: false,
+        })
+        const list = wrapper.get('.profile-performance-list')
+        expect(list.text()).toContain('PÜ')
+        expect(list.text()).not.toContain('Frühwarnung')
+        expect(list.text()).not.toContain('Ausgeblendete Arbeit')
+        expect(list.text()).not.toContain('5')
+        expect(list.text()).toContain('Ohne Zeitraumzuordnung: 1 (nicht mitgezählt)')
+        expect(wrapper.find('.grading-part-card').exists()).toBe(false)
+        expect(wrapper.get('aside[aria-label="Summen und Noten"]').text()).toContain('Keine Summen oder Noten im Zeitraum.')
+
+        await wrapper.setProps({ schoolyear: { id: 3 } })
+        expect(wrapper.text()).toContain('Schuljahresgrenzen fehlen: keine datierten Summen.')
+
+        await wrapper.setProps({ schoolyear, entries: [], worksVisible: true })
+        expect(list.text()).toContain('Keine Leistungen im Zeitraum.')
+
+        await wrapper.setProps({ loading: true })
+        expect(wrapper.get('[role="status"]').text()).toContain('Leistungen werden geladen')
+        expect(wrapper.find('.profile-performance-grid').exists()).toBe(false)
+        await wrapper.setProps({ loading: false, loadFailed: true })
+        expect(wrapper.get('[role="alert"]').text()).toContain('nicht vollständig')
+        expect(wrapper.find('.profile-performance-grid').exists()).toBe(false)
+        await wrapper.setProps({ loadFailed: false, schoolyear: { id: 99, from: '2026-09-01', until: '2027-08-31' } })
+        expect(wrapper.get('[role="status"]').text()).toContain('ausgewählte Schuljahr')
+    })
+
+    it('keeps the legacy chip layout when the opt-in profile timeline is not set', () => {
+        const wrapper = mountTimeline({ entries: [entry({ id: 1, grade: '+' })] })
+        expect(wrapper.find('.profile-performance-grid').exists()).toBe(false)
+        expect(wrapper.findAll('v-chip').some((item) => item.text() === 'MA: +')).toBe(true)
+    })
+})

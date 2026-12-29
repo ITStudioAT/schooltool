@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick, reactive } from 'vue'
 import { createVuetify } from 'vuetify'
 import { VBtn } from 'vuetify/components/VBtn'
 import { VChip } from 'vuetify/components/VChip'
 import { VTooltip } from 'vuetify/components/VTooltip'
 import axios from 'axios'
 import CourseStudentNotes from '@/pages/admin/teaching/overview/components/CourseStudentNotes.vue'
+import CourseTable from '@/pages/admin/teaching/overview/components/CourseTable.vue'
 import CourseStudentIndicators from '@/pages/admin/teaching/overview/components/CourseStudentIndicators.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
+import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
 
@@ -381,6 +384,412 @@ describe('Course student quick notes', () => {
         await flushPromises()
         expect(vm.canSave).toBe(true)
         wrapper.unmount()
+    })
+})
+
+describe('Course student profile dialog (Register mode)', () => {
+    beforeEach(() => {
+        setActivePinia(createPinia())
+        vi.clearAllMocks()
+        vi.spyOn(useCourseBehaviourEntryStore(), 'indexByCourse').mockResolvedValue(true)
+        vi.mocked(axios.get).mockResolvedValue({ data: { data: { course_id: 18, logins: [{ course_student_id: 71, login_at: '12.11.2026  08:15' }] } } })
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    function setupProfile(options: { student?: Record<string, unknown>, course?: Record<string, unknown>, attendanceVisible?: boolean, props?: Record<string, unknown> } = {}) {
+        const student = {
+            id: 12, course_student_id: 71, user_id: 12, last_name: 'Test', first_name: 'Anna',
+            schoolclass: '6B', email: 'anna@example.test', birth_date: '2014-05-12', age: 12,
+            sem_1_grade: '2', sem_2_grade: '1', comment: '<p>Bisher</p>', stars: [],
+            ...options.student,
+        }
+        const course = {
+            id: 18, title: 'Informatik', schoolyear_id: 3, students_info: [student],
+            teaching_show_student_age: true, teaching_show_student_last_login: true,
+            teacher_teaching_notifications: [],
+            ...options.course,
+        }
+        useAdminStore().config = {
+            user: { id: 99, teaching_show_attendance: options.attendanceVisible !== false },
+            selected_schoolyear: { id: 3, from: '2026-09-01', until: '2027-08-31', sem_2_start: '2027-02-01' },
+        } as never
+        const store = useCourseStore()
+        store.selected_course = course as never
+        store.courses = [course] as never
+        const wrapper = mount(CourseStudentNotes, {
+            props: { course: store.selected_course, profileMode: true, canOpenPerformanceEntries: true, ...options.props },
+            global: { stubs: { ItsRichTextEditor: true, CourseStudentFiles: true, 'v-textarea': true, 'v-text-field': true, 'v-checkbox': true } },
+        })
+        return { wrapper, vm: wrapper.vm as any, student, course, store }
+    }
+
+    it('opens the name overview with identity, email copy, status chip, main navigation and no save outside editors', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { clipboard: { writeText } })
+        vi.mocked(axios.get).mockResolvedValue({
+            data: { data: { course_id: 18, logins: [
+                { course_student_id: 99, login_at: '01.11.2026  07:00' },
+                { course_student_id: 71, login_at: '12.11.2026  08:15' },
+            ] } },
+        })
+        const trigger = document.createElement('button')
+        document.body.appendChild(trigger)
+        const { wrapper, vm, student } = setupProfile({
+            props: { studentPresencePercentage: () => 92 },
+        })
+        try {
+            vm.open(student, 'overview', trigger)
+            await flushPromises()
+
+            expect(wrapper.get('.student-notes-name').text()).toBe('Test, Anna')
+            expect(wrapper.get('.student-notes-subtitle').text()).toBe('6B · Informatik')
+            expect(wrapper.get('[data-testid="student-status-chip-active"]').text()).toBe('Aktiv')
+            await wrapper.get('[data-testid="student-notes-email"]').trigger('click')
+            await flushPromises()
+            expect(writeText).toHaveBeenCalledWith('anna@example.test')
+
+            expect(wrapper.get('[data-testid="student-profile-tab-overview"]').attributes('aria-pressed')).toBe('true')
+            expect(wrapper.get('[data-testid="student-profile-tab-performance"]').attributes('aria-pressed')).toBe('false')
+            const navigation = wrapper.get('nav[aria-label="Schülerdetails"]')
+            expect(navigation.text()).not.toContain('Notizen')
+            for (const section of ['comment', 'reminder', 'star', 'special']) {
+                expect(navigation.get(`[data-testid="student-notes-section-${section}"]`).attributes('aria-pressed')).toBe('false')
+            }
+            expect(wrapper.text()).toContain('Kontakt und Konto')
+            expect(wrapper.text()).toContain('Anwesenheit und Noten')
+            expect(wrapper.get('[data-testid="student-profile-birth"]').text()).toContain('12.05.2014 · 12 Jahre')
+            expect(wrapper.get('[data-testid="student-profile-attendance"]').text()).toContain('92 %')
+            expect(wrapper.get('[data-testid="student-profile-last-login"]').text()).toContain('12.11.2026, 08:15')
+            expect(wrapper.get('[data-testid="student-profile-last-login"]').text()).not.toContain('01.11.2026')
+            expect(vi.mocked(axios.get).mock.calls[0][0]).toBe('/api/admin/teaching/courses/18/student-login-dates?course_student_id=71')
+            expect(wrapper.findAll('v-btn').some(button => button.text() === 'Speichern')).toBe(false)
+            expect(vi.mocked(axios.get).mock.calls.every(([url]) => !String(url).includes('special-information'))).toBe(true)
+
+            await wrapper.get('[data-testid="student-profile-tab-performance"]').trigger('click')
+            await flushPromises()
+            expect(wrapper.get('[data-testid="student-profile-tab-performance"]').attributes('aria-pressed')).toBe('true')
+            const performance = wrapper.getComponent({ name: 'CourseStudentPerformance' })
+            expect(performance.props('hideEarlyWarnings')).toBe(true)
+            expect(performance.props('student')).toMatchObject({ id: 12 })
+            expect(wrapper.findAll('v-btn').some(button => button.text() === 'Speichern')).toBe(false)
+            expect(vi.mocked(axios.get).mock.calls.filter(([url]) => String(url).includes('student-login-dates'))).toHaveLength(1)
+
+            await navigation.get('[data-testid="student-notes-section-comment"]').trigger('click')
+            await flushPromises()
+            expect(navigation.get('[data-testid="student-notes-section-comment"]').attributes('aria-pressed')).toBe('true')
+            expect(wrapper.findAll('v-btn').some(button => button.text() === 'Speichern')).toBe(true)
+            expect(axios.get.mock.calls.every(([url]) => !String(url).includes('special-information'))).toBe(true)
+
+            await navigation.get('[data-testid="student-notes-section-special"]').trigger('click')
+            await flushPromises()
+            expect(axios.get.mock.calls.some(([url]) => String(url).includes('/students/71/special-information'))).toBe(true)
+        } finally {
+            wrapper.unmount()
+            trigger.remove()
+        }
+    })
+
+    it('keeps classic open behavior and hidden profile navigation without the profileMode prop', async () => {
+        const { wrapper, vm, student } = setupNotes()
+        vm.open(student)
+        await flushPromises()
+        expect(wrapper.find('[data-testid="student-profile-tab-overview"]').exists()).toBe(false)
+        expect(vm.section).toBe('comment')
+        expect(wrapper.findAll('v-btn').some(button => button.text() === 'Speichern')).toBe(true)
+        wrapper.unmount()
+    })
+
+    it('hides birth, last login and attendance without their flags and requests no login dates', async () => {
+        const { wrapper, vm, student } = setupProfile({
+            student: { birth_date: '2014-05-12', age: 12 },
+            course: { teaching_show_student_age: false, teaching_show_student_last_login: false },
+            attendanceVisible: false,
+        })
+        vm.open(student, 'overview')
+        await flushPromises()
+        expect(wrapper.find('[data-testid="student-profile-birth"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="student-profile-last-login"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="student-profile-attendance"]').exists()).toBe(false)
+        expect(axios.get).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
+    it('ignores stale last login responses when switching students', async () => {
+        let resolveFirst: (value: unknown) => void = () => {}
+        vi.mocked(axios.get)
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }) as never)
+            .mockResolvedValueOnce({ data: { data: { course_id: 18, logins: [{ course_student_id: 72, login_at: '13.11.2026  09:30' }] } } } as never)
+        const { wrapper, vm, student, course } = setupProfile()
+        const second = { ...student, id: 99, course_student_id: 72, first_name: 'Ben' }
+        course.students_info.push(second as never)
+        vm.open(student, 'overview')
+        await wrapper.vm.$nextTick()
+        vm.open(second, 'overview')
+        await flushPromises()
+        resolveFirst({ data: { data: { course_id: 18, logins: [{ course_student_id: 71, login_at: '01.10.2026  10:00' }] } } })
+        await flushPromises()
+        const text = wrapper.get('[data-testid="student-profile-last-login"]').text()
+        expect(text).toContain('13.11.2026, 09:30')
+        expect(text).not.toContain('01.10.2026')
+        wrapper.unmount()
+    })
+
+    it('shows inactive, canceled and imported states without leaking or failing on missing values', async () => {
+        const inactive = setupProfile({ student: { is_active: false } })
+        inactive.vm.open(inactive.student, 'overview')
+        await flushPromises()
+        expect(inactive.wrapper.get('[data-testid="student-status-chip-inactive"]').text()).toBe('Konto inaktiv')
+        expect(inactive.wrapper.text()).toContain('Konto inaktiv')
+        inactive.wrapper.unmount()
+
+        const canceled = setupProfile({ student: { canceled_at: '2026-11-02T10:00:00' } })
+        canceled.vm.open(canceled.student, 'overview')
+        await flushPromises()
+        expect(canceled.wrapper.get('[data-testid="student-status-chip-canceled"]').text()).toBe('Storniert')
+        expect(canceled.wrapper.text()).toContain('Storniert seit 02.11.2026')
+        canceled.wrapper.unmount()
+
+        vi.mocked(axios.get).mockClear()
+        const imported = setupProfile({
+            student: { id: 'import:45', user_id: null, import116_id: 45, course_student_id: null, birth_date: null, sem_1_grade: '', sem_2_grade: '' },
+        })
+        imported.vm.open(imported.student, 'overview')
+        await flushPromises()
+        expect(imported.wrapper.get('[data-testid="student-status-chip-no-account"]').text()).toContain('Importiert')
+        expect(imported.wrapper.get('[data-testid="student-profile-birth"]').text()).toContain('Keine Angabe')
+        expect(imported.wrapper.get('[data-testid="student-profile-last-login"]').text()).toContain('Keine Kurszugehörigkeit')
+        expect(imported.wrapper.text()).toContain('Keine Noten eingetragen.')
+        expect(axios.get).not.toHaveBeenCalled()
+        imported.wrapper.unmount()
+    })
+
+    it('renders early warnings only once, restricts entry editing in attendance mode and emits scoped entry requests', async () => {
+        const warningEntry = { id: 501, type: 'FW', user_id: 12, teaching_course_id: 18, date: '2026-10-01' }
+        const profilePerformance = {
+            entries: [warningEntry], behaviourEntries: [], works: [], evaluations: [], gradingReport: null,
+            loading: false, loadFailed: false,
+        }
+        const editable = setupProfile({ props: { profilePerformance } })
+        editable.vm.open(editable.student, 'overview')
+        await flushPromises()
+        expect(editable.wrapper.findAll('.student-early-warning')).toHaveLength(1)
+        expect(editable.wrapper.getComponent({ name: 'CourseStudentEarlyWarnings' }).props('editable')).toBe(true)
+        await editable.wrapper.get('button.student-early-warning-title').trigger('click')
+        expect(editable.wrapper.emitted('open-performance-entry')?.[0]).toEqual([
+            expect.objectContaining({ id: 12 }),
+            { source: 'assessment', id: 501 },
+            editable.vm.openTrigger,
+        ])
+        await editable.vm.selectMainTab('performance')
+        expect(editable.wrapper.find('.student-early-warnings').exists()).toBe(false)
+        expect(editable.wrapper.getComponent({ name: 'CourseStudentPerformance' }).props('hideEarlyWarnings')).toBe(true)
+        editable.wrapper.unmount()
+
+        const attendanceMode = setupProfile({ props: { profilePerformance, canOpenPerformanceEntries: false } })
+        attendanceMode.vm.open(attendanceMode.student, 'overview')
+        await flushPromises()
+        expect(attendanceMode.wrapper.getComponent({ name: 'CourseStudentEarlyWarnings' }).props('editable')).toBe(false)
+        expect(attendanceMode.wrapper.find('button.student-early-warning-title').exists()).toBe(false)
+        await attendanceMode.vm.selectMainTab('performance')
+        expect(attendanceMode.wrapper.getComponent({ name: 'CourseStudentPerformance' }).props('openEntry')).toBeNull()
+        attendanceMode.wrapper.unmount()
+    })
+
+    it('emits undated entry creation with the original trigger and restores focus on close', async () => {
+        const trigger = document.createElement('button')
+        document.body.appendChild(trigger)
+        const { wrapper, vm, student, store } = setupProfile({ props: { allowUndatedEntry: true } })
+        const save = vi.spyOn(store, 'updateStudentMetadata').mockResolvedValue(true)
+        try {
+            vm.open(student, 'overview', trigger)
+            await flushPromises()
+            const newEntryButton = wrapper.findAll('v-btn').find(button => button.text() === 'Neuer Eintrag')
+            expect(newEntryButton).toBeDefined()
+            await newEntryButton!.trigger('click')
+            await flushPromises()
+            expect(wrapper.emitted('create-undated-entry')?.[0]).toEqual([
+                expect.objectContaining({ id: 12, course_student_id: 71 }),
+                trigger,
+            ])
+            expect(vm.isOpen).toBe(false)
+            expect(save).not.toHaveBeenCalled()
+
+            const secondTrigger = document.createElement('button')
+            document.body.appendChild(secondTrigger)
+            try {
+                vm.open(student, 'overview', secondTrigger)
+                await flushPromises()
+                vm.close()
+                vm.restoreFocus()
+                expect(document.activeElement).toBe(secondTrigger)
+            } finally {
+                secondTrigger.remove()
+            }
+        } finally {
+            wrapper.unmount()
+            trigger.remove()
+        }
+    })
+})
+
+describe('CourseTable student profile performance handoff', () => {
+    const methods = (CourseTable as any).methods
+    const computed = (CourseTable as any).computed
+
+    beforeEach(() => {
+        setActivePinia(createPinia())
+        vi.clearAllMocks()
+    })
+
+    function makeTableContext(course: Record<string, unknown>) {
+        const context = reactive<Record<string, any>>({
+            selected_course: course,
+            entryStore: { courseEntries: [] },
+            behaviourEntryStore: { courseEntries: [] },
+            courseWorks: [],
+            courseTableDataLoading: false,
+            courseTableDataErrorId: null,
+            config: { selected_schoolyear: { id: 3 } },
+            worksVisible: true,
+            uses_entry_areas_for_grading_schema: false,
+            tableView: 'entries',
+            entryTransfer: null,
+            entrySaving: false,
+            profileEvaluations: [],
+            profileEvaluationsCourseId: null,
+            profileGradingReport: null,
+            profileGradingReportKey: null,
+            profileGradingReportInputs: null,
+            profilePerformanceLoading: false,
+            profilePerformanceLoadFailed: false,
+            profilePerformanceJob: null,
+            profilePerformanceRequestId: 0,
+            assignmentGradingReport: null,
+            loadCourseTableData: vi.fn().mockResolvedValue(true),
+            $refs: { studentNotes: { open: vi.fn(), closeForEntryDialog: vi.fn() } },
+            $nextTick: nextTick,
+            $el: { querySelectorAll: vi.fn(() => []) },
+            isStudentCanceled: methods.isStudentCanceled,
+            registeredStudentUserId: methods.registeredStudentUserId,
+            openEntryDialog: vi.fn(),
+            openStandaloneCellEntry: vi.fn(),
+        })
+        context.hasCurrentProfileGradingReport = () => methods.hasCurrentProfileGradingReport.call(context)
+        context.ensureStudentProfilePerformance = () => methods.ensureStudentProfilePerformance.call(context)
+        context.findStudentProfilePerformanceEntry = (student: unknown, ref: unknown) =>
+            methods.findStudentProfilePerformanceEntry.call(context, student, ref)
+        context.studentProfileFocusTrigger = (studentId: unknown) =>
+            methods.studentProfileFocusTrigger.call(context, studentId)
+        context.openStudentProfilePerformanceEntry = (student: unknown, ref: unknown) =>
+            methods.openStudentProfilePerformanceEntry.call(context, student, ref)
+        Object.defineProperty(context, 'studentProfilePerformance', {
+            get: () => computed.studentProfilePerformance.call(context),
+        })
+        return context
+    }
+
+    it('scopes in-flight deduplication by course and keeps local category snapshots isolated on A to B races', async () => {
+        const courseA = { id: 18, students_info: [] }
+        const courseB = { id: 19, students_info: [] }
+        const ctx = makeTableContext(courseA)
+        let resolveA: (value: unknown) => void = () => {}
+        let resolveB: (value: unknown) => void = () => {}
+        vi.mocked(axios.get).mockImplementation((url) => {
+            if (String(url).includes('course_id=18')) {
+                return new Promise((resolve) => { resolveA = resolve }) as never
+            }
+            return new Promise((resolve) => { resolveB = resolve }) as never
+        })
+
+        const categoryStore = useCourseStudentCategoryEvaluationStore()
+        categoryStore.evaluations = [{ id: 'global-other-course' }] as never
+
+        const promiseA = ctx.ensureStudentProfilePerformance()
+        await flushPromises()
+        ctx.selected_course = courseB
+        const promiseB = ctx.ensureStudentProfilePerformance()
+        expect(promiseB).not.toBe(promiseA)
+        await flushPromises()
+
+        resolveA({ data: { data: [{ id: 1, teaching_course_id: 18, user_id: 12, value: 'A' }] } })
+        await promiseA
+        // B is still loading: A's late completion/finally must not clear B's job or loading flag or write A's categories.
+        expect(ctx.profilePerformanceJob).not.toBeNull()
+        expect(ctx.profilePerformanceLoading).toBe(true)
+        expect(ctx.profileEvaluations).toEqual([])
+        expect(ctx.ensureStudentProfilePerformance()).toBe(promiseB)
+
+        resolveB({ data: { data: [{ id: 2, teaching_course_id: 19, user_id: 22, value: 'B' }] } })
+        await promiseB
+        expect(ctx.profileEvaluations).toEqual([{ id: 2, teaching_course_id: 19, user_id: 22, value: 'B' }])
+        expect(ctx.profilePerformanceJob).toBeNull()
+        expect(ctx.profilePerformanceLoading).toBe(false)
+        expect(ctx.studentProfilePerformance.evaluations).toEqual(ctx.profileEvaluations)
+
+        ctx.selected_course = courseA
+        expect(ctx.studentProfilePerformance.evaluations).toEqual([])
+        expect(categoryStore.evaluations).toEqual([{ id: 'global-other-course' }])
+    })
+
+    it('closes the profile only on a fresh student/course/entry match and focuses that student row', async () => {
+        const studentA = { id: 12, user_id: 12 }
+        const studentB = { id: 13, user_id: 13 }
+        const entryB = { id: 51, teaching_course_id: 18, user_id: 13, grade: '2' }
+        const ctx = makeTableContext({ id: 18, students_info: [studentA, studentB] })
+        ctx.entryStore.courseEntries = [entryB]
+        ctx.openEntryDialog.mockImplementation((student: unknown, date: unknown, trigger: unknown) => {
+            ctx.entryDialog = { open: true, student, courseDate: date, trigger }
+        })
+        const thA = { isConnected: true, getAttribute: () => '12' }
+        const thB = { isConnected: true, getAttribute: () => '13' }
+        ctx.$el.querySelectorAll = vi.fn(() => [thA, thB])
+
+        // Source belongs to another person: never close the open profile.
+        ctx.openStudentProfilePerformanceEntry({ ...studentA, user_id: 999 }, { source: 'assessment', id: 51 })
+        await nextTick()
+        expect(ctx.$refs.studentNotes.closeForEntryDialog).not.toHaveBeenCalled()
+        expect(ctx.openEntryDialog).not.toHaveBeenCalled()
+
+        // Valid initially, but invalidated before the scheduled nextTick: profile stays open.
+        ctx.openStudentProfilePerformanceEntry(studentB, { source: 'assessment', id: 51 })
+        expect(ctx.$refs.studentNotes.closeForEntryDialog).not.toHaveBeenCalled()
+        ctx.tableView = 'attendance'
+        await nextTick()
+        expect(ctx.$refs.studentNotes.closeForEntryDialog).not.toHaveBeenCalled()
+        expect(ctx.openEntryDialog).not.toHaveBeenCalled()
+
+        // Still valid at execution time: closes and opens via existing table entry path with student B's focus cell.
+        ctx.tableView = 'entries'
+        ctx.openStudentProfilePerformanceEntry(studentB, { source: 'assessment', id: 51 })
+        await nextTick()
+        expect(ctx.$refs.studentNotes.closeForEntryDialog).toHaveBeenCalledTimes(1)
+        expect(ctx.openEntryDialog).toHaveBeenCalledWith(studentB, null, thB)
+        expect(ctx.openStandaloneCellEntry).toHaveBeenCalledWith({ entry: entryB, source: 'assessment' })
+    })
+
+    it('skips and never serves a stale fallback grading report when hidden or entries changed', async () => {
+        const ctx = makeTableContext({ id: 18, schoolyear_id: 3, students_info: [] })
+        ctx.worksVisible = false
+        ctx.uses_entry_areas_for_grading_schema = true
+        ctx.selected_course.teaching_entry_area = { id: 5 }
+        vi.mocked(axios.get).mockResolvedValue({ data: { data: [] } } as never)
+
+        await ctx.ensureStudentProfilePerformance()
+        expect(vi.mocked(axios.get).mock.calls.every(([url]) => !String(url).includes('/evaluations'))).toBe(true)
+
+        const inputs = { entries: ctx.entryStore.courseEntries, behaviourEntries: ctx.behaviourEntryStore.courseEntries, works: ctx.courseWorks }
+        ctx.profileGradingReport = { course_id: 18, schoolyear_id: 3 }
+        ctx.profileGradingReportKey = '18:3'
+        ctx.profileGradingReportInputs = inputs
+        expect(ctx.studentProfilePerformance.gradingReport).toBeNull()
+
+        ctx.worksVisible = true
+        expect(ctx.studentProfilePerformance.gradingReport).toBe(ctx.profileGradingReport)
+        ctx.entryStore.courseEntries = [{ id: 99, teaching_course_id: 18 }]
+        expect(ctx.studentProfilePerformance.gradingReport).toBeNull()
     })
 })
 

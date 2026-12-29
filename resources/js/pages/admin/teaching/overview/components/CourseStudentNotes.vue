@@ -1,6 +1,8 @@
 <template>
-    <v-dialog v-model="isOpen" persistent max-width="700" scrollable @after-leave="restoreFocus">
-        <v-card v-if="student">
+    <v-dialog v-model="isOpen" persistent :max-width="profileMode ? 880 : 700" scrollable
+        :aria-label="student ? `Schülerdetails: ${student.last_name}, ${student.first_name}` : 'Schülerdetails'"
+        @after-leave="restoreFocus">
+        <v-card v-if="student" :class="{ 'student-notes-card--profile': profileMode }">
             <v-card-title class="student-notes-header">
                 <div class="student-notes-identity">
                     <h2 class="student-notes-name">{{ student.last_name }}, {{ student.first_name }}</h2>
@@ -8,6 +10,11 @@
                         append-icon="mdi-content-copy" :aria-label="`E-Mail-Adresse kopieren: ${studentEmail}`"
                         data-testid="student-notes-email" @click="copyStudentEmail">{{ studentEmail }}</v-btn>
                     <span v-if="emailCopyMessage" class="student-notes-email-status" role="status">{{ emailCopyMessage }}</span>
+                    <p v-if="profileMode && studentSubtitle" class="student-notes-subtitle">{{ studentSubtitle }}</p>
+                    <div v-if="profileMode && statusChips.length" class="student-notes-status-chips d-flex flex-wrap ga-1 mt-1">
+                        <v-chip v-for="chip in statusChips" :key="chip.key" :color="chip.color" :variant="chip.variant"
+                            size="small" :data-testid="`student-status-chip-${chip.key}`">{{ chip.label }}</v-chip>
+                    </div>
                 </div>
                 <v-btn v-if="student.course_student_id" variant="tonal" size="small" height="44"
                     class="student-notes-files text-none"
@@ -17,15 +24,109 @@
                 <v-btn icon="mdi-close" aria-label="Schließen" variant="text" size="small"
                     class="student-notes-close" :disabled="saving" @click="close" />
             </v-card-title>
+            <nav v-if="profileMode" class="student-profile-nav" aria-label="Schülerdetails">
+                <v-btn v-for="tab in profileTabs" :key="tab.value" color="primary"
+                    class="student-profile-nav-button text-none"
+                    :class="{ 'student-profile-nav-button--active': mainTab === tab.value }"
+                    :variant="mainTab === tab.value ? 'flat' : 'text'" :prepend-icon="tab.icon"
+                    :aria-pressed="mainTab === tab.value" :data-testid="`student-profile-tab-${tab.value}`"
+                    :disabled="saving" @click="selectMainTab(tab.value)">{{ tab.title }}</v-btn>
+                <v-btn v-for="item in sections" :key="item.value" color="primary" size="small"
+                    class="student-profile-nav-button text-none"
+                    :variant="mainTab === 'notes' && section === item.value ? 'flat' : 'text'"
+                    :aria-pressed="mainTab === 'notes' && section === item.value"
+                    :data-testid="`student-notes-section-${item.value}`"
+                    :disabled="saving" @click="selectSection(item.value)">{{ item.title }}</v-btn>
+            </nav>
             <v-card-text>
-                <div class="d-flex flex-wrap ga-2 mb-4" aria-label="Information zum Studierenden auswählen">
+                <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
+                <v-alert v-if="success" type="success" variant="tonal" class="mb-3" role="status">{{ success }}</v-alert>
+
+                <div v-if="profileMode && mainTab === 'overview'" class="student-profile-overview"
+                    data-testid="student-profile-overview">
+                    <div class="student-profile-columns">
+                        <section class="student-profile-group" aria-labelledby="student-profile-contact-heading">
+                            <h3 id="student-profile-contact-heading" class="text-subtitle-1 font-weight-bold mb-2">Kontakt und Konto</h3>
+                            <dl class="student-profile-details">
+                                <div class="student-profile-row">
+                                    <dt>Klasse</dt>
+                                    <dd>{{ studentClassLabel || 'Keine Angabe' }}</dd>
+                                </div>
+                                <div v-if="studentPhone" class="student-profile-row">
+                                    <dt>Telefon</dt>
+                                    <dd>{{ studentPhone }}</dd>
+                                </div>
+                                <div class="student-profile-row">
+                                    <dt>Kursstatus</dt>
+                                    <dd>{{ courseMembershipStatus }}</dd>
+                                </div>
+                                <div class="student-profile-row">
+                                    <dt>Kontostatus</dt>
+                                    <dd>{{ accountStatusText }}</dd>
+                                </div>
+                                <div v-if="course?.teaching_show_student_age" class="student-profile-row" data-testid="student-profile-birth">
+                                    <dt>Geburtsdatum</dt>
+                                    <dd>{{ studentBirthDetails || 'Keine Angabe' }}</dd>
+                                </div>
+                                <div v-if="course?.teaching_show_student_last_login" class="student-profile-row" data-testid="student-profile-last-login">
+                                    <dt>Letzte Anmeldung</dt>
+                                    <dd>{{ lastLoginText }}</dd>
+                                </div>
+                            </dl>
+                        </section>
+                        <section class="student-profile-group" aria-labelledby="student-profile-attendance-heading">
+                            <h3 id="student-profile-attendance-heading" class="text-subtitle-1 font-weight-bold mb-2">
+                                {{ attendanceVisible ? 'Anwesenheit und Noten' : 'Noten' }}
+                            </h3>
+                            <dl class="student-profile-details">
+                                <div v-if="attendanceVisible" class="student-profile-row" data-testid="student-profile-attendance">
+                                    <dt>Anwesenheit</dt>
+                                    <dd>{{ studentAttendanceText }}</dd>
+                                </div>
+                                <div v-for="grade in gradeDetails" :key="grade.label" class="student-profile-row">
+                                    <dt>{{ grade.label }}</dt>
+                                    <dd>{{ grade.value }}</dd>
+                                </div>
+                            </dl>
+                            <p v-if="!gradeDetails.length" class="text-body-2 text-medium-emphasis mb-0">Keine Noten eingetragen.</p>
+                        </section>
+                    </div>
+                    <div v-if="studentEarlyWarnings.length" class="student-profile-warnings mt-4 pt-2">
+                        <CourseStudentEarlyWarnings
+                            :course-id="courseId" :membership-id="student.course_student_id || null"
+                            :warnings="studentEarlyWarnings" :editable="canOpenPerformanceEntries"
+                            @open="openEarlyWarningEntry" />
+                    </div>
+                </div>
+
+                <section v-else-if="profileMode && mainTab === 'performance'" class="student-profile-performance"
+                    data-testid="student-profile-performance">
+                    <h3 class="text-subtitle-1 font-weight-bold mb-3">Leistungen</h3>
+                    <CourseStudentPerformance
+                        profile-timeline
+                        :show-performances="true" :works-visible="worksVisible"
+                        :hide-early-warnings="true" :open-entry="performanceOpenEntryHandler"
+                        :student="student" :course="course"
+                        :entries="performanceEntries" :behaviour-entries="performanceBehaviourEntries"
+                        :works="performanceWorks" :evaluations="performanceEvaluations"
+                        :grading-report="performanceGradingReport"
+                        :show-calculated-grade="showCalculatedGrade"
+                        :schema="selectedCourseSchema" :uses-entry-areas="usesEntryAreas"
+                        :active-semester="profileActiveSemester"
+                        :semester-two-start-date="profileSemesterTwoStartDate"
+                        :semester-count="semesterCount" :schoolyear="schoolyear"
+                        :loading="performanceLoading" :load-failed="performanceLoadFailed" />
+                </section>
+
+                <template v-else>
+                <div v-if="!profileMode" class="student-notes-section-nav d-flex flex-wrap ga-2 mb-4"
+                    aria-label="Information zum Studierenden auswählen">
                     <v-btn v-for="item in sections" :key="item.value" size="small"
                         :prepend-icon="item.icon" :variant="section === item.value ? 'flat' : 'tonal'"
                         color="primary" :disabled="saving" :aria-pressed="section === item.value"
+                        :data-testid="`student-notes-section-${item.value}`"
                         @click="selectSection(item.value)">{{ item.title }}</v-btn>
                 </div>
-                <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
-                <v-alert v-if="success" type="success" variant="tonal" class="mb-3" role="status">{{ success }}</v-alert>
 
                 <section v-if="section === 'comment'">
                     <h3 class="text-subtitle-1 mb-2">Kommentar zum Studierenden</h3>
@@ -35,7 +136,7 @@
                     <h3 class="text-subtitle-1 mb-2">Besondere Informationen</h3>
                     <p class="text-body-2 mb-3">Vertrauliche Hinweise, beispielsweise vom Klassenvorstand. Bitte nur schulisch notwendige Informationen festhalten. In der Übersicht erscheint nur eine Kennzeichnung, nicht der Inhalt.</p>
                     <v-progress-linear v-if="specialLoading" indeterminate class="mb-3" />
-                    <v-btn v-if="!specialLoaded && !specialLoading" variant="tonal" class="mb-3" @click="loadSpecialInformation">Erneut laden</v-btn>
+                    <v-btn v-if="!specialLoaded && !specialLoading" variant="tonal" class="student-notes-retry mb-3" @click="loadSpecialInformation">Erneut laden</v-btn>
                     <v-textarea v-model="specialInformation" label="Besondere Informationen" rows="5" counter="4096"
                         maxlength="4096" :disabled="saving || !specialLoaded" />
                     <p class="text-caption">Zum Entfernen das Feld leeren und speichern. Es wird keine Nachricht versendet.</p>
@@ -75,17 +176,18 @@
                             @click="removeEntry('star', star, index)" />
                     </div>
                 </section>
+                </template>
             </v-card-text>
             <v-card-actions class="student-notes-footer">
                 <v-btn v-if="allowUndatedEntry" variant="tonal" color="primary" prepend-icon="mdi-plus"
                     :disabled="saving || !student.user_id || Boolean(student.canceled_at || student.deleted_at)"
                     aria-haspopup="dialog"
-                    @click="$emit('create-undated-entry', student, $event.currentTarget)">
+                    @click="requestUndatedEntry">
                     Neuer Eintrag
                 </v-btn>
                 <div class="student-notes-save-actions">
                     <v-btn :disabled="saving" variant="text" @click="close">Schließen</v-btn>
-                    <v-btn color="primary" variant="flat" :loading="saving" :disabled="!canSave" @click="save">
+                    <v-btn v-if="!profileMode || mainTab === 'notes'" color="primary" variant="flat" :loading="saving" :disabled="!canSave" @click="save">
                         {{ section === 'star' ? 'Stern vergeben' : section === 'reminder' ? 'Erinnerung speichern' : 'Speichern' }}
                     </v-btn>
                 </div>
@@ -101,8 +203,21 @@
 import axios from 'axios'
 import { defineAsyncComponent } from 'vue'
 import CourseStudentFiles from './CourseStudentFiles.vue'
+import CourseStudentPerformance from './CourseStudentPerformance.vue'
+import CourseStudentEarlyWarnings from './CourseStudentEarlyWarnings.vue'
+import { earlyWarningsByStudent } from './earlyWarningStorage'
+import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
+import { parseLocalDate } from '@/helpers/date'
+import { isInTeachingSemester, teachingSemesterCount } from '@/helpers/teachingSemester'
+import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
+import { teachingWorksVisible } from '@/helpers/workOverview'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
+import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
+import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
+import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
+import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 
 export const studentNoteSections = [
     { value: 'comment', title: 'Kommentar', icon: 'mdi-comment-text-outline' },
@@ -111,15 +226,42 @@ export const studentNoteSections = [
     { value: 'special', title: 'Besondere Informationen', icon: 'mdi-information-outline' },
 ]
 
+const studentProfileTabs = [
+    { value: 'overview', title: 'Übersicht', icon: 'mdi-view-grid-outline' },
+    { value: 'performance', title: 'Leistungen', icon: 'mdi-school-outline' },
+]
+
 function today() {
     const date = new Date()
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+function hasInactiveAccount(student) {
+    return [false, 0, '0'].includes(student?.is_active)
+}
+
+function isImportedStudent(student) {
+    return Boolean(student?.import116_id) || String(student?.id || '').startsWith('import:')
+}
+
 export default {
-    components: { CourseStudentFiles, ItsRichTextEditor: defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue')) },
-    props: { course: { type: Object, default: null }, allowUndatedEntry: Boolean },
-    emits: ['create-undated-entry'],
+    components: {
+        CourseStudentFiles,
+        CourseStudentPerformance,
+        CourseStudentEarlyWarnings,
+        ItsRichTextEditor: defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue')),
+    },
+    props: {
+        course: { type: Object, default: null },
+        allowUndatedEntry: Boolean,
+        profileMode: { type: Boolean, default: false },
+        activeSemester: { type: Number, default: 3 },
+        semesterTwoStartDate: { type: String, default: null },
+        profilePerformance: { type: Object, default: null },
+        studentPresencePercentage: { type: Function, default: null },
+        canOpenPerformanceEntries: { type: Boolean, default: false },
+    },
+    emits: ['create-undated-entry', 'load-performance', 'open-performance-entry'],
     data() {
         return {
             isOpen: false,
@@ -127,6 +269,7 @@ export default {
             openTrigger: null,
             filesStudent: null,
             courseId: null,
+            mainTab: 'overview',
             section: 'comment',
             saving: false,
             error: '',
@@ -138,10 +281,16 @@ export default {
             specialLoading: false,
             reminderLoading: false,
             requestVersion: 0,
+            lastLoginValue: '',
+            lastLoginLoading: false,
+            lastLoginFailed: false,
+            lastLoginLoadedFor: '',
+            restoreFocusSuppressed: false,
             starReason: '',
             starDate: '',
             reminder: { description: '', dueDate: '', dueTime: '', emailStudent: false, emailTeacher: true },
             sections: studentNoteSections,
+            profileTabs: studentProfileTabs,
         }
     },
     computed: {
@@ -151,6 +300,160 @@ export default {
         student() {
             return this.course?.students_info?.find((student) => String(student.id) === String(this.selectedStudent?.id))
                 || this.selectedStudent
+        },
+        studentClassLabel() {
+            return String(this.student?.schoolclass || this.student?.class || '').trim()
+        },
+        studentPhone() {
+            return String(this.student?.phone || '').trim()
+        },
+        studentSubtitle() {
+            const courseTitle = String(this.course?.title || this.course?.name || '').trim()
+            return [this.studentClassLabel, courseTitle].filter(Boolean).join(' · ')
+        },
+        statusChips() {
+            const chips = []
+            if (this.student?.canceled_at || this.student?.deleted_at) {
+                chips.push({ key: 'canceled', label: 'Storniert', color: 'warning', variant: 'tonal' })
+            }
+            if (hasInactiveAccount(this.student)) {
+                chips.push({ key: 'inactive', label: 'Konto inaktiv', color: 'warning', variant: 'outlined' })
+            }
+            if (!this.student?.user_id) {
+                chips.push({
+                    key: 'no-account',
+                    label: isImportedStudent(this.student) ? 'Importiert · ohne Konto' : 'Ohne Benutzerkonto',
+                    color: 'secondary',
+                    variant: 'tonal',
+                })
+            }
+            if (!chips.length) chips.push({ key: 'active', label: 'Aktiv', color: 'success', variant: 'tonal' })
+            return chips
+        },
+        courseMembershipStatus() {
+            if (this.student?.canceled_at) {
+                const date = this.formatProfileDate(this.student.canceled_at)
+                return date ? `Storniert seit ${date}` : 'Storniert'
+            }
+            if (this.student?.deleted_at) return 'Aus dem Kurs entfernt'
+            return 'Aktiv im Kurs'
+        },
+        accountStatusText() {
+            if (!this.student?.user_id) {
+                return isImportedStudent(this.student) ? 'Importiert, kein Benutzerkonto zugeordnet' : 'Kein Benutzerkonto zugeordnet'
+            }
+            return hasInactiveAccount(this.student) ? 'Konto inaktiv' : 'Konto aktiv'
+        },
+        studentBirthDetails() {
+            const birthDate = this.formatProfileDate(this.student?.birth_date)
+            if (!birthDate) return ''
+            const age = Number(this.student?.age)
+            const hasAge = this.student?.age !== null && this.student?.age !== undefined && this.student?.age !== ''
+                && Number.isFinite(age) && age >= 0
+            return hasAge ? `${birthDate} · ${age} Jahre` : birthDate
+        },
+        lastLoginText() {
+            if (this.lastLoginLoading) return 'Wird geladen …'
+            if (this.lastLoginFailed) return 'Konnte nicht geladen werden.'
+            if (!this.student?.course_student_id) return 'Keine Kurszugehörigkeit'
+            if (this.lastLoginValue) return this.lastLoginValue.replace(/\s{2,}/, ', ')
+            return this.lastLoginLoadedFor ? 'Keine Anmeldung erfasst' : '—'
+        },
+        attendanceVisible() {
+            return useAdminStore().config?.user?.teaching_show_attendance !== false
+        },
+        studentAttendanceText() {
+            if (typeof this.studentPresencePercentage === 'function') {
+                const value = this.studentPresencePercentage(this.student)
+                return Number.isFinite(value) ? `${value} %` : '—'
+            }
+            const semester = this.semesterCount === 2 && [1, 2].includes(this.profileActiveSemester) ? this.profileActiveSemester : 3
+            const boundary = this.profileSemesterTwoStartDate
+            const dates = (Array.isArray(this.course?.course_dates) ? this.course.course_dates : [])
+                .filter((courseDate) => !(Array.isArray(courseDate?.status) ? courseDate.status : []).some((status) => ['free', 'entfaellt'].includes(status)))
+                .filter((courseDate) => isInTeachingSemester(courseDate?.date, semester, boundary))
+            const values = dates.map((courseDate) => attendanceState(
+                courseDate?.attendance && typeof courseDate.attendance === 'object' ? courseDate.attendance : {},
+                this.student?.id,
+                attendanceChecked(courseDate),
+            ))
+            const percentage = attendancePercentage(values)
+            return percentage !== null && percentage !== undefined ? `${percentage} %` : '—'
+        },
+        gradeDetails() {
+            const fields = this.semesterCount === 1
+                ? [['Jahresnote', 'sem_grade'], ['1. Semester', 'sem_1_grade'], ['2. Semester', 'sem_2_grade']]
+                : [['1. Semester', 'sem_1_grade'], ['2. Semester', 'sem_2_grade'], ['Jahresnote', 'sem_grade']]
+            const behaviour = [
+                ['Verhalten 1. Semester', 'behaviour_1_grade'],
+                ['Verhalten 2. Semester', 'behaviour_2_grade'],
+                ['Verhalten gesamt', 'behaviour_grade'],
+            ]
+            return [...fields, ...behaviour]
+                .map(([label, field]) => ({ label, value: String(this.student?.[field] ?? '').trim() }))
+                .filter((item) => item.value !== '')
+        },
+        schoolyear() {
+            return useAdminStore().config?.selected_schoolyear || null
+        },
+        worksVisible() {
+            return teachingWorksVisible(useAdminStore().config)
+        },
+        selectedCourseSchema() {
+            const courseSchema = this.course?.teacher_teaching_schema
+            if (courseSchema?.id) return courseSchema
+            const schemaId = this.course?.teaching_schema_id
+            return schemaId ? useTeachingStore().schemaById(schemaId) || courseSchema || null : courseSchema || null
+        },
+        semesterCount() {
+            return teachingSemesterCount(this.course, this.selectedCourseSchema)
+        },
+        profileActiveSemester() {
+            return Number(this.activeSemester) || 1
+        },
+        profileSemesterTwoStartDate() {
+            return this.semesterTwoStartDate || this.schoolyear?.sem_2_start
+                || useAdminStore().config?.user?.teaching_count_for_semester_2_date || null
+        },
+        usesEntryAreas() {
+            return Boolean(useCourseStore().uses_entry_areas_for_grading_schema && this.course?.teaching_entry_area?.id)
+        },
+        showCalculatedGrade() {
+            if (!this.course?.id || useTeachingStore().settings?.teaching_calculations_enabled === false) return false
+            const settings = useTeachingStore().settings
+            return (settings?.teaching_show_calculated_grade_by_course?.[this.course.id]
+                ?? settings?.teaching_show_calculated_grade) === true
+        },
+        performanceEntries() {
+            return this.profilePerformance?.entries || useCourseStudentEntryStore().courseEntries || []
+        },
+        performanceBehaviourEntries() {
+            return this.profilePerformance?.behaviourEntries || useCourseBehaviourEntryStore().courseEntries || []
+        },
+        performanceWorks() {
+            return this.profilePerformance?.works || useCourseWorkStore().courseWorks || []
+        },
+        performanceEvaluations() {
+            return this.profilePerformance?.evaluations || useCourseStudentCategoryEvaluationStore().evaluations || []
+        },
+        performanceGradingReport() {
+            return this.profilePerformance?.gradingReport || null
+        },
+        performanceLoading() {
+            return Boolean(this.profilePerformance?.loading)
+        },
+        performanceLoadFailed() {
+            return Boolean(this.profilePerformance?.loadFailed)
+        },
+        studentEarlyWarnings() {
+            if (!this.profileMode || !this.course?.id) return []
+            const userId = this.student?.user_id || this.student?.resolved_user_id
+            if (!userId) return []
+            return earlyWarningsByStudent(this.performanceEntries, this.course, 3, null, this.schoolyear).get(String(userId)) || []
+        },
+        performanceOpenEntryHandler() {
+            if (!this.canOpenPerformanceEntries || !this.student?.user_id || this.student?.canceled_at || this.student?.deleted_at) return null
+            return this.handlePerformanceOpen
         },
         reminderUnavailable() {
             if (!this.student?.user_id) return 'Erinnerungen sind erst verfügbar, wenn ein Benutzerkonto zugeordnet ist.'
@@ -164,6 +467,7 @@ export default {
         },
         canSave() {
             if (this.saving || !this.student || !this.isOpen) return false
+            if (this.profileMode && this.mainTab !== 'notes') return false
             if (this.section === 'special') return this.specialLoaded && !this.specialLoading && this.specialInformation.length <= 4096
             if (this.section === 'reminder') return !this.reminderLoading && !this.reminderUnavailable && !!this.reminder.dueDate
                 && !!this.reminder.description.trim() && this.reminder.description.length <= 1024
@@ -198,6 +502,7 @@ export default {
         },
         open(student, section = 'comment', trigger = null) {
             if (this.saving || !this.course?.id || !student) return
+            this.restoreFocusSuppressed = false
             this.reset()
             this.openTrigger = trigger
             this.courseId = this.course.id
@@ -206,11 +511,22 @@ export default {
             this.starReason = ''
             this.starDate = today()
             this.reminder = { description: '', dueDate: today(), dueTime: '', emailStudent: false, emailTeacher: true }
+            const noteSection = studentNoteSections.some((item) => item.value === section) ? section : 'comment'
+            this.section = noteSection
+            this.mainTab = this.profileMode
+                ? (studentNoteSections.some((item) => item.value === section) ? 'notes' : section === 'performance' ? 'performance' : 'overview')
+                : 'notes'
             this.isOpen = true
-            this.selectSection(section)
+            if (this.mainTab === 'notes') this.selectSection(this.section)
+            else this.requestProfileData()
         },
         restoreFocus() {
             if (this.isOpen) return
+            if (this.restoreFocusSuppressed) {
+                this.restoreFocusSuppressed = false
+                this.openTrigger = null
+                return
+            }
             this.openTrigger?.focus({ preventScroll: true })
             this.openTrigger = null
         },
@@ -224,13 +540,90 @@ export default {
             this.specialLoaded = false
             this.specialLoading = false
             this.reminderLoading = false
+            this.lastLoginValue = ''
+            this.lastLoginLoading = false
+            this.lastLoginFailed = false
+            this.lastLoginLoadedFor = ''
+            this.mainTab = 'overview'
             this.error = ''
             this.success = ''
         },
         close() {
             if (!this.saving) this.reset()
         },
+        closeForEntryDialog() {
+            if (this.saving) return
+            this.restoreFocusSuppressed = true
+            this.close()
+        },
+        formatProfileDate(value) {
+            if (!value) return ''
+            const date = parseLocalDate(value)
+            return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+        },
+        requestProfileData() {
+            if (!this.profileMode || !this.isOpen || !this.courseId) return
+            this.$emit('load-performance')
+            if (this.course?.teaching_show_student_last_login) this.loadStudentLastLogin()
+        },
+        async loadStudentLastLogin() {
+            const courseId = this.courseId
+            const membershipId = this.student?.course_student_id
+            if (!this.isOpen || !courseId || !membershipId || !this.course?.teaching_show_student_last_login) return
+            const key = `${courseId}:${membershipId}`
+            if (this.lastLoginLoading || this.lastLoginLoadedFor === key) return
+
+            const version = this.requestVersion
+            this.lastLoginLoading = true
+            this.lastLoginFailed = false
+            try {
+                const response = await axios.get(studentLoginDates.url({ course: courseId }, { query: { course_student_id: membershipId } }))
+                if (version !== this.requestVersion || String(this.courseId) !== String(courseId)
+                    || String(this.student?.course_student_id) !== String(membershipId)) return
+                const data = response?.data?.data
+                if (String(data?.course_id) !== String(courseId) || !Array.isArray(data?.logins)) {
+                    this.lastLoginFailed = true
+                    return
+                }
+                const row = data.logins.find((item) => String(item?.course_student_id) === String(membershipId))
+                this.lastLoginValue = typeof row?.login_at === 'string' ? row.login_at.trim() : ''
+                this.lastLoginLoadedFor = key
+            } catch {
+                if (version === this.requestVersion && String(this.student?.course_student_id) === String(membershipId)) {
+                    this.lastLoginFailed = true
+                }
+            } finally {
+                if (version === this.requestVersion) this.lastLoginLoading = false
+            }
+        },
+        selectMainTab(tab) {
+            if (!studentProfileTabs.some((item) => item.value === tab) || this.saving || !this.profileMode) return
+            this.mainTab = tab
+            this.error = ''
+            this.success = ''
+            this.requestProfileData()
+        },
+        requestUndatedEntry(event) {
+            if (!this.profileMode) {
+                this.$emit('create-undated-entry', this.student, event.currentTarget)
+                return
+            }
+            const student = this.student
+            const trigger = this.openTrigger
+            this.closeForEntryDialog()
+            this.$nextTick(() => this.$emit('create-undated-entry', student, trigger))
+        },
+        handlePerformanceOpen(student, entryRef, event) {
+            if (!this.canOpenPerformanceEntries || !entryRef?.id) return
+            this.$emit('open-performance-entry', student, { source: entryRef.source, id: entryRef.id }, event?.currentTarget || this.openTrigger)
+        },
+        openEarlyWarningEntry(entry) {
+            if (!this.canOpenPerformanceEntries || !entry?.id) return
+            this.$emit('open-performance-entry', this.student, { source: 'assessment', id: entry.id }, this.openTrigger)
+        },
         async selectSection(section) {
+            if (!studentNoteSections.some((item) => item.value === section)) return
+            if (this.profileMode) this.mainTab = 'notes'
             this.section = section
             this.error = ''
             this.success = ''
@@ -372,6 +765,15 @@ export default {
     overflow-wrap: anywhere;
 }
 
+.student-notes-card--profile .student-notes-header {
+    padding: 16px 24px;
+    background: rgba(var(--v-theme-primary), 0.045);
+}
+
+.student-notes-card--profile .student-notes-name {
+    font-size: 1.25rem;
+}
+
 .student-notes-header :deep(.v-btn) {
     font-size: 0.875rem;
     letter-spacing: normal;
@@ -427,8 +829,85 @@ export default {
     padding: 0;
 }
 
+.student-notes-subtitle {
+    margin: 4px 0 0;
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: rgba(var(--v-theme-on-surface), 0.76);
+    overflow-wrap: anywhere;
+}
+
+.student-profile-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 24px;
+    border-block: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+    background: rgba(var(--v-theme-on-surface), 0.025);
+}
+
+.student-profile-nav-button {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 9px;
+}
+
+.student-profile-nav-button--active {
+    font-weight: 600;
+}
+
+.student-profile-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.student-profile-group {
+    min-width: 0;
+}
+
+.student-profile-group + .student-profile-group {
+    border-inline-start: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+    padding-inline-start: 20px;
+}
+
+.student-profile-details {
+    margin: 0;
+}
+
+.student-profile-row {
+    margin-block-end: 10px;
+}
+
+.student-profile-row:last-child {
+    margin-block-end: 0;
+}
+
+.student-profile-row dt {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.student-profile-row dd {
+    margin: 0;
+    font-weight: 500;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.student-profile-warnings {
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
 .student-notes-footer {
     flex-wrap: wrap;
+}
+
+.student-notes-footer .v-btn,
+.student-notes-section-nav .v-btn,
+.student-notes-retry {
+    min-height: 44px;
 }
 
 .student-notes-save-actions {
@@ -436,7 +915,40 @@ export default {
     flex-wrap: wrap;
     justify-content: flex-end;
     column-gap: 4px;
+    row-gap: 4px;
     margin-inline-start: auto;
+}
+
+@media (max-width: 600px) {
+    .student-notes-card--profile .student-notes-header {
+        padding-inline: 16px;
+    }
+
+    .student-profile-nav {
+        padding-inline: 16px;
+    }
+
+    .student-profile-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .student-profile-group + .student-profile-group {
+        border-inline-start: 0;
+        padding-inline-start: 0;
+        padding-block-start: 12px;
+        border-block-start: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+    }
+}
+
+@media (max-width: 480px) {
+    .student-profile-nav-button {
+        min-width: 0;
+        padding-inline: 8px;
+    }
+
+    .student-profile-nav-button :deep(.v-btn__prepend) {
+        display: none;
+    }
 }
 
 @media (max-width: 600px) {
