@@ -1,5 +1,72 @@
 <template>
-    <v-col v-if="functionalPanels.length" cols="12" class="pb-1">
+    <v-col v-if="v4CourseLayout && selected_course" cols="12" class="teaching-course-head-col">
+        <section
+            class="teaching-course-head"
+            :class="{ 'is-locked': isControlLocked }"
+            aria-label="Kursnavigation"
+            data-testid="teaching-course-head">
+            <div class="teaching-course-head__identity">
+                <slot name="course-picker" />
+            </div>
+            <nav class="teaching-course-nav" aria-label="Kursbereiche">
+                <v-btn
+                    v-for="panel in primaryCoursePanels"
+                    :key="panel.id"
+                    :data-testid="`teaching-overview-panel-${panel.id}`"
+                    variant="text"
+                    size="small"
+                    class="teaching-course-nav__btn text-none"
+                    :value="panel.id"
+                    :disabled="isControlLocked"
+                    :aria-pressed="functionalPanelSelection === panel.id"
+                    @click="functionalPanelSelection = panel.id">
+                    {{ panel.label }}
+                    <span
+                        v-if="['dates', 'table'].includes(panel.id) && selectedCourseHasNoDates"
+                        class="ml-1 text-error font-weight-black"
+                        aria-label="Keine Termine vorhanden">!</span>
+                </v-btn>
+                <v-menu
+                    v-if="overflowCoursePanels.length"
+                    v-model="courseMoreMenuOpen"
+                    location="bottom start"
+                    content-class="teaching-course-more-menu">
+                    <template #activator="{ props }">
+                        <v-btn
+                            v-bind="props"
+                            ref="courseMoreActivator"
+                            variant="text"
+                            size="small"
+                            append-icon="mdi-chevron-down"
+                            class="teaching-course-nav__btn teaching-course-nav__more text-none"
+                            data-testid="teaching-course-more"
+                            :disabled="isControlLocked">Mehr</v-btn>
+                    </template>
+                    <v-list density="compact" class="teaching-course-more-list">
+                        <v-list-item
+                            v-for="panel in overflowCoursePanels"
+                            :key="panel.id"
+                            :active="functionalPanelSelection === panel.id"
+                            :aria-pressed="functionalPanelSelection === panel.id"
+                            :data-testid="`teaching-course-more-item-${panel.id}`"
+                            :disabled="isControlLocked"
+                            @click="selectCoursePanelFromMenu(panel.id)">
+                            {{ panel.label }}
+                            <span
+                                v-if="['dates', 'table'].includes(panel.id) && selectedCourseHasNoDates"
+                                class="ml-1 text-error font-weight-black"
+                                aria-label="Keine Termine vorhanden">!</span>
+                        </v-list-item>
+                    </v-list>
+                </v-menu>
+            </nav>
+            <div class="teaching-course-head__actions">
+                <slot name="course-actions" />
+            </div>
+        </section>
+    </v-col>
+
+    <v-col v-if="functionalPanels.length && !v4CourseLayout" cols="12" class="pb-1">
         <div class="teaching-overview-toolbar-width">
             <section class="teaching-overview-toolbar" :class="{ 'is-locked': isControlLocked, 'teaching-overview-toolbar--v4': v4CourseLayout }">
                 <v-btn-toggle
@@ -269,6 +336,7 @@ export default {
             selectedCurriculumDetailLoadingId: null,
             editGradingSchemaOnly: false,
             gradingSchemaTrigger: null,
+            courseMoreMenuOpen: false,
         }
     },
 
@@ -504,6 +572,22 @@ export default {
             }
             return panels
         },
+        isCompactCourseNav() {
+            return Number(this.$vuetify?.display?.width || 1280) <= 1024
+        },
+        primaryCoursePanels() {
+            if (!this.isCompactCourseNav) return this.functionalPanels
+            const compactIds = ['table', 'attendance', 'dates']
+            const activeId = this.functionalPanelSelection
+
+            return this.functionalPanels.filter((panel) => compactIds.includes(panel.id) || panel.id === activeId)
+        },
+        overflowCoursePanels() {
+            if (!this.isCompactCourseNav) return []
+            const primaryIds = new Set(this.primaryCoursePanels.map((panel) => panel.id))
+
+            return this.functionalPanels.filter((panel) => !primaryIds.has(panel.id))
+        },
         selectedCourseHasNoDates() {
             return Array.isArray(this.selected_course?.course_dates) && this.selected_course.course_dates.length === 0
         },
@@ -561,6 +645,9 @@ export default {
             this.editGradingSchemaOnly = false
             this.gradingSchemaTrigger = null
             this.$nextTick(() => trigger?.focus())
+        },
+        isCompactCourseNav(compact) {
+            if (!compact) this.courseMoreMenuOpen = false
         },
         attendanceVisible(visible) {
             if (!visible && this.show_attendance) this.functionalPanelSelection = 'table'
@@ -716,6 +803,19 @@ export default {
     },
 
     methods: {
+        selectCoursePanelFromMenu(panelId) {
+            if (this.isControlLocked) return
+
+            this.courseMoreMenuOpen = false
+            this.functionalPanelSelection = panelId
+            this.$nextTick(() => {
+                const selector = `[data-testid="teaching-overview-panel-${panelId}"]`
+                const target = this.$el?.querySelector?.(selector)
+                    || this.$el?.parentElement?.querySelector?.(selector)
+                    || this.$refs.courseMoreActivator?.$el
+                target?.focus?.({ preventScroll: true })
+            })
+        },
         async loadSelectedCourseDetails() {
             const courseId = this.selected_course?.id
             if (!courseId || !this.courseDetailsPending) return
@@ -1152,6 +1252,88 @@ export default {
 </script>
 
 <style scoped>
+.teaching-course-head-col {
+    padding: 0 0 6px !important;
+}
+
+.teaching-course-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--v4-line, #d5dfe6);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--v4-ink, #233147);
+    box-shadow: none;
+}
+
+.teaching-course-head__identity {
+    order: 0;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.teaching-course-nav {
+    order: 1;
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.teaching-course-head__actions {
+    order: 2;
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.teaching-course-head :deep(.teaching-course-nav__btn) {
+    min-height: 36px !important;
+    height: auto !important;
+    padding-inline: 9px !important;
+    border-radius: 4px !important;
+    background: transparent !important;
+    color: #204e69 !important;
+    box-shadow: none !important;
+    font-weight: 500;
+}
+
+.teaching-course-head :deep(.teaching-course-nav__btn:hover) {
+    background: #e8f1f7 !important;
+}
+
+.teaching-course-head :deep(.teaching-course-nav__btn[aria-pressed='true']) {
+    border-radius: 0 !important;
+    color: #164d6f !important;
+    font-weight: 750;
+    box-shadow: inset 0 -3px #246686 !important;
+}
+
+.teaching-course-head :deep(.teaching-course-nav__btn:focus-visible) {
+    outline: 2px solid #155c88;
+    outline-offset: -2px;
+}
+
+@media (max-width: 1024px) {
+    .teaching-course-head__actions {
+        order: 1;
+    }
+
+    .teaching-course-nav {
+        order: 2;
+        flex: 1 0 100%;
+        width: 100%;
+    }
+}
+
 .teaching-overview-toolbar {
     width: 100%;
     display: flex;

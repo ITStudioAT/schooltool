@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.60.4
+
+- In der neuen Unterrichtsansicht sind Kursauswahl und Kursbereiche direkt erreichbar. Angaben zum Schuljahr und zum Semesterfortschritt lassen sich bei Bedarf aufklappen.
+- Die Kursübersicht zeigt Unterrichtstermine kompakter an und weist auf offene Anwesenheiten und unvollständige vergangene Termine hin. Das Menü „Terminaktionen“ bündelt die verfügbaren Aktionen für die jeweilige Unterrichtseinheit.
+
 ## 3.60.3
 
 - Aktualisiert `nette/utils` auf die Sicherheitsversion 4.1.7. Enthält auch die Stundenplan- und Curriculum-Änderungen aus 3.60.2.

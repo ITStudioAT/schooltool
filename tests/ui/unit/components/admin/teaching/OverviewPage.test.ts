@@ -6,6 +6,7 @@ import { shallowMount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import Overview from '@/pages/admin/teaching/overview/Overview.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 
 describe('Teaching overview controls', () => {
     it.each([true, false])('omits course evaluations when calculationsEnabled is %s', (calculationsEnabled) => {
@@ -46,6 +47,7 @@ describe('Teaching overview controls', () => {
             ...Overview,
             components: { ...(Overview as any).components,
                 CourseStudents: { name: 'CourseStudents', template: '<div />' },
+                CourseInfos: { name: 'CourseInfos', template: '<div />' },
             },
         }, {
             global: {
@@ -95,34 +97,135 @@ describe('Teaching overview controls', () => {
                 stubs: {
                     'v-row': { template: '<div><slot /></div>' },
                     'v-col': { template: '<div><slot /></div>' },
-                    'v-btn-toggle': {
-                        name: 'CourseToolbar',
-                        props: ['modelValue'],
-                        emits: ['update:modelValue'],
-                        template: '<div><slot /></div>',
-                    },
+                    'v-menu': { template: '<div />' },
+                    'v-btn': { props: ['ariaPressed'], template: '<button :aria-pressed="ariaPressed"><slot /></button>' },
                 },
             },
         })
 
         try {
             const table = wrapper.getComponent(CourseTable)
-            const toolbar = wrapper.getComponent({ name: 'CourseToolbar' })
             expect(table.props('view')).toBe('entries')
+            expect(wrapper.findComponent({ name: 'CourseToolbar' }).exists()).toBe(false)
 
             table.vm.$emit('change-view', 'attendance')
             await nextTick()
             expect(wrapper.getComponent(CourseTable).vm).toBe(table.vm)
             expect(table.props('view')).toBe('attendance')
-            expect(toolbar.props('modelValue')).toBe('attendance')
+            expect(wrapper.get('[data-testid="teaching-overview-panel-attendance"]').attributes('aria-pressed')).toBe('true')
             expect(replace).toHaveBeenLastCalledWith({
                 path: '/admin/teaching', query: { course: '18', panel: 'attendance' },
             })
 
-            toolbar.vm.$emit('update:modelValue', 'table')
-            await nextTick()
+            await wrapper.get('[data-testid="teaching-overview-panel-table"]').trigger('click')
             expect(wrapper.getComponent(CourseTable).vm).toBe(table.vm)
             expect(table.props('view')).toBe('entries')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('keeps all course panels flat and visible without Mehr on wide V4 layouts and keeps slots in one header', () => {
+        setActivePinia(createPinia())
+        const courseStore = useCourseStore()
+        courseStore.selected_course = { id: 18, details_loaded: true, course_dates: [{ id: 1 }] } as any
+        courseStore.show_students = false
+        courseStore.show_table = true
+        const wrapper = shallowMount(Overview, {
+            props: { v4CourseLayout: true },
+            slots: {
+                'course-picker': '<div class="picker-slot">← Übersicht</div>',
+                'course-actions': '<div class="actions-slot">Kursaktionen</div>',
+            },
+            global: {
+                mocks: { $vuetify: { display: { width: 1280 } }, $route: { path: '/admin/teaching', query: { course: '18' } }, $router: { replace: vi.fn() } },
+                stubs: {
+                    'v-row': { template: '<div><slot /></div>' },
+                    'v-col': { template: '<div><slot /></div>' },
+                    'v-menu': { template: '<div class="more-menu"><slot /></div>' },
+                    CourseTable: { template: '<div />' },
+                    CourseLists: { template: '<div />' },
+                },
+            },
+        })
+        try {
+            const vm = wrapper.vm as any
+            expect(vm.primaryCoursePanels.map((panel: any) => panel.id)).toEqual(['table', 'attendance', 'dates', 'students', 'infos', 'works', 'print', 'lists'])
+            expect(vm.overflowCoursePanels).toEqual([])
+            expect(wrapper.find('[data-testid="teaching-course-more"]').exists()).toBe(false)
+            expect(wrapper.get('.teaching-course-head__identity .picker-slot').exists()).toBe(true)
+            expect(wrapper.get('.teaching-course-head__actions .actions-slot').exists()).toBe(true)
+            expect(wrapper.find('.teaching-overview-toolbar').exists()).toBe(false)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('moves an active overflow area from Mehr into the visible bar with aria-pressed on compact widths', async () => {
+        setActivePinia(createPinia())
+        const courseStore = useCourseStore()
+        courseStore.selected_course = { id: 18, details_loaded: true, course_dates: [{ id: 1 }] } as any
+        courseStore.show_students = false
+        courseStore.show_table = true
+        const replace = vi.fn().mockResolvedValue(undefined)
+        const wrapper = shallowMount(Overview, {
+            props: { v4CourseLayout: true },
+            global: {
+                mocks: { $vuetify: { display: { width: 470 } }, $route: { path: '/admin/teaching', query: { course: '18' } }, $router: { replace } },
+                stubs: {
+                    'v-row': { template: '<div><slot /></div>' },
+                    'v-col': { template: '<div><slot /></div>' },
+                    'v-menu': { template: '<div class="more-menu"><slot name="activator" :props="{}" /><slot /></div>' },
+                    'v-list-item': { template: '<div role="option"><slot /></div>' },
+                    'v-btn': { props: ['ariaPressed'], template: '<button :aria-pressed="ariaPressed"><slot /></button>' },
+                    CourseTable: { template: '<div />' },
+                    CourseLists: { template: '<div />' },
+                },
+            },
+        })
+        try {
+            const vm = wrapper.vm as any
+            const directIds = () => vm.primaryCoursePanels.map((panel: any) => panel.id)
+            expect(directIds()).toEqual(['table', 'attendance', 'dates'])
+            expect(vm.overflowCoursePanels.map((panel: any) => panel.id)).toEqual(['students', 'infos', 'works', 'print', 'lists'])
+            expect(wrapper.get('[data-testid="teaching-course-more"]').text()).toBe('Mehr')
+            expect(wrapper.get('[data-testid="teaching-overview-panel-table"]').attributes('aria-pressed')).toBe('true')
+
+            await wrapper.get('[data-testid="teaching-course-more-item-lists"]').trigger('click')
+            expect(vm.functionalPanelSelection).toBe('lists')
+            expect(courseStore.show_lists).toBe(true)
+            expect(directIds()).toEqual(['table', 'attendance', 'dates', 'lists'])
+            expect(vm.overflowCoursePanels.some((panel: any) => panel.id === 'lists')).toBe(false)
+            expect(wrapper.get('[data-testid="teaching-overview-panel-lists"]').attributes('aria-pressed')).toBe('true')
+            expect(wrapper.find('[data-testid="teaching-course-more-item-lists"]').exists()).toBe(false)
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as any
+            await nextTick()
+            expect(directIds()).not.toContain('attendance')
+            expect(vm.functionalPanels.some((panel: any) => panel.id === 'attendance')).toBe(false)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('keeps the legacy toolbar and hides the V4 course head outside V4 course layout', () => {
+        setActivePinia(createPinia())
+        const courseStore = useCourseStore()
+        courseStore.selected_course = { id: 18, details_loaded: true, course_dates: [{ id: 1 }] } as any
+        const wrapper = shallowMount(Overview, {
+            props: { v4CourseLayout: false },
+            global: {
+                mocks: { $route: { path: '/admin/teaching', query: {} }, $router: { replace: vi.fn() } },
+                stubs: {
+                    'v-row': { template: '<div><slot /></div>' },
+                    'v-col': { template: '<div><slot /></div>' },
+                    'v-btn-toggle': { name: 'CourseToolbar', template: '<div><slot /></div>' },
+                },
+            },
+        })
+        try {
+            expect(wrapper.find('[data-testid="teaching-course-head"]').exists()).toBe(false)
+            expect(wrapper.getComponent({ name: 'CourseToolbar' }).exists()).toBe(true)
         } finally {
             wrapper.unmount()
         }

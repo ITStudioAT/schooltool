@@ -13,6 +13,7 @@ import { VBtn } from 'vuetify/components/VBtn'
 import { VBtnToggle } from 'vuetify/components/VBtnToggle'
 import { VIcon } from 'vuetify/components/VIcon'
 import { VDialog } from 'vuetify/components/VDialog'
+import { VMenu } from 'vuetify/components/VMenu'
 import { VAutocomplete } from 'vuetify/components/VAutocomplete'
 import { VChip } from 'vuetify/components/VChip'
 import { VTextField } from 'vuetify/components/VTextField'
@@ -191,6 +192,7 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             const cell = () => wrapper.get('.course-table-entry-cell')
             expect(worksRow().text()).toContain('Erste Arbeit')
+            expect(worksRow().isVisible()).toBe(true)
             expect(gamesRow().text()).toContain('Netzwerke')
             expect(cell().text()).toContain('A5')
             expect(cell().text()).toMatch(/4[.,]5/)
@@ -301,60 +303,541 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount(); vi.useRealTimers() }
     })
 
-    it('switches views at the same lesson, restores focus, and hides the switches when unavailable', async () => {
-        const { wrapper, courses } = mountCompletionTable(true)
-        const dateSelector = '[data-course-date-key="course-date-8"]'
-        const switchSelector = '[role="group"][aria-label^="Kursansicht für"]'
-        const button = (label: string) => wrapper.get<HTMLButtonElement>(`${dateSelector} button[aria-label^="${label} für"]`)
+    function stubVisualViewportForMenus() {
+        vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), {
+            width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1,
+        }))
+    }
+
+    function createCourseGamesRowStub(openDateOverview = vi.fn(), openGameSelection = vi.fn()) {
+        return {
+            name: 'CourseGamesRow',
+            props: ['course', 'dates', 'v4Layout'],
+            emits: ['games-updated'],
+            setup(_props: unknown, { expose }: { expose: (value: Record<string, unknown>) => void }) {
+                expose({ openDateOverview, openGameSelection })
+                return {}
+            },
+            template: '<tr class="course-games-row"><th scope="row">Spiele</th><td>Spiele-Detail</td></tr>',
+        }
+    }
+
+    function activeDateMenu() {
+        return new DOMWrapper(document.body).get('.v-overlay--active .course-table-date-actions-menu')
+    }
+
+    it('keeps separate existing lesson rows visible by default in V4 with simplified headers, tooltips, and dialog details', async () => {
+        const { wrapper, courses } = mountCompletionTable(false, true)
+        courses.selected_course.students_info = [
+            { id: 21, user_id: 51, last_name: 'Beispiel A' },
+            { id: 22, user_id: 52, last_name: 'Beispiel B' },
+        ] as never
+        courses.selected_course.course_dates = [{
+            id: 11, date: '2026-10-12', hours: [5], content: '<p>Synthetischer Stoff</p>',
+            adopted_materials: [{ id: 3, title: 'Thema: Verknüpfter Titel' }],
+        }] as never
+        useSchoolHourStore().school_hours = [{ hour: 5, from: '11:35:00', until: '12:25:00' }] as never
 
         try {
-            courses.selected_course.course_dates = [
-                { id: 1, date: '2026-10-12' },
-                { id: 8, date: '2026-10-19' },
-            ] as never
-            await flushPromises()
-            expect(wrapper.find(switchSelector).exists()).toBe(false)
-
             await wrapper.setProps({ v4Layout: true })
-            expect(wrapper.findAll(switchSelector)).toHaveLength(2)
-            const scroll = wrapper.get('.course-table-scroll').element
-            Object.defineProperty(scroll, 'clientWidth', { value: 330 })
-            Object.defineProperty(wrapper.get('.course-table-student-col').element, 'offsetWidth', { value: 130 })
-            const column = wrapper.get(dateSelector).element
-            Object.defineProperties(column, { offsetLeft: { value: 760 }, offsetWidth: { value: 90 } })
-
-            await wrapper.setProps({ viewSwitchDisabled: true })
-            expect(button('Anwesenheiten').element.disabled).toBe(true)
-            await wrapper.setProps({ viewSwitchDisabled: false })
-
-            expect(button('Tabelle').attributes('aria-pressed')).toBe('true')
-
-            await button('Anwesenheiten').trigger('click')
             await flushPromises()
-            expect(button('Anwesenheiten').attributes('aria-pressed')).toBe('true')
-            expect(document.activeElement).toBe(button('Anwesenheiten').element)
-            expect(scroll.scrollLeft).toBe(575)
 
-            await button('Tabelle').trigger('click')
-            await flushPromises()
-            expect(button('Tabelle').attributes('aria-pressed')).toBe('true')
-            expect(document.activeElement).toBe(button('Tabelle').element)
-            expect(scroll.scrollLeft).toBe(575)
+            const header = wrapper.get('th[data-course-date-key="course-date-11"]')
+            expect(wrapper.find('[data-testid="course-table-lesson-details-toggle"]').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-table-open-students"]').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-table-open-works"]').exists()).toBe(false)
 
-            courses.selected_course.course_dates.unshift({ id: 2, date: '2026-10-05' } as never)
-            scroll.scrollLeft = 0
-            await flushPromises()
-            expect(scroll.scrollLeft).toBe(575)
+            const rowClasses = wrapper.findAll('tbody > tr').map(row => row.element.className)
+            const workIndex = rowClasses.findIndex(name => name.includes('course-table-work-row'))
+            const gamesIndex = rowClasses.findIndex(name => name.includes('course-games-row'))
+            const curriculumIndex = rowClasses.findIndex(name => name.includes('course-table-curriculum-row'))
+            const contentIndex = rowClasses.findIndex(name => name.includes('course-table-content-row'))
+            const studentIndex = rowClasses.findIndex(name => name.includes('course-table-row'))
+            expect(workIndex).toBeGreaterThan(-1)
+            expect(gamesIndex).toBe(workIndex + 1)
+            expect(curriculumIndex).toBe(gamesIndex + 1)
+            expect(contentIndex).toBe(curriculumIndex + 1)
+            expect(studentIndex).toBe(contentIndex + 1)
+            expect(wrapper.get('.course-table-work-row').isVisible()).toBe(true)
+            expect(wrapper.get('.course-games-row').isVisible()).toBe(true)
+            expect(wrapper.get('.course-table-curriculum-row').isVisible()).toBe(true)
+            expect(wrapper.get('.course-table-content-row').isVisible()).toBe(true)
+            expect(wrapper.get('.course-games-row').element.hasAttribute('hidden')).toBe(false)
+            expect(wrapper.getComponent({ name: 'CourseGamesRow' }).props('detailsVisible')).toBeUndefined()
+            expect(wrapper.get('.course-table-content-row').text()).toContain('Synthetischer Stoff')
+            expect(wrapper.get('.course-table-work-label').text()).toBe('Arbeiten')
+            expect(wrapper.get('th.course-table-student-col .course-table-header-label').text()).toBe('2 Schüler:innen')
 
-            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            expect(header.get('.course-table-date-title').text()).toBe('Mo, 12.10.')
+            expect(header.find('.course-table-date-hours').exists()).toBe(false)
+            expect(header.find('.course-table-date-time').exists()).toBe(false)
+            expect(header.find('.course-table-date-attendance-actions').exists()).toBe(false)
+            expect(header.get('.course-table-date-actions-trigger').text()).toContain('Terminaktionen')
+            expect(header.find('v-tooltip').attributes('text')).toContain('11:35–12:25')
+            expect(header.find('v-tooltip').attributes('text')).toContain('5. Stunde')
+
+            await header.get('[data-testid="course-date-cancellation-11"]').trigger('click')
+            expect((wrapper.vm as any).cancellationDialog.open).toBe(true)
+            const details = wrapper.get('[data-testid="course-date-cancellation-details"]')
+            expect(details.isVisible()).toBe(true)
+            expect(details.text()).toContain('5. Stunde · 11:35–12:25')
+            ;(wrapper.vm as any).cancellationDialog.open = false
             await flushPromises()
-            expect(wrapper.find(switchSelector).exists()).toBe(false)
+            expect(wrapper.emitted('open-panel')).toBeUndefined()
+
+            await wrapper.setProps({ v4Layout: false })
+            await flushPromises()
+            expect(header.get('.course-table-date-hours').text()).toContain('5. Stunde')
+            expect(header.get('.course-table-date-time').text()).toBe('11:35–12:25')
+            expect(header.find('v-tooltip').exists()).toBe(false)
+            expect(header.find('.course-table-date-actions-trigger').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-date-cancellation-details"]').exists()).toBe(false)
         } finally {
             wrapper.unmount()
         }
     })
 
-    function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false, renderCreationFields = false) {
+    it('switches views via Terminaktionen at the exact same-day unit, restores its menu focus, and hides items when unavailable', async () => {
+        stubVisualViewportForMenus()
+        const { wrapper, courses } = mountCompletionTable(true)
+        const menuButton = (id: number) => wrapper.get(`th[data-course-date-key="course-date-${id}"] .course-table-date-actions-trigger`)
+        const activeMenu = () => new DOMWrapper(document.body).get('.v-overlay--active .course-table-date-actions-menu')
+        const activeViewItems = () => activeMenu().findAll('.course-table-menu-view-item')
+        const closeMenu = async (id: number) => {
+            await (wrapper.vm as any).setCourseDateMenuOpen((courses.selected_course.course_dates as any[]).find(d => d.id === id), false)
+            await flushPromises()
+        }
+
+        try {
+            courses.selected_course.course_dates = [
+                { id: 1, date: '2026-10-12' },
+                { id: 8, date: '2026-10-19' },
+                { id: 9, date: '2026-10-19' },
+            ] as never
+            await flushPromises()
+            expect(wrapper.find('th[data-course-date-key="course-date-9"] .course-table-date-actions-trigger').exists()).toBe(false)
+
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            expect(wrapper.find('[role="group"][aria-label^="Kursansicht für"]').exists()).toBe(false)
+            expect(wrapper.findAll('.course-table-date-actions-trigger')).toHaveLength(3)
+
+            const scroll = wrapper.get('.course-table-scroll').element as HTMLElement
+            Object.defineProperty(scroll, 'clientWidth', { value: 330 })
+            Object.defineProperty(wrapper.get('.course-table-student-col').element, 'offsetWidth', { value: 130 })
+            Object.defineProperties(wrapper.get('th[data-course-date-key="course-date-8"]').element, { offsetLeft: { value: 500 }, offsetWidth: { value: 90 } })
+            Object.defineProperties(wrapper.get('th[data-course-date-key="course-date-9"]').element, { offsetLeft: { value: 800 }, offsetWidth: { value: 90 } })
+
+            await wrapper.setProps({ viewSwitchDisabled: true })
+            await menuButton(9).trigger('click')
+            await flushPromises()
+            expect(activeViewItems()).toHaveLength(2)
+            expect(activeViewItems().every(item => (item.element as HTMLButtonElement).disabled)).toBe(true)
+            ;(activeViewItems()[1].element as HTMLButtonElement).click()
+            await flushPromises()
+            expect(wrapper.emitted('change-view')).toBeUndefined()
+            await closeMenu(9)
+            await new Promise(resolve => setTimeout(resolve, 60))
+
+            await wrapper.setProps({ viewSwitchDisabled: false })
+            await menuButton(9).trigger('click')
+            await flushPromises()
+            expect(activeViewItems()).toHaveLength(2)
+            expect(activeMenu().get('.course-table-menu-view-entries').attributes('aria-pressed')).toBe('true')
+            expect(activeMenu().get('.course-table-menu-view-attendance').attributes('aria-pressed')).toBe('false')
+
+            await activeMenu().get('.course-table-menu-view-attendance').trigger('click')
+            await flushPromises()
+            expect((wrapper.vm as any).tableView).toBe('attendance')
+            expect(document.activeElement).toBe(menuButton(9).element)
+            expect(scroll.scrollLeft).toBe(615)
+
+            await new Promise(resolve => setTimeout(resolve, 60))
+            await menuButton(9).trigger('click')
+            await flushPromises()
+            await activeMenu().get('.course-table-menu-view-entries').trigger('click')
+            await flushPromises()
+            expect((wrapper.vm as any).tableView).toBe('entries')
+            expect(document.activeElement).toBe(menuButton(9).element)
+            expect(scroll.scrollLeft).toBe(615)
+
+            courses.selected_course.course_dates.unshift({ id: 2, date: '2026-10-05' } as never)
+            scroll.scrollLeft = 0
+            await flushPromises()
+            expect(scroll.scrollLeft).toBe(615)
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            await flushPromises()
+            expect((wrapper.vm as any).tableView).toBe('entries')
+            await new Promise(resolve => setTimeout(resolve, 60))
+            await menuButton(9).trigger('click')
+            await flushPromises()
+            expect(activeMenu().findAll('.course-table-menu-view-item')).toHaveLength(0)
+            expect(activeMenu().find('.course-table-menu-open-work').exists()).toBe(true)
+        } finally {
+            ;(wrapper.vm as any).openCourseDateMenuKey = null
+            await flushPromises()
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('delegates V4 Terminaktionen entries doors to existing dialogs and games row actions for empty, free, and unsaved dates', async () => {
+        stubVisualViewportForMenus()
+        const openDateOverview = vi.fn()
+        const openGameSelection = vi.fn()
+        const gamesStub = createCourseGamesRowStub(openDateOverview, openGameSelection)
+        const { wrapper, courses } = mountCompletionTable(true, true, false, false, { CourseGamesRow: gamesStub })
+        courses.selected_course.students_info = [{ id: 10, last_name: 'Beispiel' }] as never
+        courses.selected_course.course_dates = [
+            { id: 21, date: '2026-10-13', hours: [5] },
+            { id: 22, date: '2026-10-14', hours: [5], status: ['free'], free_reason: 'Ferien' },
+            { date: '2026-10-15', hours: [5] },
+        ] as never
+        useSchoolHourStore().school_hours = [{ hour: 5, from: '11:35:00', until: '12:25:00' }] as never
+        const vm = wrapper.vm as any
+        const dates = () => (courses.selected_course.course_dates as any[])
+        const openDateMenu = async (courseDate: { id?: number; date: string }) => {
+            const expectedKey = vm.courseDateScrollKey(courseDate)
+            const activator = wrapper.get(`th[data-course-date-key="${expectedKey}"] .course-table-date-actions-trigger`)
+            if (activator.attributes('aria-expanded') !== 'true') {
+                await activator.trigger('keydown', { key: 'ArrowDown' })
+            }
+            await flushPromises()
+            expect(vm.openCourseDateMenuKey).toBe(expectedKey)
+        }
+
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+
+            // Activator renders a labeled menu button and opens the menu.
+            const activator = wrapper.get('th[data-course-date-key="course-date-21"] .course-table-date-actions-trigger')
+            expect(activator.text()).toContain('Terminaktionen')
+            await activator.trigger('click')
+            await flushPromises()
+            expect(activator.attributes('aria-expanded')).toBe('true')
+            expect(activeDateMenu().text()).toContain('Arbeit anlegen')
+            vm.openCourseDateMenuKey = null
+            await flushPromises()
+
+            await openDateMenu(dates()[0])
+            const menu = activeDateMenu()
+            expect(menu.find('.course-table-menu-details').text()).toContain('11:35–12:25')
+            expect(menu.find('.course-table-menu-details').text()).toContain('5. Stunde')
+            for (const selector of [
+                '.course-table-menu-view-entries', '.course-table-menu-view-attendance', '.course-table-menu-cancellation',
+                '.course-table-menu-open-work', '.course-table-menu-new-work', '.course-table-menu-open-games',
+                '.course-table-menu-add-game', '.course-table-menu-open-curriculum', '.course-table-menu-open-content',
+            ]) {
+                expect(menu.find(selector).exists(), selector).toBe(true)
+            }
+            expect(menu.find('.course-table-menu-bulk-present').exists()).toBe(false)
+
+            await menu.get('.course-table-menu-open-work').trigger('click')
+            await flushPromises()
+            expect(vm.workDialog.open).toBe(true)
+            expect(vm.workDialog.courseDate.id).toBe(21)
+            expect(vm.workDialogFormOpen).toBe(false)
+            expect(vm.openCourseDateMenuKey).toBeNull()
+            vm.closeWorkDialog()
+            await flushPromises()
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-new-work').trigger('click')
+            await flushPromises()
+            expect(vm.workDialog.open).toBe(true)
+            expect(vm.workDialogFormOpen).toBe(true)
+            expect(vm.workDialog.courseDate.id).toBe(21)
+            vm.closeWorkDialog()
+            await flushPromises()
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-open-games').trigger('click')
+            await flushPromises()
+            expect(openDateOverview).toHaveBeenCalledTimes(1)
+            expect(openDateOverview.mock.calls[0][0].id).toBe(21)
+            expect(openDateOverview.mock.calls[0][1]).toBe(activator.element)
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-add-game').trigger('click')
+            await flushPromises()
+            expect(openGameSelection).toHaveBeenCalledTimes(1)
+            expect(openGameSelection.mock.calls[0][0].id).toBe(21)
+            expect(openGameSelection.mock.calls[0][1]).toBe(activator.element)
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-open-curriculum').trigger('click')
+            await flushPromises()
+            expect(wrapper.emitted('manage-curriculum')).toHaveLength(1)
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-open-content').trigger('click')
+            await flushPromises()
+            expect(vm.contentDialog.open).toBe(true)
+            expect(vm.contentDialog.courseDate.id).toBe(21)
+            vm.closeContentDialog()
+            await flushPromises()
+
+            await openDateMenu(dates()[0])
+            await activeDateMenu().get('.course-table-menu-cancellation').trigger('click')
+            await flushPromises()
+            expect(vm.cancellationDialog.open).toBe(true)
+            expect(vm.cancellationDialog.courseDate.id).toBe(21)
+            expect(wrapper.get('[data-testid="course-date-cancellation-details"]').text()).toContain('11:35–12:25')
+            vm.cancellationDialog.open = false
+            await flushPromises()
+
+            await wrapper.get('[data-testid="course-date-cancellation-21"]').trigger('click')
+            expect(vm.cancellationDialog.open).toBe(true)
+            vm.cancellationDialog.open = false
+            await flushPromises()
+
+            // Free date keeps the existing category doors enabled (no new guards) and shows its reason.
+            await openDateMenu(dates()[1])
+            expect(activeDateMenu().find('.course-table-menu-details').text()).toContain('Ferien')
+            expect(activeDateMenu().get('.course-table-menu-new-work').attributes('disabled')).toBeUndefined()
+            expect(activeDateMenu().get('.course-table-menu-open-content').attributes('disabled')).toBeUndefined()
+            vm.openCourseDateMenuKey = null
+            await flushPromises()
+
+            // Date without id disables Spiel hinzufügen and never calls the games selection action.
+            await openDateMenu(dates()[2])
+            const addGame = activeDateMenu().get('.course-table-menu-add-game')
+            expect(addGame.attributes('disabled')).toBeDefined()
+            await addGame.trigger('click')
+            await flushPromises()
+            expect(openGameSelection).toHaveBeenCalledTimes(1)
+            vm.openCourseDateMenuKey = null
+            await flushPromises()
+
+            // Category visibility flags also apply to the menu.
+            useAdminStore().config = {
+                user: { teaching_show_works: false, teaching_show_games: false, teaching_curricula_enabled: false },
+            } as never
+            await flushPromises()
+            await openDateMenu(dates()[0])
+            expect(activeDateMenu().find('.course-table-menu-open-work').exists()).toBe(false)
+            expect(activeDateMenu().find('.course-table-menu-open-games').exists()).toBe(false)
+            expect(activeDateMenu().find('.course-table-menu-open-curriculum').exists()).toBe(false)
+            expect(activeDateMenu().find('.course-table-menu-open-content').exists()).toBe(true)
+        } finally {
+            vm.openCourseDateMenuKey = null
+            await flushPromises()
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('moves the three bulk attendance actions into the V4 Terminaktionen menu with existing confirmation dialogs', async () => {
+        stubVisualViewportForMenus()
+        const { wrapper, courses } = mountCompletionTable(true, true)
+        courses.selected_course.students_info = [{ id: 10, last_name: 'Beispiel' }] as never
+        courses.selected_course.course_dates = [
+            { id: 31, date: '2026-10-13', hours: [2], attendance: {} },
+            { id: 32, date: '2026-10-14', hours: [2], status: ['free'] },
+        ] as never
+        const vm = wrapper.vm as any
+        const openDateMenu = async (id: number) => {
+            const activator = wrapper.get(`[data-testid="course-date-actions-${id}"]`)
+            const expectedKey = vm.courseDateScrollKey({ id })
+            if (activator.attributes('aria-expanded') !== 'true') {
+                await activator.trigger('keydown', { key: 'ArrowDown' })
+            }
+            await flushPromises()
+            expect(vm.openCourseDateMenuKey).toBe(expectedKey)
+        }
+
+        try {
+            await wrapper.setProps({ v4Layout: true, view: 'attendance' })
+            await flushPromises()
+            expect(vm.tableView).toBe('attendance')
+            expect(wrapper.find('.course-table-date-attendance-actions').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-table-lesson-row"]').exists()).toBe(false)
+
+            await openDateMenu(31)
+            expect(activeDateMenu().find('.course-table-menu-view-attendance').attributes('aria-pressed')).toBe('true')
+            expect(activeDateMenu().find('.course-table-menu-new-work').exists()).toBe(false)
+            expect(activeDateMenu().findAll('.course-table-menu-bulk-present, .course-table-menu-bulk-absent, .course-table-menu-bulk-reset')).toHaveLength(3)
+
+            for (const [selector, expectedPresent] of [
+                ['.course-table-menu-bulk-present', true],
+                ['.course-table-menu-bulk-absent', false],
+                ['.course-table-menu-bulk-reset', null],
+            ] as const) {
+                await openDateMenu(31)
+                await activeDateMenu().get(selector).trigger('click')
+                await flushPromises()
+                expect(vm.bulkAttendanceDialog.open).toBe(true)
+                expect(vm.bulkAttendanceDialog.present).toBe(expectedPresent)
+                expect(vm.bulkAttendanceDialog.courseDate.id).toBe(31)
+                expect(vm.openCourseDateMenuKey).toBeNull()
+                expect(wrapper.text()).toContain(expectedPresent === null ? 'Anwesenheitsspalte zurücksetzen' : 'Anwesenheit setzen')
+                vm.closeBulkAttendanceDialog()
+                await flushPromises()
+            }
+
+            await openDateMenu(32)
+            expect(activeDateMenu().find('.course-table-menu-bulk-present').exists()).toBe(false)
+            expect(activeDateMenu().find('.course-table-menu-cancellation').exists()).toBe(true)
+        } finally {
+            vm.openCourseDateMenuKey = null
+            await flushPromises()
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('shows explicit text warnings for incomplete past lessons in the V4 header while keeping Anw. offen and Entfallen visible', async () => {
+        const { wrapper, courses } = mountCompletionTable()
+        courses.selected_course.students_info = [{ id: 10, last_name: 'Beispiel' }] as never
+        courses.selected_course.course_dates = [
+            { id: 41, date: '2026-10-12', hours: [2], content: '', attendance_checked: true },
+            { id: 42, date: '2026-10-12', hours: [2], content: '<p>Stoff</p>', attendance_checked: false },
+            { id: 43, date: '2026-10-19', hours: [2], status: ['entfaellt'] },
+        ] as never
+
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-14T10:00:00Z') })
+            await flushPromises()
+
+            const header41 = wrapper.get('th[data-course-date-key="course-date-41"]')
+            expect(header41.get('.course-table-date-warning-note').text()).toBe('Stoff fehlt')
+            expect(header41.attributes('aria-description')).toContain('Stoff fehlt')
+            expect(header41.get('.course-table-date-attendance-summary').text()).toContain('1/1')
+
+            const header42 = wrapper.get('th[data-course-date-key="course-date-42"]')
+            expect(header42.get('.course-table-date-attendance-summary').text()).toContain('Anw. offen')
+
+            const header43 = wrapper.get('th[data-course-date-key="course-date-43"]')
+            expect(header43.get('.course-table-date-attendance-summary').text()).toContain('Entfallen')
+
+            await wrapper.setProps({ v4Layout: false })
+            expect(wrapper.find('.course-table-date-warning-note').exists()).toBe(false)
+            expect(wrapper.findAll('th.course-table-date-col--warning')).toHaveLength(2)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('keeps the V4 table counts and semester controls without a PDF action', async () => {
+        const { wrapper } = mountCompletionTable()
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+
+            expect(wrapper.findComponent({ name: 'ItsGridBox' }).exists()).toBe(false)
+            expect(wrapper.find('.course-table-heading').exists()).toBe(false)
+            expect(wrapper.findAll('.v-chip').some(chip => chip.text().includes('Schüler:innen') || chip.text().includes('Termine'))).toBe(false)
+
+            const dateCount = wrapper.get('[data-testid="course-table-date-count"]')
+            expect(dateCount.text()).toBe(`${(wrapper.vm as any).sortedCourseDates.length} Termine`)
+            expect(wrapper.findAll('th.course-table-student-col .course-table-header-label')).toHaveLength(1)
+            expect(wrapper.get('th.course-table-student-col .course-table-header-label').text()).toContain('Schüler:innen')
+
+            const period = wrapper.get('[data-testid="course-table-semester-selection"]')
+            expect(period.find('[data-testid="course-table-overview-pdf-button"]').exists()).toBe(false)
+            const buttons = period.get('[role="group"][aria-label="Zeitraum"]').findAll('button')
+            expect(buttons.map(button => button.text())).toEqual(['1. Semester', '2. Semester', 'Beide Semester'])
+            expect(period.element.compareDocumentPosition(wrapper.get('[data-testid="course-table"]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+            await wrapper.setProps({ v4Layout: false })
+            expect(wrapper.get('[data-testid="course-table-overview-pdf-button"]').classes()).toContain('v-btn--variant-flat')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('renders the full semester labels and emits the chosen semester', async () => {
+        const { wrapper } = mountCompletionTable()
+        try {
+            const buttons = wrapper.get('[data-testid="course-table-semester-selection"] [role="group"]').findAll('button')
+            expect(buttons.map(button => button.text())).toEqual(['1. Semester', '2. Semester', 'Beide Semester'])
+
+            for (const [index, semester] of [1, 2, 3].entries()) {
+                await buttons[index].trigger('click')
+                expect(wrapper.emitted('update:activeSemester')?.at(-1)).toEqual([semester])
+                await wrapper.setProps({ activeSemester: semester })
+            }
+        } finally { wrapper.unmount() }
+    })
+
+    it.each([
+        {
+            scenario: 'today',
+            courseDates: [
+                { id: 41, date: '2026-10-05' },
+                { id: 42, date: '2026-10-12' },
+                { id: 43, date: '2026-10-19' },
+            ],
+            targetId: 42,
+            label: 'Zum heutigen Termin',
+        },
+        {
+            scenario: 'next upcoming date',
+            courseDates: [
+                { id: 41, date: '2026-10-05' },
+                { id: 42, date: '2026-10-11' },
+                { id: 43, date: '2026-10-19' },
+                { id: 44, date: '2026-10-26' },
+            ],
+            targetId: 43,
+            label: 'Zum nächsten Termin',
+        },
+    ])('jumps to the marked $scenario column with the existing scroll geometry and focuses its header', async ({ courseDates, targetId, label }) => {
+        const { wrapper, courses } = mountCompletionTable(true)
+        courses.selected_course.course_dates = courseDates as never
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-12T10:00:00Z') })
+            await flushPromises()
+            expect(wrapper.get('thead th[aria-current="date"]').attributes('data-course-date-key'))
+                .toBe(`course-date-${targetId}`)
+
+            const button = wrapper.get('[data-testid="course-table-jump-to-date"]')
+            expect(button.text()).toBe(label)
+
+            const scroll = wrapper.get('.course-table-scroll').element as HTMLElement
+            Object.defineProperty(scroll, 'clientWidth', { value: 330 })
+            Object.defineProperty(wrapper.get('.course-table-student-col').element, 'offsetWidth', { value: 130 })
+            const column = wrapper.get(`th[data-course-date-key="course-date-${targetId}"]`).element as HTMLElement
+            Object.defineProperties(column, { offsetLeft: { value: 760 }, offsetWidth: { value: 90 } })
+            scroll.scrollLeft = 0
+
+            await button.trigger('click')
+            expect(scroll.scrollLeft).toBe(575)
+            expect(document.activeElement).toBe(column)
+        } finally { wrapper.unmount() }
+    })
+
+    it.each([
+        {
+            scenario: 'only past dates exist',
+            courseDates: [{ id: 41, date: '2026-10-05' }, { id: 42, date: '2026-10-11' }],
+            props: {},
+        },
+        {
+            scenario: 'upcoming dates lie outside the active semester',
+            courseDates: [{ id: 41, date: '2026-10-05' }, { id: 43, date: '2026-11-02' }],
+            props: { activeSemester: 1, semesterTwoStartDate: '2026-11-01' },
+        },
+        {
+            scenario: 'upcoming dates are all free and therefore unmarked',
+            courseDates: [{ id: 41, date: '2026-10-05' }, { id: 43, date: '2026-10-19', status: ['free'] }],
+            props: {},
+        },
+    ])('hides the jump-to-date button when no term is marked: $scenario', async ({ courseDates, props }) => {
+        const { wrapper, courses } = mountCompletionTable()
+        courses.selected_course.course_dates = courseDates as never
+        try {
+            await wrapper.setProps(props)
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-12T10:00:00Z') })
+            expect(wrapper.find('thead th[aria-current="date"]').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-table-jump-to-date"]').exists()).toBe(false)
+        } finally { wrapper.unmount() }
+    })
+
+    function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false, renderCreationFields = false, extraStubs: Record<string, unknown> = {}) {
         const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: action => !['setCompletion', 'updateNetworkTestSummary'].includes(action) })
         const date = { id: 1, date: '2026-10-12' }
         const courses = useCourseStore(pinia)
@@ -374,9 +857,9 @@ describe('CourseTable manual work completion', () => {
             view: 'entries',
             onChangeView: (view: string) => wrapper.setProps({ view }),
         }, global: {
-            plugins: [pinia, createVuetify({ components: { VBtn, VBtnToggle, VTextField, ...(renderTooltips ? { VTooltip } : {}) } })],
+            plugins: [pinia, createVuetify({ components: { VBtn, VBtnToggle, VMenu, VTextField, ...(renderTooltips ? { VTooltip } : {}) } })],
             components: {
-                'v-btn': VBtn, 'v-btn-toggle': VBtnToggle,
+                'v-btn': VBtn, 'v-btn-toggle': VBtnToggle, 'v-menu': VMenu,
                 ...(renderActionButtons ? { 'v-text-field': VTextField } : {}),
                 ...(renderTooltips ? { 'v-tooltip': VTooltip } : {}),
             }, stubs: {
@@ -384,6 +867,7 @@ describe('CourseTable manual work completion', () => {
                 WorkImportActions: true, WorkAiExport: true, WorkEvaluationPdf: true, WorkDropboxSource: true,
                 CourseStudentNotes: true, CourseStudentIndicators: true, CurriculumPdfPreview: true, ItsRichTextEditor: true,
                 'v-btn': renderActionButtons ? { template: '<button><slot /></button>' } : false, VBtn: false,
+                'v-menu': false, VMenu: false,
                 ...(renderActionButtons ? { 'v-text-field': false, VTextField: false } : {}),
                 ...(renderCreationFields ? { 'v-text-field': creationTextField, VTextField: creationTextField } : {}),
                 ...(renderTooltips ? { 'v-tooltip': false, VTooltip: false } : {}),
@@ -392,6 +876,7 @@ describe('CourseTable manual work completion', () => {
                 'v-date-input': renderActionButtons ? { name: 'DeadlineDateInput', template: '<div />' } : true,
                 'v-list-subheader': true, 'v-divider': true, 'v-checkbox': true, 'v-switch': true,
                 'v-dialog': { props: ['modelValue'], template: '<div><slot name="activator" :props="{}" /><slot v-if="modelValue" /></div>' },
+                ...extraStubs,
             },
         } })
         return { wrapper, works, courses, date, first, second }
@@ -8379,7 +8864,7 @@ describe('CourseTable', () => {
 
         expect(source).toContain('data-testid="course-table-overview-pdf-button"')
         expect(source).toContain('title="Kursübersicht als PDF öffnen"')
-        expect(source.replace(/\r\n/g, '\n')).toContain('class="ml-auto"\n                    color="error"')
+        expect(source).toContain('data-testid="course-table-date-count"')
         expect(source.indexOf('data-testid="course-table-overview-pdf-button"'))
             .toBeGreaterThan(source.indexOf('<v-btn-toggle v-model="selectedSemester"'))
         expect(source).toContain("import { courseOverviewPdf }")
@@ -8399,13 +8884,13 @@ describe('CourseTable', () => {
         expect(source).not.toContain('data-testid="course-table-view-card"')
         expect(source).not.toContain('class="course-table-view-tabs"')
         expect(source).not.toContain('@update:model-value="changeTableView"')
-        expect(source).toContain("tableView === 'attendance' ? 'Anwesenheiten' : 'Tabelle'")
+        expect(source).not.toContain('ItsGridBox')
+        expect(source).not.toContain('course-table-heading')
+        expect(source).not.toContain('#header-actions')
+        expect(source).toContain('data-testid="course-table-date-count"')
         expect(source).toContain('data-testid="course-table-semester-selection"')
-        expect(source).toContain('class="w-100"')
+        expect(source).toContain('class="w-100 course-table-panel"')
         expect(source).toContain('<v-btn-toggle v-model="selectedSemester" mandatory')
-        expect(source).toMatch(/<v-btn :value="1"[^>]*>1\. Sem<\/v-btn>/)
-        expect(source).toMatch(/<v-btn :value="2"[^>]*>2\. Sem<\/v-btn>/)
-        expect(source).toMatch(/<v-btn :value="3"[^>]*>Sem 1\+2<\/v-btn>/)
         expect(source).toContain('position: sticky;')
         expect(source).toContain('class="course-table-title-row"')
         expect(source).toContain('class="course-table-work-row"')
@@ -8622,7 +9107,6 @@ describe('CourseTable', () => {
         expect(source).toContain('text-orientation: mixed;')
         expect(source).toContain('font-size: 1.24rem;')
         expect(source).toContain('letter-spacing: 0.08em;')
-        expect(source).toContain('opacity: 0.42;')
         expect(source.replace(/\r\n/g, '\n')).toContain('.course-table-entry-cell--free-reason {\n    overflow: hidden;')
         expect(source).toContain('width: 88px;')
         expect(source).toContain('position: absolute;')
@@ -8654,7 +9138,7 @@ describe('CourseTable', () => {
         expect(source).toContain('v-if="entryExpectsProperty(entry)"')
         expect(source).not.toContain("{{ compactCellEntryGrade(entry) || 'NA' }}")
         expect(source).toMatch(/\.course-table-entry-cell-badge \{[\s\S]*font-weight: 400;/u)
-        expect(source).toMatch(/\.course-table-entry-cell-grade--missing \{[\s\S]*color: rgb\(var\(--v-theme-error\)\);[\s\S]*font-weight: 400;/u)
+        expect(source).toMatch(/\.course-table-entry-cell-grade--missing \{[^}]*font-weight: 400;/u)
         expect(source).not.toContain('class="course-table-entry-cell-comment"')
         expect(source).not.toContain('{{ entry.description }}')
         expect(source).toContain('content-class="course-table-entry-tooltip"')

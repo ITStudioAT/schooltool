@@ -369,6 +369,44 @@ describe('Teaching page navigation', () => {
         })
     })
 
+    it('forwards V4 course picker changes to course selection without resetting the same course', () => {
+        const handleCourseSelect = vi.fn()
+        const courses = [{ id: 16, title: 'Mathematik' }, { id: 21, title: 'Deutsch' }]
+        const ctx = {
+            selected_course: courses[0],
+            displayedCourses: courses,
+            isNavigationLocked: false,
+            isStudentDetailActive: false,
+            handleCourseSelect,
+        }
+
+        ;(Teaching as any).methods.handleCoursePickerChange.call(ctx, { target: { value: '16' } })
+        expect(handleCourseSelect).not.toHaveBeenCalled()
+
+        ;(Teaching as any).methods.handleCoursePickerChange.call(ctx, { target: { value: '21' } })
+        expect(handleCourseSelect).toHaveBeenCalledTimes(1)
+        expect(handleCourseSelect).toHaveBeenCalledWith(courses[1])
+
+        handleCourseSelect.mockClear()
+        ctx.isNavigationLocked = true
+        ;(Teaching as any).methods.handleCoursePickerChange.call(ctx, { target: { value: '16' } })
+        expect(handleCourseSelect).not.toHaveBeenCalled()
+    })
+
+    it('keeps legacy course buttons outside V4 courses and wires V4 head slots to existing handlers', () => {
+        const source = readFileSync(resolve('resources/js/pages/admin/teaching/Teaching.vue'), 'utf8')
+        expect(source).toContain('v-if="main_action === \'overview\' && !v4TeachingCourse"')
+        expect(source).toContain('#course-picker')
+        expect(source).toContain('#course-actions')
+        expect(source).toContain('aria-label="Kurs"')
+        expect(source).toContain('data-testid="teaching-course-back"')
+        expect(source).toContain('@click="handleCourseClear"')
+        expect(source).toContain('@change="handleCoursePickerChange"')
+        expect(source).toContain('@click="handleEditCourse"')
+        expect(source).toContain('@click="show_delete_confirm = true"')
+        expect(source).toContain('courseStore?.courseHasProblems(course)')
+    })
+
     it('does not aggregate courses without a selected teaching context', () => {
         const ctx = {
             lessonContextKey: null,
@@ -874,7 +912,7 @@ describe('Teaching page navigation', () => {
             fs.readFile('resources/js/pages/admin/teaching/Teaching.vue', 'utf8')
         )
 
-        expect(source).toContain('v-if="main_action === \'overview\'"')
+        expect(source).toContain('v-if="main_action === \'overview\' && !v4TeachingCourse"')
         expect(source).not.toContain('v-if="courses.length && main_action === \'overview\'"')
         expect(source).toContain('v-if="!courses.length" class="teaching-subnav__empty" role="status"')
         expect(source).toContain('Noch keine Fächer vorhanden.')

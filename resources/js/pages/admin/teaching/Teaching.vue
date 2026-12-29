@@ -24,64 +24,67 @@
         <Transition name="teaching-chrome" :css="animateTeachingChrome">
             <div v-if="!isCurriculumDetail" class="teaching-chrome">
                 <div class="teaching-chrome__body">
-                    <section class="teaching-context mb-3" aria-label="Unterricht und Schuljahr">
-                        <div class="teaching-context__items">
-                            <div v-for="item in headerStatusItems" :key="item.key" class="teaching-context__item">
-                                <v-icon :icon="item.icon" size="17" />
-                                <span>{{ item.text }}</span>
-                            </div>
-                            <div v-if="!lessonStatusNote" class="teaching-context__empty">
-                                <v-icon icon="mdi-calendar-clock" size="17" />
-                                <span>{{ lessonAvailabilityLabel }}</span>
-                            </div>
-                            <template v-if="v4TeachingWorkspace">
-                                <div v-if="teacherCoursesLabel" class="teaching-context__item">
-                                    <v-icon icon="mdi-book-open-variant-outline" size="17" />
-                                    <span>{{ teacherCoursesLabel }}</span>
+                    <details class="teaching-context mb-3" aria-label="Unterricht und Schuljahr">
+                        <summary class="teaching-context__toggle">Unterricht und Schuljahr</summary>
+                        <div class="teaching-context__body">
+                            <div class="teaching-context__items">
+                                <div v-for="item in headerStatusItems" :key="item.key" class="teaching-context__item">
+                                    <v-icon :icon="item.icon" size="17" />
+                                    <span>{{ item.text }}</span>
                                 </div>
-                                <div v-if="teacherMetricsLabel" class="teaching-context__item">
-                                    <v-icon icon="mdi-account-group-outline" size="17" />
-                                    <span>{{ teacherMetricsLabel }}</span>
+                                <div v-if="!lessonStatusNote" class="teaching-context__empty">
+                                    <v-icon icon="mdi-calendar-clock" size="17" />
+                                    <span>{{ lessonAvailabilityLabel }}</span>
                                 </div>
-                            </template>
-                        </div>
-                        <div class="teaching-context__progress">
-                            <div class="teaching-context__progress-heading">
-                                <v-icon icon="mdi-chart-timeline-variant-shimmer" size="19" />
-                                <div class="teaching-context__metrics">
-                                    <div class="teaching-context__progress-label">{{ schoolyearProgressLabel }}</div>
-                                    <div class="teaching-context__semester">{{ currentSemesterProgressLabel || 'Semesterfortschritt nicht verfügbar' }}</div>
-                                    <div v-for="period in courseUnitCounts?.periods" :key="period.label" class="teaching-context__course-period"
-                                        :title="[
-                                            `${period.past} beendet · ${period.future} bevorstehend`,
-                                            `Unterrichtseinheiten laut Kursplan · ${selectedSchoolyearLabel}`,
-                                            period.unknown ? `${period.unknown} ohne vollständige Uhrzeit` : '',
-                                            courseUnitCounts.note,
-                                        ].filter(Boolean).join(' · ')">
-                                        {{ period.label }}:
-                                        <strong aria-hidden="true"><span class="teaching-context__count--past">{{ period.past }}</span>/<span class="teaching-context__count--future">{{ period.future }}</span></strong>
-                                        <span class="d-sr-only">{{ period.past }} beendet, {{ period.future }} bevorstehend</span>
+                                <template v-if="v4TeachingWorkspace">
+                                    <div v-if="teacherCoursesLabel" class="teaching-context__item">
+                                        <v-icon icon="mdi-book-open-variant-outline" size="17" />
+                                        <span>{{ teacherCoursesLabel }}</span>
+                                    </div>
+                                    <div v-if="teacherMetricsLabel" class="teaching-context__item">
+                                        <v-icon icon="mdi-account-group-outline" size="17" />
+                                        <span>{{ teacherMetricsLabel }}</span>
+                                    </div>
+                                </template>
+                            </div>
+                            <div class="teaching-context__progress">
+                                <div class="teaching-context__progress-heading">
+                                    <v-icon icon="mdi-chart-timeline-variant-shimmer" size="19" />
+                                    <div class="teaching-context__metrics">
+                                        <div class="teaching-context__progress-label">{{ schoolyearProgressLabel }}</div>
+                                        <div class="teaching-context__semester">{{ currentSemesterProgressLabel || 'Semesterfortschritt nicht verfügbar' }}</div>
+                                        <div v-for="period in courseUnitCounts?.periods" :key="period.label" class="teaching-context__course-period"
+                                            :title="[
+                                                `${period.past} beendet · ${period.future} bevorstehend`,
+                                                `Unterrichtseinheiten laut Kursplan · ${selectedSchoolyearLabel}`,
+                                                period.unknown ? `${period.unknown} ohne vollständige Uhrzeit` : '',
+                                                courseUnitCounts.note,
+                                            ].filter(Boolean).join(' · ')">
+                                            {{ period.label }}:
+                                            <strong aria-hidden="true"><span class="teaching-context__count--past">{{ period.past }}</span>/<span class="teaching-context__count--future">{{ period.future }}</span></strong>
+                                            <span class="d-sr-only">{{ period.past }} beendet, {{ period.future }} bevorstehend</span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                            <div v-if="schoolyearStats" class="teaching-context__progress-track">
-                                <v-progress-linear
-                                    :model-value="schoolyearStats.progress"
-                                    :aria-label="schoolyearProgressLabel"
-                                    color="#86efac"
-                                    bg-color="#ef4444"
-                                    :bg-opacity="0.62"
-                                    height="9"
-                                    rounded
-                                    rounded-bar />
-                                <span v-if="schoolyearSemesterStartProgress !== null"
-                                    class="teaching-context__progress-marker"
-                                    :style="{ left: `${schoolyearSemesterStartProgress}%` }"
-                                    aria-label="Beginn des 2. Semesters"
-                                    title="Beginn des 2. Semesters"></span>
+                                <div v-if="schoolyearStats" class="teaching-context__progress-track">
+                                    <v-progress-linear
+                                        :model-value="schoolyearStats.progress"
+                                        :aria-label="schoolyearProgressLabel"
+                                        color="#86efac"
+                                        bg-color="#ef4444"
+                                        :bg-opacity="0.62"
+                                        height="9"
+                                        rounded
+                                        rounded-bar />
+                                    <span v-if="schoolyearSemesterStartProgress !== null"
+                                        class="teaching-context__progress-marker"
+                                        :style="{ left: `${schoolyearSemesterStartProgress}%` }"
+                                        aria-label="Beginn des 2. Semesters"
+                                        title="Beginn des 2. Semesters"></span>
+                                </div>
                             </div>
                         </div>
-                    </section>
+                    </details>
                 </div>
             </div>
         </Transition>
@@ -213,7 +216,7 @@
             v-if="main_action !== 'administration'"
             :class="v4TeachingWorkspace ? 'teaching-panel' : 'teaching-panel--legacy'">
             <v-sheet
-                v-if="main_action === 'overview'"
+                v-if="main_action === 'overview' && !v4TeachingCourse"
                 rounded="xl"
                 class="teaching-subnav mb-2"
                 :class="{ 'is-locked': isNavigationLocked || isStudentDetailActive }">
@@ -311,7 +314,61 @@
                 <Overview
                     v-if="main_action === 'overview'"
                     :v4-teaching-table="v4TeachingTable"
-                    :v4-course-layout="v4TeachingCourse" />
+                    :v4-course-layout="v4TeachingCourse">
+                    <template v-if="v4TeachingCourse" #course-picker>
+                        <div class="teaching-course-picker">
+                            <v-btn
+                                variant="text"
+                                size="small"
+                                class="teaching-course-back-btn text-none"
+                                prepend-icon="mdi-arrow-left"
+                                data-testid="teaching-course-back"
+                                :disabled="isNavigationLocked || isStudentDetailActive"
+                                @click="handleCourseClear">
+                                Übersicht
+                            </v-btn>
+                            <select
+                                aria-label="Kurs"
+                                class="teaching-course-select"
+                                data-testid="teaching-course-select"
+                                :value="selected_course?.id ?? ''"
+                                :disabled="isNavigationLocked || isStudentDetailActive || !displayedCourses.length"
+                                @change="handleCoursePickerChange">
+                                <option v-for="course in displayedCourses" :key="course.id" :value="course.id">{{ course.title }}{{ courseStore?.courseHasProblems(course) ? ' !' : '' }}</option>
+                            </select>
+                        </div>
+                    </template>
+                    <template v-if="v4TeachingCourse" #course-actions>
+                        <v-menu location="bottom end" content-class="teaching-course-actions-menu">
+                            <template #activator="{ props }">
+                                <v-btn
+                                    v-bind="props"
+                                    variant="text"
+                                    size="small"
+                                    icon="mdi-dots-horizontal"
+                                    class="teaching-course-actions-btn"
+                                    aria-label="Kursaktionen"
+                                    title="Kursaktionen"
+                                    data-testid="teaching-course-actions"
+                                    :disabled="isNavigationLocked || isStudentDetailActive" />
+                            </template>
+                            <v-list density="compact" min-width="180">
+                                <v-list-item
+                                    prepend-icon="mdi-pencil-outline"
+                                    title="Bearbeiten"
+                                    data-testid="teaching-course-edit"
+                                    :disabled="isNavigationLocked || isStudentDetailActive"
+                                    @click="handleEditCourse" />
+                                <v-list-item
+                                    prepend-icon="mdi-delete-outline"
+                                    title="Löschen"
+                                    data-testid="teaching-course-delete"
+                                    :disabled="isNavigationLocked || isStudentDetailActive"
+                                    @click="show_delete_confirm = true" />
+                            </v-list>
+                        </v-menu>
+                    </template>
+                </Overview>
                 <template v-if="main_action === 'reports'">
                     <v-col cols="12" class="pb-1">
                         <section class="teaching-section-nav" aria-label="Auswertungen">
@@ -1149,6 +1206,15 @@ export default {
                 || statusStr.includes('entfällt')
                 || statusStr.includes('entfallen')
         },
+        handleCoursePickerChange(event) {
+            if (this.isNavigationLocked || this.isStudentDetailActive) return
+            const courseId = Number(event?.target?.value)
+            if (!courseId || Number(this.selected_course?.id) === courseId) return
+            const course = this.displayedCourses.find((item) => Number(item.id) === courseId)
+            if (!course) return
+
+            this.handleCourseSelect(course)
+        },
         handleCourseSelect(course) {
             if (this.selected_course?.id === course.id) {
                 this.handleCourseClear()
@@ -1373,15 +1439,38 @@ export default {
 }
 
 .teaching-context {
+    border: 1px solid #e7e9ef;
+    border-radius: 12px;
+    background: #ffffff;
+    color: #25332c;
+}
+
+.teaching-context__toggle {
+    padding: 9px 16px;
+    border-radius: inherit;
+    color: var(--v4-teaching-ink, #205576);
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.teaching-context__toggle:hover {
+    background: var(--v4-teaching-tint, #eaf3fa);
+}
+
+.teaching-context__toggle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
+
+.teaching-context__body {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 18px 32px;
     padding: 16px 20px;
-    border: 1px solid #e7e9ef;
-    border-radius: 12px;
-    background: #ffffff;
-    color: #25332c;
+    border-top: 1px solid var(--v4-line, #e7e9ef);
 }
 
 .teaching-context__items {
@@ -1442,11 +1531,10 @@ export default {
 }
 
 @media (max-width: 599px) {
-    .teaching-page--v4-workspace .teaching-context { display: none; }
     .teaching-page--v4-mobile-navigation { display: flex; flex-direction: column; }
     .teaching-page--v4-mobile-navigation .teaching-chrome--mobile { order: -1; }
 
-    .teaching-context { padding: 14px; }
+    .teaching-context__body { padding: 14px; }
     .teaching-context__progress { flex-basis: 100%; }
     .teaching-context__metrics {
         display: grid;
@@ -1517,6 +1605,68 @@ export default {
 
 .teaching-nav.is-locked {
     opacity: 0.68;
+}
+
+.teaching-course-picker {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.teaching-course-back-btn,
+.teaching-course-actions-btn {
+    min-height: 36px;
+    color: var(--v4-teaching-ink, #205576) !important;
+    letter-spacing: 0;
+}
+
+.teaching-course-back-btn {
+    flex: 0 0 auto;
+}
+
+.teaching-course-select {
+    box-sizing: border-box;
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 150px;
+    max-width: 280px;
+    min-height: 36px;
+    padding: 4px 26px 4px 9px;
+    border: 1px solid #aebcc8;
+    border-radius: 4px;
+    background: #ffffff;
+    color: #233147;
+    font: inherit;
+    font-size: 0.92rem;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+@media (max-width: 1024px) {
+    .teaching-course-picker {
+        flex-wrap: nowrap;
+    }
+
+    .teaching-course-select {
+        flex: 0 1 auto;
+        min-width: 130px;
+        max-width: 100%;
+    }
+}
+
+.teaching-course-select:focus-visible {
+    outline: 2px solid #155c88;
+    outline-offset: 1px;
+}
+
+.teaching-course-select:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .teaching-subnav {

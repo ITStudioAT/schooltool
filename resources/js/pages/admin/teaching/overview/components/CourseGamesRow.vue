@@ -108,6 +108,7 @@ const TeachingGames = defineAsyncComponent(() => import('@/pages/admin/teachingT
 const NetworksGame = defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworksGame.vue'))
 const props = defineProps({ course: { type: Object, required: true }, dates: { type: Array, required: true }, v4Layout: Boolean })
 const emit = defineEmits(['games-updated'])
+defineExpose({ openDateOverview, openGameSelection })
 const selecting = ref(false), selectedDate = ref(null), selectedGame = ref(null), saving = ref(false), assignmentError = ref('')
 const dateOverview = ref(false)
 let dialogTrigger = null
@@ -180,8 +181,10 @@ function restoreFocus() {
 function showAll(trigger) { resetSelection(); openDialog(trigger) }
 function showDateOverview(courseDate, event) {
     const trigger = event.currentTarget.querySelector('.course-date-cell-action')
-    if (!trigger) return
+    if (trigger) openDateOverview(courseDate, trigger)
+}
 
+function openDateOverview(courseDate, trigger = null) {
     resetSelection()
     selectedDate.value = courseDate
     dateOverview.value = true
@@ -194,7 +197,15 @@ function showSession(session, courseDate = null) {
         ?? dateEntries.value.find(entry => entry.rounds.some(round => round.id === session.id))?.courseDate ?? null
     openDialog()
 }
-function showSelection(courseDate) { resetSelection(); selectedDate.value = courseDate; selecting.value = true; dialogOpen.value = true }
+function showSelection(courseDate) { openGameSelection(courseDate) }
+function openGameSelection(courseDate, trigger = null) {
+    if (!courseDate?.id) return
+
+    resetSelection()
+    selectedDate.value = courseDate
+    selecting.value = true
+    openDialog(trigger)
+}
 function showGame(game, courseDate) {
     resetSelection()
     selectedDate.value = courseDate
@@ -253,7 +264,12 @@ onBeforeUnmount(() => request?.abort())
 <style scoped>
 .course-games-label, .course-games-cell { border: 1px solid #cbd5e1; padding: 8px; vertical-align: top; text-align: left; font-size: 0.78rem; background: #f0f9ff; color: #243447; }
 .course-games-label { position: sticky; left: 0; z-index: 2; }
-.course-games-row--v4 .course-games-cell { height: 58px; position: relative; }
+.course-games-row--v4 .course-games-cell {
+    height: 58px;
+    /* Keep game cards and actions below the sticky row label. */
+    isolation: isolate;
+    position: relative;
+}
 .course-games-row--v4 .course-games-cell:has(> .course-date-cell-action):has(> .course-game-card) { padding-top: 30px; }
 .course-games-row--v4 .course-games-cell > .course-game-card { position: relative; z-index: 2; }
 .course-game-link { display: block; color: #075985; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }

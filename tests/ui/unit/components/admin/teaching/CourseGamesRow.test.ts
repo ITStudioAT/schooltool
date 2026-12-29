@@ -184,6 +184,30 @@ it('restores saved assignments and places unstarted dated rounds in the exact co
     ])
 })
 
+it('opens existing rounds and game selection for the exact lesson from the date actions', async () => {
+    vi.mocked(axios.get).mockResolvedValue({ data: { sessions: [
+        { id: 8, title: 'Runde der zweiten Einheit', teaching_course_id: 18, teaching_course_date_id: 2, status: 'waiting' },
+        { id: 9, title: 'Weitere Runde', teaching_course_id: 18, teaching_course_date_id: 2, status: 'waiting' },
+    ] } })
+    const dates = [
+        { id: 1, date: '2026-07-02' },
+        { id: 2, date: '2026-07-02', games: ['number-systems'] },
+    ]
+    const wrapper = render()
+    await wrapper.setProps({ dates, v4Layout: true })
+    await flushPromises()
+
+    wrapper.vm.openDateOverview(dates[1])
+    await flushPromises()
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Runde der zweiten Einheit')
+
+    wrapper.vm.openGameSelection(dates[0])
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.get('[role="dialog"] [aria-label="Zahlensysteme hinzufügen"]').exists()).toBe(true)
+    expect(axios.post).not.toHaveBeenCalled()
+})
+
 it('discards a late response after switching courses and provides retry after a failed load', async () => {
     let resolveFirst
     vi.mocked(axios.get).mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
