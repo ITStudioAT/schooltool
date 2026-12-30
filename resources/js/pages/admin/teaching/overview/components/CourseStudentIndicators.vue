@@ -21,13 +21,14 @@
             <CourseStudentHoverDetails v-if="indicator.section === 'comment'" title="Kommentar" :open-delay="0">
                 <template #activator="{ props: activatorProps }">
                     <v-btn v-bind="activatorProps" :color="indicator.color" size="x-small" variant="tonal"
-                        class="student-indicator" :aria-label="indicator.label" @click.stop="$emit('select', 'comment')">
+                        class="student-indicator student-indicator--comment" :aria-label="indicator.label" @click.stop="$emit('select', 'comment')">
                         <v-icon size="15" :icon="indicator.icon" />
                     </v-btn>
                 </template>
                 <div class="student-comment-preview">{{ commentText }}</div>
             </CourseStudentHoverDetails>
             <v-btn v-else :color="indicator.color" size="x-small" variant="tonal" class="student-indicator"
+                :class="{ 'student-indicator--special': indicator.section === 'special' }"
                 :aria-label="indicator.label" :title="indicator.label" @click.stop="$emit('select', indicator.section)">
                 <v-icon size="15" :icon="indicator.icon" />
                 <span v-if="indicator.count" class="ml-1">{{ indicator.count }}</span>
@@ -93,12 +94,20 @@ export default {
 
 <style scoped>
 .student-star-badges {
-    transform: translateY(-7px);
+    transform: translateY(-5px);
 }
 
 .student-indicator {
     min-width: 26px;
     padding-inline: 5px;
+}
+
+.course-table-panel--v4 .student-indicator--comment .v-icon {
+    color: #bde0ff;
+}
+
+.course-table-panel--v4 .student-indicator--special .v-icon {
+    color: #e4d2ff;
 }
 
 .student-comment-preview {

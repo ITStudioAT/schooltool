@@ -15,8 +15,11 @@
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
+use App\Models\SchoolUserLicence;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Models\UserLicence;
+use App\Services\LicenceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
@@ -96,6 +99,33 @@ test('index returns paginated licences for super admin', function () {
     expect($response->json('data'))->toHaveCount(2);
 });
 
+test('index marks school assignments and user licence models as in use for super admin', function () {
+    $this->actingAs($this->superAdmin);
+
+    $schoolLicence = Licence::create(['name' => 'assigned_app', 'long_name' => 'A: Schulzuordnung']);
+    $userLicence = Licence::create(['name' => 'personal_app', 'long_name' => 'B: Userlizenzmodell']);
+    Licence::create(['name' => 'free_app', 'long_name' => 'C: Nicht zugeordnet']);
+
+    SchoolLicence::create([
+        'school_id' => $this->school->id,
+        'licence_id' => $schoolLicence->id,
+        'valid_until' => now()->subDay(),
+    ]);
+    UserLicence::create([
+        'licence_id' => $userLicence->id,
+        'name' => 'Persönliche Lizenz',
+        'role_names' => ['admin'],
+    ]);
+
+    $this->getJson('/api/admin/licences')
+        ->assertOk()
+        ->assertJsonPath('data.0.is_in_use', true)
+        ->assertJsonPath('data.0.licence_type', null)
+        ->assertJsonPath('data.0.licence_type_display', 'school')
+        ->assertJsonPath('data.1.is_in_use', true)
+        ->assertJsonPath('data.2.is_in_use', false);
+});
+
 test('index returns paginated licences for admin', function () {
     $this->actingAs($this->admin);
 
@@ -104,6 +134,7 @@ test('index returns paginated licences for admin', function () {
     $response = $this->getJson('/api/admin/licences');
 
     $response->assertStatus(200)
+        ->assertJsonMissingPath('data.0.is_in_use')
         ->assertJsonStructure(['data', 'meta']);
 });
 
@@ -193,7 +224,124 @@ test('index returns empty data for no licences', function () {
         ->assertJson(['data' => []]);
 });
 
+// Show Tests
+test('show returns assigned non-archived schools alphabetically with their entitlement and revoke status', function () {
+    $this->actingAs($this->superAdmin);
+
+    $licence = Licence::create(['name' => 'show_assigned_app', 'long_name' => 'Show Assigned App']);
+    $otherLicence = Licence::create(['name' => 'show_other_app', 'long_name' => 'Show Other App']);
+    $alphaSchool = School::factory()->create(['long_name' => 'Alpha Schule']);
+    $betaSchool = School::factory()->create(['long_name' => 'Beta Schule']);
+    $archivedSchool = School::factory()->create(['long_name' => 'Aardvark Archiv Schule']);
+    $otherSchool = School::factory()->create(['long_name' => 'Aardvark Fremd Schule']);
+
+    $betaAssignment = SchoolLicence::create([
+        'school_id' => $betaSchool->id,
+        'licence_id' => $licence->id,
+        'valid_until' => now()->addYear(),
+    ]);
+    $alphaAssignment = SchoolLicence::create([
+        'school_id' => $alphaSchool->id,
+        'licence_id' => $licence->id,
+        'valid_until' => now()->subYear(),
+    ]);
+    SchoolLicence::create([
+        'school_id' => $archivedSchool->id,
+        'licence_id' => $licence->id,
+        'valid_until' => now()->addYear(),
+    ]);
+    SchoolLicence::create([
+        'school_id' => $otherSchool->id,
+        'licence_id' => $otherLicence->id,
+        'valid_until' => now()->addYear(),
+    ]);
+
+    $archivedSchool->delete();
+
+    $betaUser = User::factory()->create(['school_id' => $betaSchool->id]);
+    SchoolUserLicence::create([
+        'school_id' => $betaSchool->id,
+        'licence_id' => $licence->id,
+        'user_id' => $betaUser->id,
+        'assignment_type' => 'user',
+        'valid_until' => now()->addMonth()->toDateString(),
+        'is_active' => true,
+    ]);
+
+    $this->getJson("/api/admin/licences/{$licence->id}")
+        ->assertOk()
+        ->assertExactJson([
+            'schools' => [
+                [
+                    'id' => $alphaSchool->id,
+                    'long_name' => 'Alpha Schule',
+                    'school_licence_id' => $alphaAssignment->id,
+                    'valid_until' => now()->subYear()->toDateString(),
+                    'can_revoke' => true,
+                ],
+                [
+                    'id' => $betaSchool->id,
+                    'long_name' => 'Beta Schule',
+                    'school_licence_id' => $betaAssignment->id,
+                    'valid_until' => now()->addYear()->toDateString(),
+                    'can_revoke' => false,
+                ],
+            ],
+        ]);
+});
+
+test('show returns empty schools list for unassigned licence', function () {
+    $this->actingAs($this->superAdmin);
+
+    $licence = Licence::create(['name' => 'show_unassigned_app', 'long_name' => 'Show Unassigned App']);
+
+    $this->getJson("/api/admin/licences/{$licence->id}")
+        ->assertOk()
+        ->assertExactJson(['schools' => []]);
+});
+
+test('show denies access for admin user', function () {
+    $this->actingAs($this->admin);
+
+    $licence = Licence::create(['name' => 'show_admin_denied_app', 'long_name' => 'Show Admin Denied App']);
+
+    $this->getJson("/api/admin/licences/{$licence->id}")
+        ->assertForbidden();
+});
+
+test('show requires authentication', function () {
+    $licence = Licence::create(['name' => 'show_guest_app', 'long_name' => 'Show Guest App']);
+
+    $this->getJson("/api/admin/licences/{$licence->id}")
+        ->assertUnauthorized();
+});
+
 // Store Tests
+test('creates a personal licence without granting access or allowing school assignment', function () {
+    $this->actingAs($this->superAdmin);
+
+    $id = $this->postJson('/api/admin/licences', [
+        'name' => 'Neues Modul',
+        'start_day_month' => '01.09.',
+        'licence_type' => 'user',
+    ])->assertOk()
+        ->assertJsonPath('licence_type', 'user')
+        ->assertJsonPath('licence_type_locked', false)
+        ->json('id');
+
+    $this->getJson(route('admin.user-licences.index'))->assertOk()
+        ->assertJsonPath('models.0.licence_id', $id)
+        ->assertJsonPath('models.0.role_names', []);
+    $this->postJson('/api/admin/schools/add_licence', ['data' => [
+        'school_id' => $this->school->id,
+        'licence_id' => $id,
+        'valid_until' => now()->addYear()->toDateString(),
+    ]])->assertConflict();
+
+    $this->assertDatabaseCount('user_licence_grants', 0);
+    expect(app(LicenceService::class)->toolAccessStatusForUser($this->admin, $this->school, 'Neues Modul'))->toBe('missing');
+});
+
 test('store creates new licence for super admin', function () {
     $this->actingAs($this->superAdmin);
 
@@ -326,6 +474,41 @@ test('store accepts nullable fields', function () {
 });
 
 // Update Tests
+test('changes an unassigned model in both directions without discarding its user licence settings', function () {
+    $this->actingAs($this->superAdmin);
+    $licence = Licence::create(['name' => 'Wechselbares Modul']);
+    $model = $licence->directUserLicences()->create(['name' => 'Benutzerzugang', 'role_names' => ['admin']]);
+    $data = ['id' => $licence->id, 'name' => $licence->name, 'start_day_month' => '01.09.'];
+    $url = "/api/admin/licences/{$licence->id}";
+
+    $this->putJson($url, [...$data, 'licence_type' => 'school'])
+        ->assertOk()->assertJsonPath('licence_type', 'school');
+    $this->getJson(route('admin.user-licences.index'))->assertOk()->assertJsonCount(0, 'models');
+    $this->putJson($url, [...$data, 'licence_type' => 'user'])
+        ->assertOk()->assertJsonPath('licence_type', 'user')->assertJsonPath('licence_type_locked', false);
+    $this->getJson(route('admin.user-licences.index'))->assertOk()
+        ->assertJsonPath('models.0.id', $model->id)
+        ->assertJsonPath('models.0.role_names', ['admin']);
+});
+
+test('rejects a type change after even an expired school assignment', function () {
+    $this->actingAs($this->superAdmin);
+    $licence = Licence::create(['name' => 'Vergebenes Modul', 'licence_model' => ['licence_type' => 'school']]);
+    $licence->schoolAssignments()->create(['school_id' => $this->school->id, 'valid_until' => now()->subDay()]);
+
+    $this->getJson('/api/admin/licences')->assertOk()->assertJsonPath('data.0.licence_type_locked', true);
+    $this->putJson("/api/admin/licences/{$licence->id}", [
+        'id' => $licence->id,
+        'name' => $licence->name,
+        'long_name' => 'Nicht speichern',
+        'start_day_month' => '01.09.',
+        'licence_type' => 'user',
+    ])->assertConflict();
+
+    expect($licence->fresh()->configuredLicenceType())->toBe('school');
+    expect($licence->fresh()->long_name)->toBeNull();
+});
+
 test('update modifies existing licence for super admin', function () {
     $this->actingAs($this->superAdmin);
 
@@ -335,6 +518,11 @@ test('update modifies existing licence for super admin', function () {
         'price_per_year' => 500,
         'start_day_month' => '09-01',
         'end_day_month' => '07-31',
+    ]);
+    SchoolLicence::create([
+        'school_id' => $this->school->id,
+        'licence_id' => $licence->id,
+        'valid_until' => now()->addYear(),
     ]);
 
     $data = [
@@ -349,6 +537,7 @@ test('update modifies existing licence for super admin', function () {
     $response = $this->putJson("/api/admin/licences/{$licence->id}", $data);
 
     $response->assertStatus(200)
+        ->assertJsonPath('is_in_use', true)
         ->assertJson([
             'id' => $licence->id,
             'name' => 'test_app',

@@ -13,7 +13,7 @@
         :data-admin-color-scheme="tileColorScheme || undefined"
         :height="$vuetify?.display.xs ? (tileDashboard ? 68 : 104) : (tileDashboard ? 76 : 64)"
         :extended="Boolean(previewTitle)"
-        :extension-height="$vuetify?.display.smAndDown ? 108 : 68"
+        :extension-height="$vuetify?.display.xs ? 120 : ($vuetify?.display.smAndDown ? 108 : 68)"
         :color="tileColorScheme ? undefined : (tileNavigation && !shellTextColor ? 'white' : shellColor)"
         :style="!tileColorScheme && shellTextColor ? { color: shellTextColor } : undefined">
         <template #prepend>
@@ -81,14 +81,14 @@
                         :aria-label="`Schulweit aktives Schuljahr ${schoolwideActiveSchoolyearLabel}`"
                         :title="schoolwideSchoolyearButtonTitle"
                         :disabled="!canManageSchoolwideSchoolyear"
-                        append-icon="mdi-chevron-down"
+                        :append-icon="canManageSchoolwideSchoolyear ? 'mdi-chevron-down' : undefined"
                         :color="yearButtonColor"
                         prepend-icon="mdi-calendar-month-outline"
                         size="small"
                         variant="outlined"
                         class="text-none font-weight-bold"
                         @click="openSchoolyearDialog('schoolwide')">
-                        <span :class="previewTitle ? '' : 'd-none d-md-inline'">Schulweit:&nbsp;</span>
+                        <span>Schulweit:&nbsp;</span>
                         <span>{{ schoolwideActiveSchoolyearLabel }}</span>
                     </v-btn>
                     <v-btn
@@ -96,15 +96,15 @@
                         aria-label="Kein schulweites Schuljahr festgelegt"
                         :title="schoolwideSchoolyearButtonTitle"
                         :disabled="!canManageSchoolwideSchoolyear"
-                        append-icon="mdi-chevron-down"
+                        :append-icon="canManageSchoolwideSchoolyear ? 'mdi-chevron-down' : undefined"
                         color="error"
                         prepend-icon="mdi-calendar-alert-outline"
                         size="small"
                         variant="flat"
                         class="text-none font-weight-bold"
                         @click="openSchoolyearDialog('schoolwide')">
-                        <span class="d-none d-sm-inline">Kein schulweites Schuljahr</span>
-                        <span class="d-sm-none">Kein Schuljahr</span>
+                        <span class="d-none d-md-inline">Kein schulweites Schuljahr</span>
+                        <span class="d-md-none">Schulweit: fehlt</span>
                     </v-btn>
                     <v-btn
                         :aria-label="personalSchoolyearButtonAriaLabel"
@@ -117,12 +117,12 @@
                         class="text-none font-weight-bold"
                         @click="openSchoolyearDialog('personal')">
                         <template v-if="selectedSchoolyearLabel">
-                            <span :class="previewTitle ? '' : 'd-none d-md-inline'">Persönlich:&nbsp;</span>
+                            <span>Persönlich:&nbsp;</span>
                             <span>{{ selectedSchoolyearLabel }}</span>
                         </template>
                         <template v-else>
-                            <span class="d-none d-sm-inline">Kein persönliches Schuljahr</span>
-                            <span class="d-sm-none">Kein persönliches Jahr</span>
+                            <span class="d-none d-md-inline">Kein persönliches Schuljahr</span>
+                            <span class="d-md-none">Persönlich: fehlt</span>
                         </template>
                     </v-btn>
                 </div>
@@ -588,6 +588,35 @@ export default {
 .admin-app-bar__schoolyears--preview > .v-btn { min-height: 34px; border-color: transparent; letter-spacing: .01em; }
 
 @media (max-width: 959px) {
+    .admin-app-bar__logo {
+        max-width: min(180px, 17vw);
+    }
+
+    .admin-app-bar__schoolyears:not(.admin-app-bar__schoolyears--preview) > .v-btn {
+        min-height: 44px;
+    }
+
+    .admin-app-bar__schoolyears:not(.admin-app-bar__schoolyears--preview) :deep(.v-btn__content) {
+        flex-direction: column;
+        line-height: 1.2;
+    }
+
+    .admin-app-bar__schoolyears > .bg-warning {
+        --v-theme-on-warning: 33, 20, 0;
+    }
+
+    .admin-app-bar__schoolyears > .bg-error {
+        --v-theme-error: var(--v-theme-error-darken-1);
+    }
+
+    .admin-app-bar__schoolyears > .v-btn--disabled.v-btn--variant-outlined {
+        opacity: 1;
+    }
+
+    .admin-app-bar__schoolyears > .v-btn--disabled.bg-error :deep(.v-btn__overlay) {
+        opacity: 0;
+    }
+
     .admin-app-bar__preview-workspace { flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; }
     .admin-app-bar__preview-controls { align-self: flex-end; }
     .admin-app-bar__preview-workspace--home {
@@ -659,9 +688,11 @@ export default {
     .admin-app-bar__schoolyears--preview > .v-btn {
         flex: 1 1 0;
         width: auto;
-        height: 34px;
         justify-content: start;
         text-align: start;
+    }
+    .admin-app-bar__schoolyears--preview > .v-btn--variant-outlined {
+        border-color: color-mix(in srgb, currentColor 55%, transparent);
     }
     .admin-app-bar__schoolyears--preview :deep(.v-btn__content) { flex-direction: column; align-items: start; }
     .admin-app-bar__schoolyears--preview :deep(.v-btn__prepend) { display: none; }

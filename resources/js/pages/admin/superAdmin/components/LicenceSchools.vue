@@ -4,7 +4,7 @@
             <div class="admin-card-head crud-head mb-4">
                 <div>
                     <div class="admin-card-eyebrow">Verwaltung</div>
-                    <h2 class="admin-card-title crud-title">Lizenzvergaben</h2>
+                    <h2 class="admin-card-title crud-title">{{ scope === 'legacy-personal' ? 'Bisherige persönliche Vergaben' : 'Schullizenzvergaben' }}</h2>
                 </div>
                 <div class="admin-kpi-grid crud-kpis">
                     <div class="kpi-card ai-glass-panel">
@@ -37,6 +37,8 @@
                                         <div class="licence-card__title">{{ item.long_name }}</div>
                                     </div>
                                     <v-btn
+                                        v-if="scope !== 'legacy-personal'"
+                                        aria-label="Schullizenz hinzufügen"
                                         size="small"
                                         variant="tonal"
                                         color="success"
@@ -47,14 +49,14 @@
 
                                 <div class="licence-card__roles-block">
                                     <div class="licence-card__roles-list assignment-school-licence-list">
-                                        <template v-if="item.licences && item.licences.length >= 1">
+                                        <template v-if="visibleLicences(item).length">
                                             <div
-                                                v-for="licence in sortedLicences(item.licences)"
+                                                v-for="licence in visibleLicences(item)"
                                                 :key="`licence-assignment-${item.id}-${licence.id}`"
                                                 class="assignment-school-licence-row">
                                                 <div class="assignment-school-licence-row__name">
                                                     {{ licence.name }}
-                                                    <div v-if="licence.school_licence_enabled" class="assignment-school-licence-row__valid-until" :class="{ 'is-expired': isValidUntilExpired(licence.valid_until) }">
+                                                    <div v-if="scope !== 'legacy-personal' && licence.school_licence_enabled" class="assignment-school-licence-row__valid-until" :class="{ 'is-expired': isValidUntilExpired(licence.valid_until) }">
                                                         <v-icon
                                                             size="13"
                                                             :icon="isValidUntilExpired(licence.valid_until) ? 'mdi-close-circle' : 'mdi-check-circle'"
@@ -62,14 +64,14 @@
                                                             class="mr-1" />
                                                         Schul-Lizenz gültig bis {{ formatValidUntil(licence.valid_until) }}
                                                     </div>
-                                                    <div v-if="licence.admin_licence_enabled" class="assignment-school-licence-row__counter">
+                                                    <div v-if="scope !== 'school' && licence.admin_licence_enabled" class="assignment-school-licence-row__counter">
                                                         <v-icon size="13" icon="mdi-shield-crown-outline" :color="(licence.admin_licence_expired_count || 0) === 0 ? 'success' : undefined" class="mr-1" />
                                                         Admin-Lizenzen: {{ licence.admin_licence_count }}
                                                         (gültig: {{ licence.admin_licence_active_count || 0 }},&nbsp;<span
                                                             class="assignment-school-licence-row__counter-expired"
                                                             :class="{ 'is-highlighted': (licence.admin_licence_expired_count || 0) > 0 }">abgelaufen: {{ licence.admin_licence_expired_count || 0 }}</span>)
                                                     </div>
-                                                    <div v-if="licence.user_licence_enabled" class="assignment-school-licence-row__counter">
+                                                    <div v-if="scope !== 'school' && licence.user_licence_enabled" class="assignment-school-licence-row__counter">
                                                         <v-icon size="13" icon="mdi-account-multiple" :color="(licence.user_licence_expired_count || 0) === 0 ? 'success' : undefined" class="mr-1" />
                                                         Benutzer-Lizenzen: {{ licence.user_licence_count }}
                                                         (gültig: {{ licence.user_licence_active_count || 0 }},&nbsp;<span
@@ -79,7 +81,7 @@
                                                 </div>
                                                 <div class="assignment-school-licence-row__right">
                                                     <v-btn
-                                                        v-if="canDeleteSchoolLicenceFromList(licence)"
+                                                        v-if="scope !== 'legacy-personal' && canDeleteSchoolLicenceFromList(licence)"
                                                         size="small"
                                                         variant="tonal"
                                                         color="error"
@@ -89,7 +91,7 @@
                                                         Entfernen
                                                     </v-btn>
                                                     <v-btn
-                                                        v-if="licence.school_licence_enabled"
+                                                        v-if="scope !== 'legacy-personal' && licence.school_licence_enabled"
                                                         size="small"
                                                         variant="tonal"
                                                         color="primary"
@@ -99,7 +101,7 @@
                                                         Schullizenz
                                                     </v-btn>
                                                     <v-btn
-                                                        v-if="licence.admin_licence_enabled"
+                                                        v-if="scope !== 'school' && licence.admin_licence_enabled"
                                                         size="small"
                                                         variant="tonal"
                                                         color="warning"
@@ -109,7 +111,7 @@
                                                         Admin-Lizenzen
                                                     </v-btn>
                                                     <v-btn
-                                                        v-if="licence.user_licence_enabled"
+                                                        v-if="scope !== 'school' && licence.user_licence_enabled"
                                                         size="small"
                                                         variant="tonal"
                                                         color="success"
@@ -599,7 +601,7 @@
                     </div>
                     <div class="d-flex align-center" style="gap: 8px;">
                         <v-btn
-                            v-if="canDeleteEditLicenceItem()"
+                            v-if="scope !== 'legacy-personal' && canDeleteEditLicenceItem()"
                             color="error"
                             variant="text"
                             rounded="lg"
@@ -613,21 +615,21 @@
 
             <v-tabs v-model="edit_licence_tab" color="primary" class="edit-licence-tabs">
                 <v-tab
-                    v-if="edit_licence_item && edit_licence_item.school_licence_enabled"
+                    v-if="scope !== 'legacy-personal' && edit_licence_item?.school_licence_enabled"
                     value="school"
                     :disabled="isEditLicenceTabDisabled('school')"
                     prepend-icon="mdi-domain">
                     Schul-Lizenz
                 </v-tab>
                 <v-tab
-                    v-if="edit_licence_item && edit_licence_item.admin_licence_enabled"
+                    v-if="scope !== 'school' && edit_licence_item?.admin_licence_enabled"
                     value="admin"
                     :disabled="isEditLicenceTabDisabled('admin')"
                     prepend-icon="mdi-shield-crown-outline">
                     Admin-Lizenzen
                 </v-tab>
                 <v-tab
-                    v-if="edit_licence_item && edit_licence_item.user_licence_enabled"
+                    v-if="scope !== 'school' && edit_licence_item?.user_licence_enabled"
                     value="user"
                     :disabled="isEditLicenceTabDisabled('user')"
                     prepend-icon="mdi-account-multiple">
@@ -816,7 +818,7 @@
 
                         <div class="d-flex align-center justify-space-between mb-2">
                             <div class="edit-licence-section-title mb-0">Benutzer</div>
-                            <v-btn v-if="!edit_admin_user_edit_id && !edit_admin_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openAdminAddMode" />
+                            <v-btn v-if="scope === 'mixed' && !edit_admin_user_edit_id && !edit_admin_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openAdminAddMode" />
                         </div>
 
                         <div v-if="visibleAdminUsers.length && !edit_admin_add_mode" class="mb-2">
@@ -1086,7 +1088,7 @@
 
                         <div class="d-flex align-center justify-space-between mb-2">
                             <div class="edit-licence-section-title mb-0">Benutzer</div>
-                            <v-btn v-if="!edit_user_licence_user_edit_id && !edit_user_licence_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openUserLicenceAddMode" />
+                            <v-btn v-if="scope === 'mixed' && !edit_user_licence_user_edit_id && !edit_user_licence_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openUserLicenceAddMode" />
                         </div>
 
                         <div v-if="visibleUserLicenceUsers.length && !edit_user_licence_add_mode" class="mb-2">
@@ -1369,6 +1371,10 @@ import ProfileSecurityConfirmation from '@/pages/admin/profile/components/Profil
 
 export default {
     components: { SearchField, Pagination, ProfileSecurityConfirmation },
+
+    props: {
+        scope: { type: String, default: 'mixed' },
+    },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1662,7 +1668,10 @@ export default {
                 assignedLicenceIds.delete(Number(this.edit_school_licence.id))
             }
 
-            return allLicences.filter((licence) => !assignedLicenceIds.has(Number(licence?.id)))
+            return allLicences.filter((licence) =>
+                !assignedLicenceIds.has(Number(licence?.id))
+                && licence?.licence_type !== 'user'
+                && (this.scope !== 'school' || !this.isSchoolLicenceNotNeeded(licence)))
         },
         editLicenceCloseLocked() {
             return !!(
@@ -1700,6 +1709,14 @@ export default {
     },
 
     methods: {
+        visibleLicences(school) {
+            const licences = this.sortedLicences(school.licences || [])
+            if (this.scope === 'school') return licences.filter((licence) => !this.isSchoolLicenceNotNeeded(licence))
+            if (this.scope === 'legacy-personal') {
+                return licences.filter((licence) => licence.admin_licence_enabled || licence.user_licence_enabled)
+            }
+            return licences
+        },
         async loadSelectedSchoolInfos() {
             if (!this.selectedSchoolId) {
                 this.school_licences = []
@@ -1927,9 +1944,9 @@ export default {
             this.edit_licence_school = school
             this.edit_licence_item = licence
             const allowedTabs = [
-                licence.school_licence_enabled ? 'school' : null,
-                licence.admin_licence_enabled ? 'admin' : null,
-                licence.user_licence_enabled ? 'user' : null,
+                this.scope !== 'legacy-personal' && licence.school_licence_enabled ? 'school' : null,
+                this.scope !== 'school' && licence.admin_licence_enabled ? 'admin' : null,
+                this.scope !== 'school' && licence.user_licence_enabled ? 'user' : null,
             ].filter(Boolean)
             this.edit_licence_tab = allowedTabs.includes(requestedTab)
                 ? requestedTab
@@ -3089,6 +3106,8 @@ export default {
             return `${year}-${month}-${day}`
         },
         isSchoolLicenceNotNeeded(licence) {
+            if (licence?.licence_type === 'school') return false
+            if (licence?.licence_type === 'user') return true
             if (licence?.school_licence_required === false) return true
 
             const model = this.normalizeLicenceModel(licence || null)

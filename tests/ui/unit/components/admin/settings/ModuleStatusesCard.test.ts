@@ -51,6 +51,7 @@ function renderPanel(attributes = {}) {
             stubs: {
                 'v-sheet': { template: '<section><slot /></section>' },
                 'v-chip': { template: '<span><slot /></span>' },
+                RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
             },
         },
     })
@@ -73,7 +74,6 @@ async function clickAndSave(button) {
 describe('ModuleStatusesCard', () => {
     it.each([
         ['sepp', 'Sepp – Version 4', 'für SEPP-Berechtigte im V4-Dashboard sichtbar'],
-        ['elections', 'Helpers – Klassensprecherwahl', 'für Superadmin sichtbar'],
         ['matura', 'Helpers – Matura (00-Manager)', 'für Superadmin sichtbar'],
         ['homepage', 'Homepage – neues Design', 'für Superadmin sichtbar'],
         ['tutoring_dashboard', 'Nachhilfe-Tool', 'im Dashboardmenü sichtbar'],
@@ -89,6 +89,14 @@ describe('ModuleStatusesCard', () => {
         expect(button).toHaveTextContent('Angezeigt')
         await clickAndSave(button)
         expect(store.saveModuleStatuses).toHaveBeenLastCalledWith({ id: 7, version_four_features: { [key]: false } })
+    })
+
+    it('links election settings to feature rollouts instead of showing an independent switch', () => {
+        const store = renderPanel({ version_four_features: { elections: true } })
+
+        expect(screen.getByRole('link', { name: 'Funktionsfreigaben öffnen' })).toHaveAttribute('href', '/admin/funktionsfreigaben')
+        expect(screen.queryByRole('button', { name: /Klassensprecherwahl/ })).not.toBeInTheDocument()
+        expect(store.saveModuleStatuses).not.toHaveBeenCalled()
     })
 
     it('does not show version four controls to accounts without superadmin configuration', () => {

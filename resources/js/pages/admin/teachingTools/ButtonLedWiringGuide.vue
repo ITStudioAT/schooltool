@@ -1,14 +1,14 @@
 <template>
     <div class="button-led-wiring-guide">
         <a
-            v-if="!isExtension"
+            v-if="!isExtension && !isDetailMode"
             class="wiring-jump"
             :href="`#${currentGuideId}`"
             @click="jumpToCurrentGuide"
         >Zur aktuellen Live-Anleitung</a>
 
         <div class="wiring-layout">
-            <ol v-if="!isExtension" class="wiring-steps" aria-label="Aufbauschritte">
+            <ol v-if="!isExtension && !isDetailMode" class="wiring-steps" aria-label="Aufbauschritte">
                 <li v-for="step in steps" :key="step.number">
                     <button
                         type="button"
@@ -23,8 +23,8 @@
                 <div class="wiring-drawing-stage">
                     <svg
                         class="wiring-board__drawing"
-                        :viewBox="isExtension ? '0 0 889 378' : '0 0 794 378'"
-                        :style="isExtension ? { aspectRatio: '889 / 378' } : undefined"
+                        :viewBox="diagramViewBox"
+                        :style="diagramStyle"
                         role="img"
                         :aria-label="diagramAriaLabel"
                         focusable="false"
@@ -370,7 +370,14 @@
 
                             <g data-external-led="red">
                                 <path d="M811 129L816 119M830 129L825 119" fill="none" stroke="#7d9197" stroke-width="2.5" stroke-linecap="round" />
-                                <circle cx="820.5" cy="120" r="10.5" fill="#c72f35" stroke="#7f1d1d" stroke-width="1.8" data-external-led-body="aus" />
+                                <circle v-if="isSimulationClosed" cx="820.5" cy="120" r="16" fill="#f87171" opacity=".35" />
+                                <circle
+                                    cx="820.5" cy="120" r="10.5"
+                                    :fill="isSimulationClosed ? '#ff4d55' : '#c72f35'"
+                                    :stroke="isSimulationClosed ? '#fee2e2' : '#7f1d1d'"
+                                    stroke-width="1.8"
+                                    :data-external-led-body="isSimulationClosed ? 'an' : 'aus'"
+                                />
                                 <path d="M815 114a7 7 0 0 1 4.5-2.5" fill="none" stroke="#fca5a5" stroke-width="1.6" stroke-linecap="round" />
                                 <path d="M828 113V127" stroke="#7f1d1d" stroke-width="2" stroke-linecap="round" />
                                 <circle cx="811" cy="129" r="4.8" fill="#e2e8f0" stroke="#202d32" stroke-width="1.2" data-leg="D40" />
@@ -449,7 +456,7 @@
                     </svg>
 
                     <button
-                        v-if="activeStep === lastStep"
+                        v-if="canSimulate"
                         type="button"
                         class="wiring-press-overlay"
                         aria-label="Taster in der Zeichnung"
@@ -466,11 +473,11 @@
                         @click="handleOverlayClick"
                     ></button>
                 </div>
-                <figcaption class="wiring-caption">{{ isExtension ? extensionCaption : activeInstruction.caption }}</figcaption>
+                <figcaption class="wiring-caption">{{ diagramCaption }}</figcaption>
             </figure>
 
             <section
-                v-if="isExtension"
+                v-if="isExtension && !isExtensionTest && !isDetailMode"
                 class="wiring-extension"
                 :aria-labelledby="extensionTitleId"
             >
@@ -497,7 +504,7 @@
                 </ol>
             </section>
 
-            <div v-if="!isExtension" class="wiring-under">
+            <div v-if="!isDetailMode && (!isExtension || isExtensionTest)" class="wiring-under">
                 <div v-if="!isExtension" class="wiring-details-grid">
                     <div
                         :id="currentGuideId"
@@ -546,7 +553,7 @@
                     </div>
                 </div>
 
-                <div v-if="activeStep === lastStep" class="wiring-sim">
+                <div v-if="canSimulate" class="wiring-sim">
                     <p class="wiring-sim-title">Optional: Taster im Aufbau simulieren</p>
                     <p class="wiring-sim-preview">
                         Nur Vorschau am Bildschirm – kein Zugriff auf die echte Hardware. Tipp: im Bild drücken und halten
@@ -569,14 +576,18 @@
                     <div class="wiring-sim-status" role="status" aria-atomic="true">
                         <p class="wiring-sim-readout">
                             GP13 = {{ isPressed ? '0 (LOW)' : '1 (HIGH)' }} · Board-LED: {{ isPressed ? 'an (grün)' : 'aus' }}
+                            <template v-if="isExtensionTest"> · Rote LED: {{ isPressed ? 'an' : 'aus' }}</template>
                         </p>
-                        <p>{{ isPressed
+                        <p v-if="isExtensionTest">{{ isPressed
+                            ? 'GP13 liegt auf LOW (0). Das Programm schaltet die eingebaute LED und die rote LED an GP15 ein.'
+                            : 'GP13 liegt auf HIGH (1). Nach dem Loslassen sind beide LEDs aus.' }}</p>
+                        <p v-else>{{ isPressed
                             ? 'Gedrückt verbindet der Taster beide Paare mit GND: GP13 liegt über den Serienwiderstand 7–8 auf LOW (0). Der kleine Strom des Pull-ups fließt über 5–6 und den Taster nach GND. Das Programm schaltet die eingebaute LED ein.'
                             : 'Losgelassen sind die Paare getrennt. Der externe Pull-up 5–6 (10 kΩ) hält GP13 auf HIGH (1) – durch den Serienwiderstand 7–8 fließt dabei kein nennenswerter Strom. Die eingebaute LED bleibt aus.' }}</p>
                     </div>
                 </div>
 
-                <div class="wiring-actions">
+                <div v-if="!isExtension" class="wiring-actions">
                     <button type="button" class="wiring-primary" @click="handlePrimaryAction">
                         {{ activeStep === lastStep ? 'Aufbau neu starten' : 'Nächster Aufbauschritt' }}
                     </button>
@@ -606,7 +617,11 @@ const props = defineProps({
     },
 })
 const emit = defineEmits(['update:step'])
-const isExtension = computed(() => props.mode === 'extension')
+const isExtensionTest = computed(() => props.mode === 'extension-test')
+const isButtonDetail = computed(() => props.mode === 'button-detail')
+const isLedDetail = computed(() => props.mode === 'led-detail')
+const isDetailMode = computed(() => isButtonDetail.value || isLedDetail.value)
+const isExtension = computed(() => props.mode === 'extension' || isExtensionTest.value || isLedDetail.value)
 
 const steps = [
     {
@@ -796,13 +811,13 @@ const wiringConnections = [
 ]
 const loosePicoPadXs = Array.from({ length: 20 }, (_, index) => 74 + index * 10.4)
 // Button housing center in viewBox coordinates (647 + 31, 136 + 33).
-const pressOverlayStyle = {
-    left: `${(678 / 794) * 100}%`,
+const pressOverlayStyle = computed(() => ({
+    left: `${(678 / (isExtension.value ? 889 : 794)) * 100}%`,
     top: `${(169 / 378) * 100}%`,
     minWidth: '44px',
     minHeight: '44px',
     transform: 'translate(-50%, -50%)',
-}
+}))
 
 const extensionCaption = 'Die rote LED sitzt rechts: Anode in D40, Kathode in D41.'
 const extensionCards = [
@@ -859,8 +874,7 @@ const extensionLegendLines = [
     'Neu: I20→E35 (GP15) · 330 Ω: A35→A40 · rote LED: D40 (+, lang) / D41 (−, kurz)',
     'Neu: GND E41→H34 (Streifen von J34) · USB abgezogen',
 ]
-const extensionDiagramAriaLabel = [
-    'Steckbild der roten LED an GP15 bei abgezogenem USB. ',
+const extensionDiagramDetails = [
     'Auf dem Pico 2 ist GP15 mit Pin 20 und H20 beschriftet und umrandet. ',
     'Der petrolfarbene Signal-Jumper steckt von I20 im Streifen F20–J20 (mit GP15) nach E35 im oberen Streifen A35–E35. ',
     'Der Vorwiderstand 330 Ω steckt waagrecht von A35 (ebenfalls in A35–E35) nach A40 im eigenen Streifen A40–E40. ',
@@ -871,19 +885,55 @@ const extensionDiagramAriaLabel = [
     'Die Kärtchen Paar 1 und Paar 2 sind ausgeblendet, damit der neue Zweig rechts frei liegt.',
 ].join('')
 
+const detailViews = {
+    'button-detail': {
+        viewBox: '550 75 224 224',
+        aspectRatio: '224 / 224',
+        ariaLabel: 'Nahaufnahme des fertigen Tasteraufbaus ohne USB: Taster in Paar 1 (E32/F32) und Paar 2 (E34/F34) mit beiden 10-kΩ-Widerständen D29 → D32 und J29 → J32.',
+        caption: 'Taster in Paar 1 (E32/F32) und Paar 2 (E34/F34) mit beiden 10-kΩ-Widerständen D29 → D32 und J29 → J32 · USB abgezogen.',
+    },
+    'led-detail': {
+        viewBox: '687 58 176 193',
+        aspectRatio: '176 / 193',
+        ariaLabel: 'Nahaufnahme der roten LED ohne USB: 330-Ω-Widerstand A35 → A40, rote LED mit Plus in D40 und Minus in D41 sowie GND-Jumper E41 → H34.',
+        caption: '330-Ω-Widerstand A35 → A40 · rote LED: Plus (+) in D40, Minus (−) in D41 · GND-Jumper E41 → H34.',
+    },
+}
+const detailView = computed(() => detailViews[props.mode] ?? null)
+
 const currentGuideId = `button-led-wiring-current-${useId()}`
 const extensionTitleId = `button-led-extension-title-${useId()}`
 const currentGuide = ref(null)
-const activeStep = ref(isExtension.value ? 5 : isStep(props.step) ? props.step : 0)
+const activeStep = ref(isExtension.value || isDetailMode.value ? 5 : isStep(props.step) ? props.step : 0)
 const isPressed = ref(false)
 let overlayPointerActive = false
 let overlayKeyActive = false
 
 const isPreparation = computed(() => activeStep.value === 0)
-const isUsbConnected = computed(() => !isExtension.value && activeStep.value === lastStep)
+const canSimulate = computed(() => !isDetailMode.value && (isExtensionTest.value || (!isExtension.value && activeStep.value === lastStep)))
+const isUsbConnected = canSimulate
 const activeInstruction = computed(() => steps[activeStep.value])
 const stepStatus = computed(() => isPreparation.value ? 'Vorbereitung' : `Schritt ${activeStep.value} von ${lastStep}`)
-const isSimulationClosed = computed(() => !isExtension.value && activeStep.value === lastStep && isPressed.value)
+const isSimulationClosed = computed(() => canSimulate.value && isPressed.value)
+const extensionTestState = computed(() => isPressed.value
+    ? 'Gedrückt: GP13 = 0 (LOW) · Beide LEDs an'
+    : 'Losgelassen: GP13 = 1 (HIGH) · Beide LEDs aus')
+const diagramViewBox = computed(() => detailView.value
+    ? detailView.value.viewBox
+    : isExtension.value ? '0 0 889 378' : '0 0 794 378')
+const diagramStyle = computed(() => detailView.value
+    ? { aspectRatio: detailView.value.aspectRatio }
+    : isExtension.value ? { aspectRatio: '889 / 378' } : undefined)
+const diagramCaption = computed(() => {
+    if (detailView.value) {
+        return detailView.value.caption
+    }
+    if (isExtensionTest.value) {
+        return 'USB ist in der Vorschau eingesteckt. Drück den Taster, um beide LEDs zu testen.'
+    }
+
+    return isExtension.value ? extensionCaption : activeInstruction.value.caption
+})
 const activeConnections = computed(() => wiringConnections.filter(connection => activeStep.value >= connection.minStep))
 const usbStatusText = computed(() => isUsbConnected.value
     ? 'USB: Datenkabel links eingesteckt'
@@ -904,6 +954,9 @@ const highlightedStrips = computed(() => {
     })
 })
 const legendLines = computed(() => {
+    if (isExtensionTest.value) {
+        return [extensionLegendLines[0], extensionTestState.value]
+    }
     if (isExtension.value) {
         return extensionLegendLines
     }
@@ -922,8 +975,14 @@ const simulationDiagramDescription = computed(() => isPressed.value
     ? 'Simulation (nur Vorschau) im gedrückten Zustand: Der Schalter zwischen Paar 1 und Paar 2 ist geschlossen und verbindet den Eingang über den Serienwiderstand 7–8 mit GND, GP13 = 0 (LOW), die Board-LED leuchtet sichtbar grün.'
     : 'Simulation (nur Vorschau) im losgelassenen Zustand: Der Schalter zwischen Paar 1 und Paar 2 ist offen, der externe Pull-up 5–6 hält den Eingang, GP13 = 1 (HIGH), die Board-LED ist aus.')
 const diagramAriaLabel = computed(() => {
+    if (detailView.value) {
+        return detailView.value.ariaLabel
+    }
+    if (isExtensionTest.value) {
+        return `Steckbild der roten LED an GP15 mit eingestecktem USB. ${extensionDiagramDetails} Simulation: ${extensionTestState.value}.`
+    }
     if (isExtension.value) {
-        return extensionDiagramAriaLabel
+        return `Steckbild der roten LED an GP15 bei abgezogenem USB. ${extensionDiagramDetails}`
     }
 
     const baseLabel = `Breadboard-Draufsicht, ${stepStatus.value}: ${activeInstruction.value.diagram}`
@@ -931,12 +990,12 @@ const diagramAriaLabel = computed(() => {
 })
 
 watch(() => props.step, (step) => {
-    if (!isExtension.value && isStep(step) && step !== activeStep.value) {
+    if (!isExtension.value && !isDetailMode.value && isStep(step) && step !== activeStep.value) {
         activeStep.value = step
     }
 })
 
-watch(activeStep, () => {
+watch([activeStep, canSimulate], () => {
     isPressed.value = false
     overlayPointerActive = false
     overlayKeyActive = false
@@ -975,7 +1034,7 @@ function isStep(step) {
 }
 
 function selectStep(step) {
-    if (isExtension.value || !isStep(step) || step === activeStep.value) return
+    if (isExtension.value || isDetailMode.value || !isStep(step) || step === activeStep.value) return
 
     activeStep.value = step
     emit('update:step', step)

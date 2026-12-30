@@ -2,9 +2,11 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Licence;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 class LicenceUpdateRequest extends FormRequest
 {
@@ -39,6 +41,7 @@ class LicenceUpdateRequest extends FormRequest
             'long_name' => ['nullable', 'string', 'max:255'],
             'is_selectable' => ['boolean'],
             'price_per_year' => ['nullable', 'integer', 'min:1'],
+            'licence_type' => ['sometimes', 'required', Rule::in([Licence::TYPE_SCHOOL, Licence::TYPE_USER])],
             'start_day_month' => ['required', 'string', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (! $this->isValidStorageDayMonth($value)) {
                     $fail('Das Start-Datum muss im Format TT.MM. angegeben werden.');

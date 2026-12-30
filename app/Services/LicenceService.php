@@ -8,11 +8,18 @@ use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolUserLicence;
 use App\Models\User;
+use App\Models\UserLicence;
+use App\Models\UserLicenceGrant;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class LicenceService
 {
+    private ?bool $directLicenceTablesAvailable = null;
+
     public function selectableSchoolLicences($school)
     {
         return SchoolLicence::where('school_id', $school->id)->get();
@@ -34,6 +41,14 @@ class LicenceService
         $licence = Licence::where('name', $app)->first();
         if (! $licence) {
             return 'missing';
+        }
+
+        if ($licence->configuredLicenceType() === Licence::TYPE_USER) {
+            return 'missing';
+        }
+
+        if ($licence->configuredLicenceType() === Licence::TYPE_SCHOOL) {
+            return $this->structuredSchoolAccessStatus($school, $licence);
         }
 
         if ($this->usesStructuredLicenceModel($licence)) {
@@ -62,8 +77,22 @@ class LicenceService
             return 'missing';
         }
 
+        if ($licence->configuredLicenceType() === Licence::TYPE_SCHOOL) {
+            return $this->structuredSchoolAccessStatus($school, $licence);
+        }
+
+        $grant = $this->userLicenceGrants($user, $school, [$licence->id])->get($licence->id);
+        $directStatus = $grant && $user
+            ? $this->userLicenceGrantStatus($grant, $this->roleNamesForUser($user), $candidateRoleNames)
+            : 'missing';
+        if ($directStatus === 'active' || $licence->configuredLicenceType() === Licence::TYPE_USER) {
+            return $directStatus;
+        }
+
         if ($this->usesStructuredLicenceModel($licence)) {
-            return $this->structuredToolAccessStatusForUser($user, $school, $licence, $candidateRoleNames);
+            $status = $this->structuredToolAccessStatusForUser($user, $school, $licence, $candidateRoleNames);
+
+            return $status === 'missing' ? $directStatus : $status;
         }
 
         $schoolLicence = SchoolLicence::where('school_id', $school->id)
@@ -72,14 +101,16 @@ class LicenceService
 
         $schoolStatus = $this->schoolLicenceStatus($schoolLicence, $licence);
         if ($schoolStatus !== 'active') {
-            return $schoolStatus;
+            return $schoolStatus === 'missing' ? $directStatus : $schoolStatus;
         }
 
         if (! $user || ! $schoolLicence) {
             return 'active';
         }
 
-        return $this->userLicenceStatusForTool($user, $schoolLicence, $licence, $candidateRoleNames);
+        $status = $this->userLicenceStatusForTool($user, $schoolLicence, $licence, $candidateRoleNames);
+
+        return $status === 'missing' ? $directStatus : $status;
     }
 
     /**
@@ -114,12 +145,14 @@ class LicenceService
             ->keyBy('licence_id');
 
         $userRoleNames = $user ? $this->roleNamesForUser($user) : [];
+        $directGrants = $this->userLicenceGrants($user, $school, $licences->pluck('id')->all());
+        $expiredDirectGrants = [];
         $structuredAssignmentTypesByLicenceId = [];
 
         foreach ($appsWithCandidateRoles as $app => $candidateRoleNames) {
             /** @var Licence|null $licence */
             $licence = $licences->get($app);
-            if (! $licence || ! $user || ! $this->usesStructuredLicenceModel($licence)) {
+            if (! $licence || ! $user || $licence->configuredLicenceType() !== null || ! $this->usesStructuredLicenceModel($licence)) {
                 continue;
             }
 
@@ -151,6 +184,27 @@ class LicenceService
 
             /** @var SchoolLicence|null $schoolLicence */
             $schoolLicence = $schoolLicences->get($licence->id);
+            if ($licence->configuredLicenceType() === Licence::TYPE_SCHOOL) {
+                $statuses[$app] = $this->structuredSchoolAccessStatusFromAssignment($schoolLicence, $licence);
+
+                continue;
+            }
+
+            if ($grant = $directGrants->get($licence->id)) {
+                $directStatus = $this->userLicenceGrantStatus($grant, $userRoleNames, $candidateRoleNames);
+                if ($directStatus === 'active') {
+                    $statuses[$app] = 'active';
+
+                    continue;
+                }
+                if ($directStatus === 'expired') {
+                    $expiredDirectGrants[] = $app;
+                }
+            }
+
+            if ($licence->configuredLicenceType() === Licence::TYPE_USER) {
+                continue;
+            }
 
             if ($this->usesStructuredLicenceModel($licence)) {
                 $statuses[$app] = $this->structuredToolAccessStatusForUserFromLoaded(
@@ -181,7 +235,64 @@ class LicenceService
             $statuses[$app] = $this->userLicenceStatusForToolFromRoleNames($user, $schoolLicence, $licence, $candidateRoleNames, $userRoleNames);
         }
 
+        foreach ($expiredDirectGrants as $app) {
+            if ($statuses[$app] === 'missing') {
+                $statuses[$app] = 'expired';
+            }
+        }
+
         return $statuses;
+    }
+
+    private function userLicenceGrants(?User $user, School $school, array $licenceIds): Collection
+    {
+        if (! $user || $user->isExplicitlyInactive() || (int) $user->school_id !== (int) $school->id || $school->trashed()
+            || ! $this->directLicenceTablesAvailable()) {
+            return collect();
+        }
+
+        return UserLicenceGrant::query()
+            ->where('user_id', $user->id)
+            ->where('school_id', $school->id)
+            ->when($licenceIds !== [], fn ($query) => $query->whereHas('userLicence', fn ($models) => $models->whereIn('licence_id', $licenceIds)))
+            ->with('userLicence')
+            ->get()
+            ->keyBy(fn (UserLicenceGrant $grant): int => (int) $grant->userLicence->licence_id);
+    }
+
+    public function directLicenceTablesAvailable(): bool
+    {
+        return $this->directLicenceTablesAvailable ??= Schema::hasTable('user_licence_grants');
+    }
+
+    private function userLicenceGrantStatus(UserLicenceGrant $grant, array $userRoleNames, array $candidateRoleNames): string
+    {
+        $appRoles = $candidateRoleNames === [] ? $userRoleNames : array_intersect($userRoleNames, $candidateRoleNames);
+        if (array_intersect($appRoles, $grant->userLicence->role_names) === []) {
+            return 'missing';
+        }
+
+        return $this->datedAccessStatus($grant->valid_until, $grant->valid_from);
+    }
+
+    /**
+     * @return list<array{id: int, name: string, valid_from: string, valid_until: string}>
+     */
+    public function personalLicenceOverview(?User $user, School $school): array
+    {
+        $roles = $user ? $this->roleNamesForUser($user) : [];
+
+        return $this->userLicenceGrants($user, $school, [])
+            ->filter(fn (UserLicenceGrant $grant): bool => array_intersect($roles, $grant->userLicence->role_names) !== [])
+            ->sortBy(fn (UserLicenceGrant $grant): string => $grant->userLicence->name)
+            ->map(fn (UserLicenceGrant $grant): array => [
+                'id' => $grant->id,
+                'name' => $grant->userLicence->name,
+                'valid_from' => $grant->valid_from,
+                'valid_until' => $grant->valid_until,
+            ])
+            ->values()
+            ->all();
     }
 
     public function schoolLicenceStatus(?SchoolLicence $schoolLicence, ?Licence $licence = null): string
@@ -305,6 +416,14 @@ class LicenceService
             ->where('is_selectable', true)
             ->get()
             ->filter(function (Licence $licence) use ($school, $schoolLicences) {
+                if ($licence->configuredLicenceType() === Licence::TYPE_USER) {
+                    return false;
+                }
+
+                if ($licence->configuredLicenceType() === Licence::TYPE_SCHOOL) {
+                    return $this->structuredSchoolAccessStatusFromAssignment($schoolLicences->get($licence->id), $licence) === 'active';
+                }
+
                 if ($this->usesStructuredLicenceModel($licence)) {
                     return $this->structuredSchoolAccessStatus($school, $licence) === 'active';
                 }
@@ -330,31 +449,56 @@ class LicenceService
 
     public function schoolAddLicence($school, $data): SchoolLicence
     {
-        $licence = Licence::findOrFail((int) $data['licence_id']);
-        $templateModel = $this->normalizeLicenceModel($licence->licence_model);
+        return DB::transaction(function () use ($school, $data): SchoolLicence {
+            $licence = Licence::query()->lockForUpdate()->findOrFail((int) $data['licence_id']);
+            abort_if($licence->configuredLicenceType() === Licence::TYPE_USER, 409, 'Eine User-Lizenz kann nicht an eine Schule vergeben werden.');
 
-        $school_licence = SchoolLicence::where('school_id', $school['id'])
-            ->where('licence_id', (int) $data['licence_id'])
-            ->first();
+            $templateModel = $this->normalizeLicenceModel($licence->licence_model);
+            $schoolLicence = $licence->schoolAssignments()->where('school_id', $school['id'])->first();
 
-        if ($school_licence) {
-            $school_licence->valid_until = $data['valid_until'];
-            if ($school_licence->licence_model === null) {
-                $school_licence->licence_model = $templateModel;
+            if ($schoolLicence) {
+                $schoolLicence->valid_until = $data['valid_until'];
+                if ($schoolLicence->licence_model === null) {
+                    $schoolLicence->licence_model = $templateModel;
+                }
+                $schoolLicence->save();
+
+                return $schoolLicence;
             }
-            $school_licence->save();
 
-            return $school_licence;
+            return SchoolLicence::create([
+                'school_id' => $school['id'],
+                'licence_id' => $licence->id,
+                'valid_until' => $data['valid_until'],
+                'licence_model' => $templateModel,
+            ]);
+        });
+    }
+
+    public function setLicenceType(Licence $licence, string $type): void
+    {
+        $directLicencesAvailable = $this->directLicenceTablesAvailable();
+        abort_if($type === Licence::TYPE_USER && ! $directLicencesAvailable, 503, 'Die User-Lizenzvergabe ist noch nicht eingerichtet.');
+
+        if ($licence->exists) {
+            abort_if(
+                $licence->schoolAssignments()->exists()
+                || $licence->schoolUserLicences()->exists()
+                || ($directLicencesAvailable && $licence->directUserGrants()->exists()),
+                409,
+                'Der Lizenztyp kann nach einer Vergabe nicht mehr geändert werden.',
+            );
         }
 
-        $school_licence = SchoolLicence::create([
-            'school_id' => $school['id'],
-            'licence_id' => (int) $data['licence_id'],
-            'valid_until' => $data['valid_until'],
-            'licence_model' => $templateModel,
-        ]);
+        $licence->licence_model = [...($licence->licence_model ?? []), 'licence_type' => $type];
+        $licence->save();
 
-        return $school_licence;
+        if ($type === Licence::TYPE_USER) {
+            $licence->directUserLicences()->firstOrCreate([], [
+                'name' => Str::limit($licence->name, 120, ''),
+                'role_names' => [],
+            ]);
+        }
     }
 
     public function deleteLicences($ids)
@@ -364,6 +508,9 @@ class LicenceService
         if (SchoolLicence::whereIn('licence_id', $ids)->exists()) {
             abort(409, 'Mindestens eine Lizenz ist noch einer Schule zugeordnet und kann nicht gelöscht werden.');
         }
+
+        abort_if($this->directLicenceTablesAvailable() && UserLicence::query()->whereIn('licence_id', $ids)->exists(),
+            409, 'Mindestens ein Modul wird von einem Userlizenzmodell verwendet.');
 
         Licence::whereIn('id', $ids)->delete();
     }
@@ -417,6 +564,9 @@ class LicenceService
         }
 
         $normalizedModel = $this->normalizeLicenceModel($licenceModel);
+        if ($licence->configuredLicenceType() !== null) {
+            $normalizedModel['licence_type'] = $licence->configuredLicenceType();
+        }
         $syncedPlansByRole = $this->syncLicenceUserPlans($licence, $normalizedModel['user_licence_plans_by_role'] ?? []);
         $normalizedModel['user_licence_plans_by_role'] = $syncedPlansByRole;
         $licence->licence_model = $normalizedModel;
@@ -909,7 +1059,7 @@ class LicenceService
 
     private function structuredSchoolAccessStatusFromAssignment(?SchoolLicence $schoolLicence, Licence $licence): string
     {
-        if (! $this->structuredSchoolLicenceEnabled($licence)) {
+        if ($licence->configuredLicenceType() !== Licence::TYPE_SCHOOL && ! $this->structuredSchoolLicenceEnabled($licence)) {
             return 'active';
         }
 

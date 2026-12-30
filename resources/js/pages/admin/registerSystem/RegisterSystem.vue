@@ -6,13 +6,14 @@
             class="mb-3"
             location="Anmeldetool"
             :section="activeSection.label === 'Übersicht' ? '' : activeSection.label"
-            :context-label="selectedSchoolyearLabel"
-            :status-label="registrationStatusLabel"
-            :is-open="active_registers_status === 'ready' && activeCount > 0" />
+            :context-label="activePanel === 'synchronisation' ? '' : selectedSchoolyearLabel"
+            :status-label="activePanel === 'synchronisation' ? '' : registrationStatusLabel"
+            :is-open="activePanel !== 'synchronisation' && active_registers_status === 'ready' && activeCount > 0" />
 
         <v-sheet class="register-system-nav mb-2">
             <div class="register-system-nav__sections" role="group" aria-label="Anmeldetool-Bereiche">
                 <v-btn
+                    v-if="!syncOnly"
                     variant="flat"
                     class="register-system-nav__button"
                     :class="{ 'v-btn--active': activePanel === 'registers' }"
@@ -27,6 +28,7 @@
                     </span>
                 </v-btn>
                 <v-btn
+                    v-if="!syncOnly"
                     variant="flat"
                     class="register-system-nav__button"
                     :class="{ 'v-btn--active': activePanel === 'users' }"
@@ -40,8 +42,23 @@
                         <span class="register-system-nav__button-meta" aria-hidden="true">Konten &amp; Zugänge</span>
                     </span>
                 </v-btn>
+                <v-btn
+                    v-if="canAccessSynchronisation"
+                    variant="flat"
+                    class="register-system-nav__button"
+                    :class="{ 'v-btn--active': activePanel === 'synchronisation' }"
+                    :color="activePanel === 'synchronisation' ? 'primary' : undefined"
+                    :aria-pressed="activePanel === 'synchronisation'"
+                    :disabled="action !== ''"
+                    prepend-icon="mdi-sync"
+                    @click="selectPanel('synchronisation')">
+                    <span class="register-system-nav__button-copy">
+                        <span>Synchronisation</span>
+                        <span class="register-system-nav__button-meta" aria-hidden="true">Cloudways → lokal</span>
+                    </span>
+                </v-btn>
             </div>
-            <div v-if="v4" class="register-system-nav__status" role="status">
+            <div v-if="v4 && activePanel !== 'synchronisation'" class="register-system-nav__status" role="status">
                 <span>{{ selectedSchoolyearLabel }}</span>
                 <v-chip size="small" variant="tonal" :color="active_registers_status === 'ready' && activeCount > 0 ? 'success' : 'primary'">
                     {{ registrationStatusLabel }}
@@ -52,6 +69,7 @@
         <v-row v-if="activePanel === 'users'" class="w-100 ma-0" dense>
             <RegisterUsers />
         </v-row>
+        <Synchronisation v-else-if="activePanel === 'synchronisation'" @applied="refreshAfterSynchronisation" />
         <template v-else>
             <Schoolyears menu-style />
             <div :class="v4 ? 'register-system-cards' : 'register-system-cards--classic'">
@@ -73,11 +91,12 @@ import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import Schoolyears from '@/pages/admin/components/schoolyears/Schoolyears.vue'
 import Registers from '@/pages/admin/registerSystem/components/RegisterSystem/Registers.vue'
 import ActiveRegisters from '@/pages/admin/registerSystem/components/RegisterSystem/ActiveRegisters.vue'
+import Synchronisation from '@/pages/admin/registerSystem/components/RegisterSystem/Synchronisation.vue'
 
 const RegisterUsers = defineAsyncComponent(() => import('@/pages/admin/settings/components/RegisterUsers.vue'))
 
 export default {
-    components: { AdminPageHeader, Schoolyears, Registers, ActiveRegisters, RegisterUsers },
+    components: { AdminPageHeader, Schoolyears, Registers, ActiveRegisters, RegisterUsers, Synchronisation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -116,8 +135,24 @@ export default {
             return this.config?.admin_tile_navigation_enabled === true
         },
 
+        canAccessSynchronisation() {
+            return this.config?.register_synchronisation_available === true
+                && Array.isArray(this.config?.roles)
+                && this.config.roles.includes('super_admin')
+        },
+
+        syncOnly() {
+            return this.config?.capabilities?.register_system === false && this.canAccessSynchronisation
+        },
+
         activePanel() {
-            return this.$route.query.panel === 'users' ? 'users' : 'registers'
+            if (this.syncOnly) return 'synchronisation'
+
+            const panel = this.$route.query.panel
+            if (panel === 'users') return 'users'
+            if (panel === 'synchronisation' && this.canAccessSynchronisation) return 'synchronisation'
+
+            return 'registers'
         },
 
         currentSchoolyear() {
@@ -150,6 +185,9 @@ export default {
             if (this.activePanel === 'users') {
                 return { icon: 'mdi-account-group-outline', label: 'Benutzer', note: 'Benutzer des Anmeldetools verwalten.' }
             }
+            if (this.activePanel === 'synchronisation') {
+                return { icon: 'mdi-sync', label: 'Synchronisation', note: 'Cloudways-Anmeldetool nach lokal übernehmen.' }
+            }
             const sections = {
                 '': { icon: 'mdi-view-list-outline', label: 'Übersicht', note: 'Anmeldesysteme und Schuljahre verwalten.' },
                 edit_register: { icon: 'mdi-pencil-outline', label: 'Anmeldesystem bearbeiten', note: 'Einstellungen und Felder anpassen.' },
@@ -163,14 +201,25 @@ export default {
     methods: {
         selectPanel(panel) {
             if (this.action !== '' || this.activePanel === panel) return
+            if (this.syncOnly && panel !== 'synchronisation') return
+            if (panel === 'synchronisation' && !this.canAccessSynchronisation) return
 
             const query = { ...this.$route.query }
-            if (panel === 'users') {
-                query.panel = 'users'
+            if (panel === 'users' || panel === 'synchronisation') {
+                query.panel = panel
             } else {
                 delete query.panel
             }
             this.$router.push({ path: this.$route.path, query })
+        },
+
+        refreshAfterSynchronisation() {
+            if (!this.registerStore || this.syncOnly) return
+
+            void Promise.allSettled([
+                this.registerStore.index(),
+                this.registerStore.loadActiveRegisters(),
+            ])
         },
     },
 }

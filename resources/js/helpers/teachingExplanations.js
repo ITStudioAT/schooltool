@@ -23,6 +23,7 @@ const explanationComponents = {
     'raspberry-pi': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiLearningLab.vue')),
     'projekt-blink': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiBlinkExplanation.vue')),
     'button-led': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiButtonLedExplanation.vue')),
+    'button-led-2': defineAsyncComponent(() => import('@/pages/admin/teachingTools/RaspberryPiButtonLedToggleExplanation.vue')),
 }
 
 export const teachingExplanationCategories = [
@@ -70,8 +71,13 @@ export const teachingExplanations = [
         inline: true,
     },
     {
-        key: 'button-led', category: 'raspberry-pi', title: 'Button & LED',
+        key: 'button-led', category: 'raspberry-pi', title: 'Button & LED - Teil 1',
         description: 'Mit einem Drucktaster schaltest du eine LED an und aus.',
+        inline: true,
+    },
+    {
+        key: 'button-led-2', category: 'raspberry-pi', title: 'Button & LED - Teil 2',
+        description: 'Baue eine Mini-Tischlampe: Ein Tastendruck schaltet die LED ein, der nächste schaltet sie aus.',
         inline: true,
     },
 ].map(item => item.category === 'number-systems'

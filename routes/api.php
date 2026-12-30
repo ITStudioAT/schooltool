@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\AdminShellColorPreferenceController;
 use App\Http\Controllers\Admin\CloudwaysSchoolSynchronizationController;
 use App\Http\Controllers\Admin\ConnectionStatusController;
 use App\Http\Controllers\Admin\DatabaseWorkshopSamplesController;
+use App\Http\Controllers\Admin\FeatureRolloutController;
 use App\Http\Controllers\Admin\GroupController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\ImpersonationController;
@@ -42,6 +43,7 @@ use App\Http\Controllers\Admin\PersonalAuthenticatorController;
 use App\Http\Controllers\Admin\RegisterDateBookingController;
 use App\Http\Controllers\Admin\RegisterDateController;
 use App\Http\Controllers\Admin\RegisterPrintController;
+use App\Http\Controllers\Admin\RegisterSynchronisationController;
 use App\Http\Controllers\Admin\RegisterUserController;
 use App\Http\Controllers\Admin\Restaurant\RestaurantBillingController;
 use App\Http\Controllers\Admin\Restaurant\RestaurantCategoryController;
@@ -133,6 +135,7 @@ use App\Http\Controllers\Admin\TwoFactorAuthenticationController;
 use App\Http\Controllers\Admin\TwoFactorChallengeController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\UserHopperAccountController;
+use App\Http\Controllers\Admin\UserLicenceController;
 use App\Http\Controllers\Admin\UserWithRoleController;
 use App\Http\Controllers\Homepage\HomepageController;
 use App\Http\Controllers\Homepage\NoteController;
@@ -1229,6 +1232,19 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/licences/delete_licences', [LicenceController::class, 'deleteLicences']);
         Route::put('/admin/licences/{licence}/save_licence_model', [LicenceController::class, 'saveLicenceModel']);
 
+        Route::prefix('/admin/user-licences')
+            ->middleware('api-allowed:scope:super_admin_access')
+            ->controller(UserLicenceController::class)
+            ->name('admin.user-licences.')
+            ->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::post('/', 'store')->name('store');
+                Route::put('/{userLicence}', 'update')->name('update');
+                Route::get('/{userLicence}/schools/{school}/users', 'users')->name('users');
+                Route::put('/{userLicence}/schools/{school}/users/{user}', 'grant')->name('grant');
+                Route::delete('/{userLicence}/schools/{school}/users/{user}', 'revoke')->name('revoke');
+            });
+
         // schools
         Route::apiResource('/admin/schools', SchoolController::class);
         Route::post('/admin/schools_upload/uploadLogo', [SchoolController::class, 'uploadLogo'])
@@ -1262,6 +1278,14 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/schoolyears/delete', [SchoolyearController::class, 'destroySelection']);
 
         // registers
+        Route::prefix('/admin/registers/synchronisation')
+            ->middleware([StartSession::class, 'api-allowed:scope:super_admin_access', 'throttle:6,1'])
+            ->controller(RegisterSynchronisationController::class)
+            ->name('admin.registers.synchronisation.')
+            ->group(function (): void {
+                Route::post('/preview', 'preview')->name('preview');
+                Route::post('/apply', 'apply')->name('apply');
+            });
         Route::apiResource('/admin/registers', App\Http\Controllers\Admin\RegisterController::class)->middleware('tool-licensed:Anmeldetool,auto,scope:staff_admin_access');
         Route::post('/admin/registers/set_active', [App\Http\Controllers\Admin\RegisterController::class, 'setActiveRegister'])->middleware('tool-licensed:Anmeldetool,auto,scope:staff_admin_access');
         Route::post('/admin/registers/get_active', [App\Http\Controllers\Admin\RegisterController::class, 'getActiveRegisters'])->middleware('tool-licensed:Anmeldetool,auto,scope:staff_admin_access');
@@ -1317,6 +1341,13 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /* SANCTUM - super_admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:super_admin_access'])->group(function () {
+        Route::get('/admin/feature-rollouts', [FeatureRolloutController::class, 'index'])
+            ->name('admin.featureRollouts.index');
+        Route::get('/admin/feature-rollouts/pilot-users', [FeatureRolloutController::class, 'pilotUsers'])
+            ->name('admin.featureRollouts.pilotUsers');
+        Route::put('/admin/feature-rollouts/{feature}', [FeatureRolloutController::class, 'update'])
+            ->name('admin.featureRollouts.update');
+
         Route::get('/admin/speicher/ovh-explorer', [OvhStorageExplorerController::class, 'index'])
             ->name('admin.ovh-storage-explorer.index');
         Route::get('/admin/speicher/ovh-explorer/download', [OvhStorageExplorerController::class, 'downloadFile'])

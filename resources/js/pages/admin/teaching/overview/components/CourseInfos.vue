@@ -88,6 +88,9 @@
                     </v-card-title>
                     <v-divider v-if="!v4Layout" />
                     <v-card-text :class="v4Layout ? 'student-display-options' : 'd-flex flex-wrap ga-3 py-2'">
+                        <p class="student-display-scope text-caption text-medium-emphasis mb-0 w-100">
+                            Gilt nur für den Menüpunkt Schüler:innen. Die Tabelle hat eigene Anzeige-Buttons.
+                        </p>
                         <v-checkbox
                             :model-value="student_display_show_age"
                             label="Alter"
@@ -182,6 +185,7 @@
 import { defineAsyncComponent } from 'vue'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
+import { activeCourseDateHours } from '@/helpers/courseDateHours'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -286,12 +290,10 @@ export default {
 
             dates.forEach((courseDate) => {
                 const date = (courseDate?.date || '').toString().slice(0, 10)
-                const hours = Array.isArray(courseDate?.hours)
-                    ? [...courseDate.hours]
-                        .map((hour) => Number(hour))
-                        .filter((hour) => Number.isFinite(hour))
-                        .sort((a, b) => a - b)
-                    : []
+                if (courseDate?.free_reason || !Array.isArray(courseDate?.hours)) {
+                    return
+                }
+                const hours = activeCourseDateHours(courseDate)
                 if (!hours.length) {
                     return
                 }
@@ -315,12 +317,10 @@ export default {
 
             dates.forEach((courseDate) => {
                 const date = (courseDate?.date || '').toString().slice(0, 10)
-                const hours = Array.isArray(courseDate?.hours)
-                    ? [...courseDate.hours]
-                        .map((hour) => Number(hour))
-                        .filter((hour) => Number.isFinite(hour))
-                        .sort((a, b) => a - b)
-                    : []
+                if (courseDate?.free_reason || !Array.isArray(courseDate?.hours)) {
+                    return
+                }
+                const hours = activeCourseDateHours(courseDate)
                 if (!hours.length) {
                     return
                 }
@@ -914,6 +914,10 @@ export default {
 
 .course-infos-layout .student-display-options {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.student-display-scope {
+    grid-column: 1 / -1;
 }
 
 .course-infos-layout :deep(.v-selection-control) {

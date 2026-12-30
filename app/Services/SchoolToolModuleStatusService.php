@@ -100,6 +100,13 @@ class SchoolToolModuleStatusService
 
     public function canAccessVersionFourFeature(?User $user, string $feature): bool
     {
+        if ($feature === 'elections') {
+            $decision = app(FeatureRolloutService::class)->allows($feature, $user, $this->globalSchoolTool());
+            if ($decision !== null) {
+                return $decision;
+            }
+        }
+
         $features = $this->versionFourFeatures();
         if (! array_key_exists($feature, $features)) {
             return false;

@@ -1188,6 +1188,48 @@ describe('index', function () {
         $this->actingAs($anotherTeacher, 'sanctum')->getJson($url.'/student-login-dates')->assertForbidden();
     });
 
+    test('scopes on-demand table identity details and guardian contacts independently of roster display settings', function (): void {
+        $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id];
+        $course = TeachingCourse::factory()->create([
+            ...$attributes, 'user_id' => $this->teacher->id, 'classes' => ['1A'],
+            'teaching_show_student_age' => false, 'teaching_show_student_last_login' => false,
+        ]);
+        $account = User::factory()->create([...$attributes, 'login_at' => '2026-07-06 10:15:00']);
+        $import = Import116::factory()->importedBy($this->teacher)->create([
+            ...$attributes, 'user_id' => $account->id, 'class' => '1A', 'exists_date' => now(),
+            'birth_date' => '2012-02-20', 'mother_name' => 'Testkontakt', 'mother_email' => 'kontakt@example.test',
+            'mother_phone_1' => '0123456', 'mother_phone_2' => '0123456',
+            'father_name' => null, 'father_email' => null, 'father_phone_1' => null, 'father_phone_2' => null,
+        ]);
+        $membership = $course->teachingCourseStudents()->create(['user_id' => $account->id, 'import116_id' => $import->id]);
+        $otherCourse = TeachingCourse::factory()->create([...$attributes, 'user_id' => $this->teacher->id]);
+        $otherMembership = $otherCourse->teachingCourseStudents()->create(['import116_id' => $import->id]);
+        $url = "/api/admin/teaching/courses/{$course->id}/student-login-dates";
+        $guardianQuery = "?table_guardians=1&course_student_id={$membership->id}";
+
+        $this->actingAs($this->teacher, 'sanctum');
+        $this->getJson($url.'?table_birth_details=1&table_last_login=1')->assertOk()->assertJsonCount(0, 'data.students');
+        $this->getJson($url.$guardianQuery)->assertOk()->assertJsonCount(0, 'data.students');
+        TeachingClassHead::query()->create([...$attributes, 'user_id' => $this->teacher->id, 'class_name' => '1A']);
+
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data.logins');
+        $this->getJson($url.'?table_birth_details=1')->assertOk()->assertJsonPath('data.students.0.birth_date', '2012-02-20')
+            ->assertJsonMissingPath('data.students.0.login_at')->assertJsonMissingPath('data.students.0.guardians');
+        $this->getJson($url.'?table_last_login=1')->assertOk()->assertJsonPath('data.students.0.login_at', '06.07.2026  10:15')
+            ->assertJsonMissingPath('data.students.0.birth_date')->assertJsonMissingPath('data.students.0.guardians');
+        $response = $this->getJson($url.$guardianQuery)->assertOk()
+            ->assertJsonPath('data.students.0.guardians', [
+                ['name' => 'Testkontakt', 'email' => 'kontakt@example.test', 'phones' => ['0123456']],
+            ])->assertJsonMissingPath('data.students.0.login_at');
+        expect($response->headers->get('Cache-Control'))->toContain('no-store', 'private');
+        $this->getJson($url.'?table_guardians=1')->assertUnprocessable();
+        $this->getJson($url."?table_guardians=1&course_student_id={$otherMembership->id}")->assertOk()
+            ->assertJsonCount(0, 'data.students');
+
+        $otherTeacher = User::factory()->create($attributes)->assignRole('teacher');
+        $this->actingAs($otherTeacher, 'sanctum')->getJson($url.$guardianQuery)->assertForbidden();
+    });
+
     test('includes birth date and age from the linked import record when enabled for the course', function () {
         $this->actingAs($this->admin, 'sanctum');
 

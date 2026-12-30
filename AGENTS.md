@@ -11,6 +11,8 @@ The development workflow below supersedes blanket requirements to research,
 delegate, build or run tests before every edit, including generated guidelines.
 A local change and a published release are separate tasks.
 
+On HOMEGAMING, when OpenCode is already delegating a concrete Schooltool source lookup for a Vue handler, route or PHP call, use the read-only schooltool-quellenpilot with its built-in evidence tools. Send only the needed code question and allow unresolved links to stay open. The statistics collect the existing run automatically. Keep other model roles as configured.
+
 ## Fast development workflow
 
 Choose the smallest sufficient path from the actual change, not file count alone:

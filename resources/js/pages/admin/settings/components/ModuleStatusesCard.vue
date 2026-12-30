@@ -21,7 +21,14 @@
                     <div class="module-status-card__meta">{{ feature.meta ?? 'Version 4 · Sichtbarkeit für Superadmin' }}</div>
                 </div>
                 <div class="module-status-card__controls">
+                    <RouterLink
+                        v-if="feature.key === 'elections'"
+                        to="/admin/funktionsfreigaben"
+                        class="module-status-card__button module-status-card__button--admin">
+                        Funktionsfreigaben öffnen
+                    </RouterLink>
                     <button
+                        v-else
                         type="button"
                         class="module-status-card__button"
                         :class="schoolToolStore.data.version_four_features[feature.key] ? 'module-status-card__button--admin' : 'module-status-card__button--off'"
@@ -165,7 +172,7 @@ export default {
                     audience: 'SEPP-Berechtigte',
                     accessibleLabel: 'für SEPP-Berechtigte im V4-Dashboard sichtbar',
                 },
-                { key: 'elections', label: 'Helpers – Klassensprecherwahl' },
+                { key: 'elections', label: 'Helpers – Klassensprecherwahl', meta: 'Wird über die Funktionsfreigaben verwaltet' },
                 { key: 'matura', label: 'Helpers – Matura (00-Manager)' },
                 { key: 'homepage', label: 'Homepage – neues Design' },
                 {

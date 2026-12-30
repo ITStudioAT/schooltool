@@ -3,9 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Admin | SEPP | SchoolTool</title>
-    <meta name="description" content="Zusätzliche Aufgaben und Rechte der Stundenplan-Admins im Vergleich zur Moderation.">
-    <link rel="icon" href="/documentation/img/schooltool.ico">
+    <title>Administration | SEPP | SchoolTool</title>
+    <meta name="description" content="SEPP administrieren: Schuljahr vorbereiten, A- und B-Wochen einstellen und die Nutzungsstatistik lesen.">
+    <link rel="icon" type="image/png" sizes="16x16" href="/storage/images/schooltool/favicon-16.png">
+    <link rel="icon" type="image/svg+xml" href="/storage/images/schooltool/schooltool-mark.svg">
     <link rel="canonical" href="https://schooltool.at/documentation/schuelerstundenplaene/admin/">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
@@ -29,16 +30,18 @@
 <body>
 <div id="__docusaurus">
     <div role="region" aria-label="Zum Hauptinhalt springen"><a class="skipToContent_fXgn" href="#documentation-content">Zum Hauptinhalt springen</a></div>
-    <nav aria-label="Main" class="theme-layout-navbar navbar navbar--fixed-top">
+    <nav aria-label="Hauptnavigation" class="theme-layout-navbar navbar navbar--fixed-top">
         <div class="navbar__inner">
             <div class="navbar__items">
+                <button aria-label="Navigationsmenü öffnen" aria-expanded="false" aria-controls="sepp-navbar-menu" class="navbar__toggle clean-btn" type="button" data-sepp-menu-toggle><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-miterlimit="10" stroke-width="2" d="M4 7h22M4 15h22M4 23h22"></path></svg></button>
                 <a class="navbar__brand" href="/documentation/"><div class="navbar__logo"><img src="/documentation/img/brand-mark.svg" alt=""></div><b class="navbar__title text--truncate">SchoolTool</b></a>
+                <a class="navbar__item navbar__link" href="/documentation/anmeldetool/">Anmeldetool</a>
                 <a class="navbar__item navbar__link" href="/documentation/restauranttool/">Restauranttool</a>
                 <a class="navbar__item navbar__link navbar__link--active" href="/documentation/schuelerstundenplaene/">SEPP</a>
             </div>
             <div class="navbar__items navbar__items--right">
                 <a class="navbar__item navbar__link" href="/documentation/releases/">Changelog</a>
-                <button class="clean-btn navbar__link" type="button" data-documentation-theme-toggle>Dunkle Ansicht</button>
+                <div class="toggle_vylO"><button class="clean-btn toggleButton_gllP" type="button" data-documentation-theme-toggle title="Dunkle Ansicht aktivieren" aria-label="Dunkle Ansicht aktivieren"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP lightToggleIcon_pyhR"><path fill="currentColor" d="M12,9c1.65,0,3,1.35,3,3s-1.35,3-3,3s-3-1.35-3-3S10.35,9,12,9 M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5s5-2.24,5-5 S14.76,7,12,7L12,7z M2,13l2,0c0.55,0,1-0.45,1-1s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S1.45,13,2,13z M20,13l2,0c0.55,0,1-0.45,1-1 s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S19.45,13,20,13z M11,2v2c0,0.55,0.45,1,1,1s1-0.45,1-1V2c0-0.55-0.45-1-1-1S11,1.45,11,2z M11,20v2c0,0.55,0.45,1,1,1s1-0.45,1-1v-2c0-0.55-0.45-1-1-1C11.45,19,11,19.45,11,20z M5.99,4.58c-0.39-0.39-1.03-0.39-1.41,0 c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0s0.39-1.03,0-1.41L5.99,4.58z M18.36,16.95 c-0.39-0.39-1.03-0.39-1.41,0c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0c0.39-0.39,0.39-1.03,0-1.41 L18.36,16.95z M19.42,5.99c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06c-0.39,0.39-0.39,1.03,0,1.41 s1.03,0.39,1.41,0L19.42,5.99z M7.05,18.36c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06 c-0.39,0.39-0.39,1.03,0,1.41s1.03,0.39,1.41,0L7.05,18.36z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP darkToggleIcon_wfgR"><path fill="currentColor" d="M9.37,5.51C9.19,6.15,9.1,6.82,9.1,7.5c0,4.08,3.32,7.4,7.4,7.4c0.68,0,1.35-0.09,1.99-0.27C17.45,17.19,14.93,19,12,19 c-3.86,0-7-3.14-7-7C5,9.07,6.81,6.55,9.37,5.51z M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9s9-4.03,9-9c0-0.46-0.04-0.92-0.1-1.36 c-0.98,1.37-2.58,2.26-4.4,2.26c-2.98,0-5.4-2.42-5.4-5.4c0-1.81,0.89-3.42,2.26-4.4C12.92,3.04,12.46,3,12,3L12,3z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP systemToggleIcon_QzmC"><path fill="currentColor" d="m12 21c4.971 0 9-4.029 9-9s-4.029-9-9-9-9 4.029-9 9 4.029 9 9 9zm4.95-13.95c1.313 1.313 2.05 3.093 2.05 4.95s-0.738 3.637-2.05 4.95c-1.313 1.313-3.093 2.05-4.95 2.05v-14c1.857 0 3.637 0.737 4.95 2.05z"></path></svg></button></div>
             </div>
         </div>
     </nav>
@@ -47,16 +50,16 @@
             <div class="docRoot_UBD9">
                 <aside class="theme-doc-sidebar-container docSidebarContainer_YfHR">
                     <div class="sidebarViewport_aRkj"><div class="sidebar_njMd">
-                        <nav aria-label="Docs sidebar" class="menu thin-scrollbar menu_SIkG">
+                        <nav aria-label="SEPP-Kapitel" class="menu thin-scrollbar menu_SIkG">
                             <ul class="theme-doc-sidebar-menu menu__list">
 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item sidebar-section-title"><a class="menu__link" href="/documentation/schuelerstundenplaene/"><span class="linkLabel_WmDU">SEPP</span></a></li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderator</span></a></div>
+    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderation</span></a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/anmeldung/"><span class="linkLabel_WmDU">Anmeldung</span></a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/kennwort-aendern/"><span class="linkLabel_WmDU">Kennwort ändern</span></a></li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan mit Studierendem</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Mit ausgewählter Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/automatischer-stundenplan/"><span class="categoryLinkLabel_W154">Automatischer Stundenplan</span></a></div>
@@ -68,14 +71,14 @@
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/"><span class="categoryLinkLabel_W154">Manueller Stundenplan</span></a></div>
                     <ul class="menu__list">
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Speichern für Studierende</span></a></li>
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">PDF</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Stundenplan bereitstellen</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">Stundenplan als PDF</span></a></li>
                     </ul>
                 </li>
             </ul>
         </li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan ohne Studierenden</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Ohne ausgewählte Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/auswahl-der-module/"><span class="linkLabel_WmDU">Auswahl der Module</span></a></li>
             </ul>
@@ -83,7 +86,7 @@
     </ul>
 </li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/">Admin</a></div>
+    <div class="menu__list-item-collapsible"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/">Administration</a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/importe/">Importe und Datenaktualisierung</a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/tt-eintraege/">TT-Einträge und Unterrichtsangebot</a></li>
@@ -115,12 +118,12 @@
                             <nav aria-label="Dokumentationsbereiche"><ul class="menu__list">
 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item sidebar-section-title"><a class="menu__link" href="/documentation/schuelerstundenplaene/"><span class="linkLabel_WmDU">SEPP</span></a></li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderator</span></a></div>
+    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderation</span></a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/anmeldung/"><span class="linkLabel_WmDU">Anmeldung</span></a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/kennwort-aendern/"><span class="linkLabel_WmDU">Kennwort ändern</span></a></li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan mit Studierendem</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Mit ausgewählter Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/automatischer-stundenplan/"><span class="categoryLinkLabel_W154">Automatischer Stundenplan</span></a></div>
@@ -132,14 +135,14 @@
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/"><span class="categoryLinkLabel_W154">Manueller Stundenplan</span></a></div>
                     <ul class="menu__list">
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Speichern für Studierende</span></a></li>
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">PDF</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Stundenplan bereitstellen</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">Stundenplan als PDF</span></a></li>
                     </ul>
                 </li>
             </ul>
         </li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan ohne Studierenden</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Ohne ausgewählte Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/auswahl-der-module/"><span class="linkLabel_WmDU">Auswahl der Module</span></a></li>
             </ul>
@@ -147,7 +150,7 @@
     </ul>
 </li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/">Admin</a></div>
+    <div class="menu__list-item-collapsible"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/">Administration</a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/importe/">Importe und Datenaktualisierung</a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/tt-eintraege/">TT-Einträge und Unterrichtsangebot</a></li>
@@ -172,34 +175,36 @@
                         </details>
                         <div class="row"><div class="col docItemCol_VOVn"><div class="docItemContainer_Djhp">
                             <article>
-                                <nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Breadcrumbs">
+                                <nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Brotkrumennavigation">
                                     <ul class="breadcrumbs">
                                         <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/">Startseite</a></li>
                                         <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/schuelerstundenplaene/">SEPP</a></li>
-                                        <li class="breadcrumbs__item breadcrumbs__item--active"><span class="breadcrumbs__link" aria-current="page">Admin</span></li>
+                                        <li class="breadcrumbs__item breadcrumbs__item--active"><span class="breadcrumbs__link" aria-current="page">Administration</span></li>
                                     </ul>
                                 </nav>
                                 <div class="theme-doc-markdown markdown">
-                                    <header><h1>Admin</h1></header>
-<p>Dieses Kapitel richtet sich an Personen mit der Rolle <strong>Stundenplan-Admin</strong>. Sie können die Stundenplanung wie im Kapitel <a href="/documentation/schuelerstundenplaene/lehrer/">Moderator</a> verwenden und zusätzlich die gemeinsamen Grundlagen und Zugänge Ihrer Schule verwalten.</p>
+                                    <header><h1>Administration</h1></header>
+<p>Mit der Rolle <strong>TT-Admin</strong> können Sie wie die <a href="/documentation/schuelerstundenplaene/lehrer/">Moderation</a> Stundenpläne erstellen. Zusätzlich verwalten Sie die Planungsgrundlagen und Zugänge Ihrer Schule.</p>
 <h2 id="rechte">Was dürfen Admins zusätzlich?</h2>
 <table>
 <caption>Berechtigungen in SEPP</caption>
-<thead><tr><th scope="col">Aufgabe</th><th scope="col">Moderator</th><th scope="col">Admin</th></tr></thead>
+<thead><tr><th scope="col">Aufgabe</th><th scope="col">TT-Moderator</th><th scope="col">TT-Admin</th></tr></thead>
 <tbody>
-<tr><th scope="row">Mit oder ohne ausgewählte Studierende planen, automatisch berechnen, manuell bearbeiten, bereitstellen und als PDF ausgeben</th><td>Ja</td><td>Ja</td></tr>
-<tr><th scope="row">In die Stundenplanansicht einer ausgewählten studierenden Person wechseln</th><td>Ja, bei geeignetem Konto</td><td>Ja, bei geeignetem Konto</td></tr>
+<tr><th scope="row">Stundenpläne berechnen, manuell bearbeiten und als PDF ausgeben</th><td>Ja</td><td>Ja</td></tr>
+<tr><th scope="row">Einer ausgewählten Person einen Stundenplan bereitstellen</th><td>Ja</td><td>Ja</td></tr>
 <tr><th scope="row">Fächerplan unter „Grafik“ ansehen</th><td>Ja</td><td>Ja</td></tr>
 <tr><th scope="row">Fächer, Regeln und Zuordnungen bearbeiten</th><td>Nein</td><td>Ja</td></tr>
 <tr><th scope="row">Importe und die zentrale Datenaktualisierung verwalten</th><td>Nein</td><td>Ja</td></tr>
 <tr><th scope="row">Den Bereich „TT-Einträge“ verwenden</th><td>Nein</td><td>Ja</td></tr>
 <tr><th scope="row">Tests ausführen und Testübersichten als PDF erstellen</th><td>Nein</td><td>Ja</td></tr>
 <tr><th scope="row">Konten und Stundenplanrollen unter „Lehrer:innen“ verwalten</th><td>Nein</td><td>Ja</td></tr>
+<tr><th scope="row">A- und B-Wochen unter „Wochen“ festlegen</th><td>Nein</td><td>Wenn der Bereich freigeschaltet ist</td></tr>
+<tr><th scope="row">Die Nutzungsstatistik der Schule ansehen</th><td>Nein</td><td>Ja</td></tr>
 </tbody>
 </table>
 <h2 id="einstieg">Einstieg und Zuständigkeit</h2>
 <ol><li>Melden Sie sich wie unter <a href="/documentation/schuelerstundenplaene/lehrer/anmeldung/">Anmeldung</a> beschrieben an.</li><li>Öffnen Sie <strong>SEPP</strong>. Zusätzlich zu den Planungsfunktionen stehen Ihnen die Verwaltungsbereiche zur Verfügung.</li><li>Prüfen Sie vor Änderungen die gewählte Schule und Ihr persönliches Schuljahr. Importe, Fachpläne und Datenaktualisierungen beziehen sich auf diesen Arbeitsbereich; die Kontenverwaltung gilt für die Schule.</li></ol>
-<p>Die Rolle „Admin“ in dieser Dokumentation bezeichnet die Stundenplan-Administration. Sie vergibt keine allgemeinen Schul- oder Superadminrechte und berechtigt nicht zur Verwaltung anderer Schulen. Fehlt ein Bereich, lassen Sie Ihre Rolle und die Freischaltung des Tools prüfen.</p>
+<p>Die Rolle <strong>TT-Admin</strong> ist nicht mit der allgemeinen Schuladministration gleichzusetzen. Sie berechtigt nicht zur Verwaltung anderer Schulen. Fehlt ein Bereich, lassen Sie Ihre Rolle und die Freischaltung prüfen.</p>
 <h2 id="kapitel">Die Verwaltungsaufgaben</h2>
 <ul>
 <li><a href="/documentation/schuelerstundenplaene/admin/importe/">Importe und Datenaktualisierung</a> – Studierendendaten, Stundenplan und Anrechnungen pflegen.</li>
@@ -207,9 +212,33 @@
 <li><a href="/documentation/schuelerstundenplaene/admin/faecher-und-regeln/">Fächer, Regeln und Zuordnung</a> – die Grundlagen der Modulauswahl pflegen.</li>
 <li><a href="/documentation/schuelerstundenplaene/admin/tests/">Tests und Kontrolle</a> – die Planungsvoraussetzungen systematisch prüfen.</li>
 <li><a href="/documentation/schuelerstundenplaene/admin/konten-und-rollen/">Konten und Rollen</a> – den Zugang zur Moderation und Administration verwalten.</li>
+<li><a href="#wochen">Wochen</a> – den Wechsel zwischen A- und B-Wochen festlegen.</li>
+<li><a href="#nutzungsstatistik">Nutzungsstatistik</a> – die erfassten SEPP-Aktionen Ihrer Schule auswerten.</li>
 </ul>
-<h2 id="ablauf">Empfohlener Ablauf bei der Einrichtung</h2>
-<ol><li>Schule und persönliches Schuljahr kontrollieren.</li><li>Die benötigten Studierenden-, Stundenplan- und Anrechnungsdaten importieren und die Ergebnisse prüfen.</li><li>Fächerplan, Regeln und Zuordnungen für beide Studienformen kontrollieren.</li><li>Bei Bedarf die Datenaktualisierung ausführen und ihren Abschluss abwarten.</li><li>Tests durchführen und anschließend eine Beispielplanung öffnen.</li><li>Die benötigten Konten aktivieren und passende Stundenplanrollen vergeben.</li></ol>
+<h2 id="ablauf">Ein neues Schuljahr vorbereiten</h2>
+<ol>
+    <li>Wählen Sie in der Kopfleiste bei <strong>Persönlich:</strong> das Schuljahr, für das Sie planen.</li>
+    <li>Importieren Sie die benötigten Studierenden-, Stundenplan- und Anrechnungsdaten.</li>
+    <li>Prüfen Sie Fächerpläne, Regeln und Zuordnungen für Normal- und Kompaktstudium. Legen Sie bei Bedarf den A-/B-Wechsel fest.</li>
+    <li>Führen Sie bei Bedarf die Datenaktualisierung aus. Prüfen Sie danach die Voraussetzungen unter <strong>Tests</strong> und öffnen Sie eine Beispielplanung.</li>
+    <li>Aktivieren Sie die benötigten Konten und vergeben Sie die passenden Stundenplanrollen.</li>
+</ol>
+<h2 id="wochen">Wochen: A- und B-Wochen festlegen</h2>
+<p>Ist <strong>Wochen</strong> freigeschaltet, können Personen mit <strong>TT-Admin</strong> oder Superadminrechten die Startwoche festlegen. Diese Einstellung gilt für die ganze Schule im ausgewählten Schuljahr. Sie hilft SEPP, zweiwöchige Unterrichte der richtigen Woche zuzuordnen.</p>
+<ol>
+    <li>Öffnen Sie <strong>SEPP → Wochen</strong> und prüfen Sie das angezeigte Schuljahr.</li>
+    <li>Tragen Sie unter <strong>Montag der ersten Schulwoche</strong> den Montag der ersten Schulwoche dieses Schuljahrs ein.</li>
+    <li>Wählen Sie <strong>A-Woche</strong> oder <strong>B-Woche</strong> und klicken Sie auf <strong>Speichern</strong>. Ab diesem Montag wechseln A- und B-Wochen fortlaufend.</li>
+</ol>
+<p>Fehlen Beginn oder Ende des Schuljahrs, kann die Zuordnung nicht gespeichert werden. Lassen Sie zuerst die Schuljahresdaten prüfen. Melden Berechnungsergebnisse eine fehlende Startwoche, prüfen Sie die Einstellung für das betroffene Schuljahr.</p>
+<h2 id="nutzungsstatistik">Nutzungsstatistik lesen</h2>
+<p>Die <strong>Nutzungsstatistik</strong> berücksichtigt nur Ereignisse Ihrer Schule seit Einführung der Erfassung. Sie unterscheidet etwa zwischen Konten mit SEPP-Nutzung, SEPP-Einstiegen, Schooltool-Anmeldungen und manuellen Speicherungen. Alle Zeiten sind in Wiener Ortszeit angegeben.</p>
+<ol>
+    <li>Filtern Sie bei Bedarf über <strong>Von</strong>, <strong>Bis</strong> und <strong>Ansicht</strong>. Klicken Sie auf <strong>Anwenden</strong>.</li>
+    <li>Öffnen Sie <strong>Details pro Person</strong> für Aktionen eines Kontos oder <strong>Details pro Aktion</strong> für die Konten, die eine bestimmte Aktion ausgeführt haben.</li>
+    <li>Wählen Sie <strong>Zeitpunkte</strong>, um die erfassten Ereignisse im Detail zu sehen.</li>
+</ol>
+<p>Die Statistik protokolliert ausgewählte Aktionen. Sie zeigt weder die vollständige Arbeit an einem Stundenplan noch deren Dauer.</p>
                                 </div>
                             </article>
 <nav class="docusaurus-mt-lg pagination-nav" aria-label="Dokumentation Seiten">

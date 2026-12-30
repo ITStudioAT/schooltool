@@ -267,6 +267,7 @@ class SchoolService
 
         $data = [
             'licences' => $licenceRows,
+            'personal_licences' => $licenceService->personalLicenceOverview($authUser, $school),
         ];
 
         $data['admins'] = [];

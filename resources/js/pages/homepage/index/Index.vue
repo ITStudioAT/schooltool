@@ -630,7 +630,7 @@ export default {
     computed: {
         ...mapWritableState(useHomepageStore, ['config', 'is_loading', 'schools', 'licence', 'selected_school', 'selected_school_id']),
         previewUserLayout() {
-            return this.showUserLayoutPreview && this.$route.query.layout
+            return this.showUserLayoutPreview
                 ? resolveAdminLoginLayout(this.$route.query.layout)
                 : null
         },

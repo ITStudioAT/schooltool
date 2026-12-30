@@ -1,512 +1,621 @@
 <template>
-    <v-col cols="12" :xl="licencesMainXlCols">
-        <section class="crud-shell admin-card ai-glass-panel" :class="{ 'is-disabled': action != '' }">
-            <div class="admin-card-head crud-head mb-4">
-                <div>
-                    <div class="admin-card-eyebrow">Verwaltung</div>
-                    <h2 class="admin-card-title crud-title">Lizenzen</h2>
-                </div>
-
-                <div class="admin-kpi-grid crud-kpis">
-                    <div class="kpi-card ai-glass-panel">
-                        <div class="kpi-label">Gesamt</div>
-                        <div class="kpi-value">{{ totalLicencesCount }}</div>
-                    </div>
-                </div>
+    <section class="licences-page" aria-labelledby="licences-heading">
+        <div class="licences-header">
+            <div class="licences-header__title-group">
+                <h2 id="licences-heading" class="licences-heading">{{ schoolOnly ? 'Schullizenzmodelle' : 'Lizenzen' }}</h2>
+                <span class="licences-count">{{ totalLicencesCount }} {{ totalLicencesCount === 1 ? 'Lizenz' : 'Lizenzen' }}</span>
             </div>
 
-            <div class="crud-content-grid">
-                <section class="admin-card ai-glass-panel crud-main-card pa-3">
-                    <div class="empty-state pa-2" v-if="licences.length === 0">Keine Lizenzen gefunden.</div>
-                    <div class="empty-state pa-2" v-else>
-                        <v-list
-                            dense
+            <v-btn
+                id="licences-create-btn"
+                class="licence-action-btn"
+                color="primary"
+                variant="flat"
+                rounded="lg"
+                prepend-icon="mdi-plus"
+                @click="createLicence($event.currentTarget)">
+                {{ schoolOnly ? 'Neues Lizenzmodell' : 'Neue Lizenz' }}
+            </v-btn>
+        </div>
+
+        <form class="licences-search" role="search" aria-label="Lizenzen suchen" @submit.prevent="searchLicences">
+            <v-text-field
+                v-model="search_string"
+                class="licences-search__field"
+                label="Lizenzen durchsuchen"
+                placeholder="Nach Name oder Beschreibung suchen"
+                clearable
+                variant="outlined"
+                density="comfortable"
+                hide-details="auto"
+                :rules="[maxLength(255)]"
+                @click:clear="clearLicenceSearch" />
+            <div class="licences-search__actions">
+                <v-btn type="submit" color="primary" variant="tonal" rounded="lg" class="licence-action-btn" :disabled="is_searching">
+                    Suchen
+                </v-btn>
+                <v-btn
+                    type="button"
+                    variant="text"
+                    rounded="lg"
+                    class="licence-action-btn"
+                    :disabled="is_searching"
+                    @click="clearLicenceSearch">
+                    Leeren
+                </v-btn>
+            </div>
+        </form>
+
+        <div v-if="licences.length === 0" class="licences-sheet licences-empty">Keine Lizenzen gefunden.</div>
+
+        <ul v-else class="licences-sheet licences-list" aria-label="Lizenzliste">
+            <li v-for="item in licences" :key="item.id" class="licence-row">
+                <div class="licence-row__identity">
+                    <h3 class="licence-row__title">{{ item.name }}</h3>
+                    <p v-if="item.long_name" class="licence-row__description">{{ item.long_name }}</p>
+                    <p v-if="overviewDateRangeLabel(item.start_day_month, item.end_day_month)" class="licence-row__period">
+                        {{ overviewDateRangeLabel(item.start_day_month, item.end_day_month) }}
+                    </p>
+                    <p v-if="overviewPriceLabel(item.price_per_year)" class="licence-row__period licence-row__price">
+                        Kosten: {{ overviewPriceLabel(item.price_per_year) }}
+                    </p>
+
+                    <div v-if="licenceTypeLabel(item.licence_type)" class="licence-row__types">
+                        <v-chip size="small" variant="tonal" color="primary" class="licence-type-chip">
+                            {{ licenceTypeLabel(item.licence_type) }}
+                        </v-chip>
+                    </div>
+                    <div v-else-if="hasVisibleOverviewLicenceBadges(licenceModelFor(item))" class="licence-row__types">
+                        <v-chip
+                            v-if="licenceModelFor(item).school_licence_enabled"
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            class="licence-type-chip">
+                            Schullizenz
+                        </v-chip>
+                        <v-chip
+                            v-if="!schoolOnly && licenceModelFor(item).admin_licence_enabled"
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            class="licence-type-chip">
+                            Admin
+                        </v-chip>
+                        <v-chip
+                            v-if="!schoolOnly && licenceModelFor(item).user_licence_enabled"
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            class="licence-type-chip">
+                            User-Lizenz
+                        </v-chip>
+                    </div>
+                    <div v-else class="licence-row__types licence-row__types--empty">Kein Lizenztyp aktiv</div>
+                </div>
+
+                <div class="licence-row__actions">
+                    <v-btn
+                        v-if="schoolOnly && isSchoolLicence(item)"
+                        variant="tonal"
+                        color="primary"
+                        rounded="lg"
+                        class="licence-action-btn"
+                        aria-haspopup="dialog"
+                        :aria-label="`Schulen für ${item.name} anzeigen`"
+                        @click="showAssignedSchools(item, $event.currentTarget)">
+                        Schulen anzeigen
+                    </v-btn>
+                    <v-btn
+                        v-if="!schoolOnly"
+                        variant="outlined"
+                        color="primary"
+                        rounded="lg"
+                        class="licence-action-btn"
+                        :aria-label="`Lizenzmodell für ${item.name} bearbeiten`"
+                        @click="openLicenceModel(item.id, $event.currentTarget)">
+                        Lizenzmodell
+                    </v-btn>
+                    <v-btn
+                        variant="outlined"
+                        color="primary"
+                        rounded="lg"
+                        class="licence-action-btn"
+                        :aria-label="`Stammdaten von ${item.name} bearbeiten`"
+                        @click="editLicence(item.id, $event.currentTarget)">
+                        Stammdaten
+                    </v-btn>
+                    <div class="licence-delete-action">
+                        <v-btn
+                            variant="text"
+                            color="error"
+                            rounded="lg"
+                            class="licence-action-btn licence-delete-btn"
+                            :disabled="item.is_in_use === true"
+                            :aria-label="`Lizenz ${item.name} löschen`"
+                            :aria-describedby="item.is_in_use === true ? `licence-in-use-hint-${item.id}` : undefined"
+                            @click="deleteLicence(item.id, $event.currentTarget)">
+                            Löschen
+                        </v-btn>
+                        <span
+                            v-if="item.is_in_use === true"
+                            :id="`licence-in-use-hint-${item.id}`"
+                            class="licence-in-use-hint">
+                            Zugeordnet
+                        </span>
+                    </div>
+                </div>
+            </li>
+        </ul>
+
+        <div v-if="licenceStore && safeMeta.last_page > 1" class="licences-pagination">
+            <Pagination :meta="safeMeta" :store="licenceStore" selected_field="selected_licences" />
+        </div>
+
+        <v-dialog
+            v-model="schoolsDialogOpen"
+            max-width="680"
+            :persistent="schoolsRevokeBusy"
+            scrollable
+            aria-labelledby="licence-schools-dialog-title"
+            @after-leave="restoreDialogFocus">
+            <v-card class="licence-dialog-card">
+                <div class="licence-dialog-head">
+                    <div class="licence-dialog-head__text">
+                        <h3 id="licence-schools-dialog-title" class="licence-dialog-title">Zugeordnete Schulen</h3>
+                        <p class="licence-dialog-subtitle text-break">{{ schoolsDialogLicenceName }}</p>
+                    </div>
+                    <v-btn
+                        icon="mdi-close"
+                        variant="text"
+                        rounded="lg"
+                        class="licence-dialog-close"
+                        aria-label="Dialog schließen"
+                        :disabled="schoolsRevokeBusy"
+                        @click="closeSchoolsDialog" />
+                </div>
+
+                <template v-if="schoolsDialogStep === 'confirm'">
+                    <v-card-text class="licence-dialog-body licence-revoke-review">
+                        <p class="licence-revoke-copy">
+                            Schullizenz <strong>{{ schoolsDialogLicenceName }}</strong> für folgende Schulen entziehen:
+                        </p>
+                        <ul class="licence-revoke-targets">
+                            <li v-for="school in confirmedRevokeSchools" :key="school.school_licence_id">
+                                {{ school.long_name }}
+                            </li>
+                        </ul>
+                        <p class="licence-form-note">Der Entzug kann nicht rückgängig gemacht werden.</p>
+                    </v-card-text>
+                    <div class="licence-dialog-footer">
+                        <v-btn
+                            type="button"
+                            variant="text"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="schoolsRevokeBusy"
+                            @click="cancelSchoolRevokeReview">
+                            Abbrechen
+                        </v-btn>
+                        <v-btn
+                            type="button"
+                            color="error"
                             variant="flat"
-                            class="crud-list licences-list"
-                            select-strategy="leaf"
-                            v-model:selected="selected_licences"
-                            @update:selected="onSelectedLicencesUpdate"
-                            color="success-lighten-2">
-                            <v-list-item
-                                v-for="item in licences"
-                                :key="item.id"
-                                :value="item.id"
-                                class="crud-list-item licences-list-item"
-                                :class="{ 'is-selected': isSelectedLicence(item.id) }">
-                                <template #title>
-                                    <article class="licence-card">
-                                        <header class="licence-card__header">
-                                            <div class="licence-card__title-wrap">
-                                                <div class="licence-card__title">{{ item.name }}</div>
-                                                <div class="licence-card__subtitle">{{ item.long_name || 'Keine Beschreibung hinterlegt' }}</div>
-                                                <div v-if="overviewDateRangeLabel(item.start_day_month, item.end_day_month)" class="licence-card__subtitle">
-                                                    {{ overviewDateRangeLabel(item.start_day_month, item.end_day_month) }}
-                                                </div>
-                                            </div>
-                                            <div class="licence-card__type-icons">
-                                                <v-tooltip text="Schullizenz" location="top">
-                                                    <template #activator="{ props }">
-                                                        <div
-                                                            v-if="licenceModelFor(item).school_licence_enabled"
-                                                            v-bind="props"
-                                                            class="licence-card__type-icon">
-                                                            <v-icon size="18" icon="mdi-domain" />
-                                                        </div>
-                                                    </template>
-                                                </v-tooltip>
-                                                <v-tooltip text="Adminlizenz" location="top">
-                                                    <template #activator="{ props }">
-                                                        <div
-                                                            v-if="licenceModelFor(item).admin_licence_enabled"
-                                                            v-bind="props"
-                                                            class="licence-card__type-icon licence-card__type-icon--admin">
-                                                            <v-icon size="18" icon="mdi-shield-crown-outline" />
-                                                        </div>
-                                                    </template>
-                                                </v-tooltip>
-                                                <v-tooltip text="Userlizenz" location="top">
-                                                    <template #activator="{ props }">
-                                                        <div
-                                                            v-if="licenceModelFor(item).user_licence_enabled"
-                                                            v-bind="props"
-                                                            class="licence-card__type-icon licence-card__type-icon--user">
-                                                            <v-icon size="18" icon="mdi-account-multiple" />
-                                                        </div>
-                                                    </template>
-                                                </v-tooltip>
-                                            </div>
-                                        </header>
-
-                                        <div class="licence-card__roles-block">
-                                            <div class="licence-card__roles-row">
-                                                <div class="licence-card__roles-title">Admin-Rollen</div>
-                                                <div class="licence-card__roles-list">
-                                                <template v-if="sortedRoleNames(licenceModelFor(item).admin_role_names).length >= 1">
-                                                    <v-chip
-                                                        v-for="roleName in sortedRoleNames(licenceModelFor(item).admin_role_names)"
-                                                        :key="`licence-overview-admin-role-${item.id}-${roleName}`"
-                                                        size="small"
-                                                        class="licence-card__role-chip"
-                                                        color="warning"
-                                                        variant="flat">
-                                                        {{ displayRoleName(roleName) }}
-                                                    </v-chip>
-                                                </template>
-                                                <span v-else class="text-medium-emphasis">Keine Rollen hinterlegt</span>
-                                                </div>
-                                            </div>
-                                            <div class="licence-card__roles-row mt-3">
-                                                <div class="licence-card__roles-title">User-Rollen</div>
-                                                <div class="licence-card__roles-list">
-                                                <template v-if="sortedRoleNames(licenceModelFor(item).user_role_names).length >= 1">
-                                                    <v-chip
-                                                        v-for="roleName in sortedRoleNames(licenceModelFor(item).user_role_names)"
-                                                        :key="`licence-overview-user-role-${item.id}-${roleName}`"
-                                                        size="small"
-                                                        class="licence-card__role-chip"
-                                                        color="primary"
-                                                        variant="flat">
-                                                        {{ displayRoleName(roleName) }}
-                                                    </v-chip>
-                                                </template>
-                                                <span v-else class="text-medium-emphasis">Keine Rollen hinterlegt</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </article>
-                                </template>
-                            </v-list-item>
-                        </v-list>
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :loading="schoolsRevokeBusy"
+                            :disabled="schoolsRevokeBusy || confirmedRevokeSchools.length === 0"
+                            @click="confirmSchoolRevoke">
+                            Entzug bestätigen
+                        </v-btn>
                     </div>
+                </template>
 
-                    <div class="empty-state crud-pagination mt-3 pa-3">
-                        <Pagination :meta="safeMeta" :store="licenceStore" selected_field="selected_licences" />
-                    </div>
-                </section>
-
-                <aside class="crud-side-stack">
-                    <section class="admin-card ai-glass-panel">
-                        <div class="admin-card-head mb-2">
-                            <div>
-                                <div class="admin-card-eyebrow">Aktionen</div>
-                                <h3 class="admin-card-title">Lizenzen verwalten</h3>
+                <template v-else>
+                    <v-card-text class="licence-dialog-body licence-schools-body">
+                        <p v-if="schoolsLoadError" role="alert">Die Schulen konnten nicht geladen werden.</p>
+                        <p v-else-if="assignedSchools === null" role="status">Schulen werden geladen …</p>
+                        <template v-else>
+                            <div v-if="schoolsRevokeResult || schoolRevokeFailures.length" class="licence-revoke-result">
+                                <p v-if="schoolsRevokeResult" role="status" aria-live="polite">{{ schoolsRevokeResult }}</p>
+                                <ul v-if="schoolRevokeFailures.length" class="licence-revoke-failures">
+                                    <li v-for="failure in schoolRevokeFailures" :key="failure.school_licence_id">
+                                        {{ failure.name }}: {{ failure.message }}
+                                    </li>
+                                </ul>
                             </div>
-                        </div>
-                        <div class="kpi-sub" style="margin-top: -2px">Anlegen, ändern, modellieren oder löschen.</div>
-
-                        <div class="crud-actions-primary">
-                            <v-btn block color="primary" variant="flat" rounded="lg" prepend-icon="mdi-plus" @click="createLicence">
-                                Hinzufügen
-                            </v-btn>
-                        </div>
-
-                        <template v-if="selected_licences.length === 1">
-                            <v-divider class="crud-actions-divider" />
-                            <div class="crud-actions-secondary">
-                                <v-btn
-                                    block
-                                    color="primary"
-                                    variant="tonal"
-                                    rounded="lg"
-                                    prepend-icon="mdi-pencil"
-                                    @click="editLicence(selected_licences[0])">
-                                    Ändern
-                                </v-btn>
-                                <v-btn
-                                    block
-                                    color="primary"
-                                    variant="tonal"
-                                    rounded="lg"
-                                    prepend-icon="mdi-shape-outline"
-                                    @click="openLicenceModel">
-                                    Lizenzmodell
-                                </v-btn>
-                                <v-btn
-                                    block
-                                    color="warning"
-                                    variant="tonal"
-                                    rounded="lg"
-                                    class="crud-action-btn-offset"
-                                    prepend-icon="mdi-delete"
-                                    @click="deleteLicence">
-                                    Löschen
-                                </v-btn>
-                            </div>
-                        </template>
-                    </section>
-                </aside>
-            </div>
-        </section>
-    </v-col>
-
-    <v-dialog v-model="licenceDialogOpen" persistent :max-width="licenceDialogMaxWidth" scrollable>
-        <v-card class="crud-dialog-card ai-glass-panel">
-            <div class="crud-dialog-head">
-                <div>
-                    <div class="admin-card-eyebrow">Lizenz</div>
-                    <div class="admin-card-title" style="margin-top: 4px">{{ licenceDialogTitle }}</div>
-                </div>
-
-                <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
-            </div>
-
-            <v-card-text class="crud-dialog-body">
-                <v-form ref="form" v-model="is_valid" @submit.prevent="saveLicence(data)" class="mb-2 crud-form">
-                    <div class="empty-state crud-form-section">
-                        <v-row dense>
-                            <v-col cols="12">
-                                <v-text-field autofocus v-model="data.name" label="Lizenz Bezeichnung" :rules="[required(), maxLength(255)]" />
-                            </v-col>
-                            <v-col cols="12">
-                                <v-text-field v-model="data.long_name" label="Kurze Beschreibung" :rules="[maxLength(255)]" />
-                            </v-col>
-                            <v-col cols="12">
-                                <v-text-field
-                                    v-model="data.price_per_year"
-                                    label="Kosten pro Jahr"
-                                    inputmode="numeric"
-                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                            </v-col>
-                            <v-col cols="12" md="6">
-                                <v-text-field
-                                    v-model="data.start_day_month"
-                                    label="Start-Datum"
-                                    placeholder="TT.MM."
-                                    maxlength="6"
-                                    :rules="[required(), validDayMonth()]"
-                                    @blur="normalizeLicenceDayMonthField('start_day_month')" />
-                            </v-col>
-                            <v-col cols="12" md="6">
-                                <div class="text-caption text-medium-emphasis mt-2">
-                                    End-Datum wird automatisch auf den Vortag gesetzt.
+                            <template v-if="assignedSchools.length">
+                                <div class="licence-schools-toolbar">
+                                    <v-checkbox
+                                        :model-value="allSelectableSchoolsSelected"
+                                        :indeterminate="isSchoolSelectionIndeterminate"
+                                        :label="allSelectableSchoolsSelected ? 'Alle abwählen' : 'Alle auswählen'"
+                                        :disabled="schoolsRevokeBusy || selectableSchools.length === 0"
+                                        density="compact"
+                                        hide-details
+                                        color="primary"
+                                        class="licence-schools-select-all"
+                                        @update:model-value="toggleAllSelectableSchools" />
+                                    <span class="licence-schools-count" aria-live="polite">
+                                        {{ selectedSchools.length }} ausgewählt
+                                    </span>
                                 </div>
-                            </v-col>
-                        </v-row>
+                                <ul class="licence-schools-scanlist" aria-label="Liste der zugeordneten Schulen">
+                                    <li
+                                        v-for="(school, index) in assignedSchools"
+                                        :key="schoolRowKey(school, index)"
+                                        class="licence-school-scanrow"
+                                        :class="{ 'licence-school-scanrow--selected': isSchoolLicenceSelected(school) }">
+                                        <v-checkbox
+                                            :model-value="isSchoolLicenceSelected(school)"
+                                            :disabled="!isSchoolSelectable(school) || schoolsRevokeBusy"
+                                            :aria-label="`${school.long_name} auswählen`"
+                                            density="compact"
+                                            hide-details
+                                            color="primary"
+                                            class="licence-school-checkbox"
+                                            @update:model-value="toggleSchoolLicenceSelection(school, $event)" />
+                                        <div class="licence-school-identity">
+                                            <span class="licence-school-name">{{ school.long_name }}</span>
+                                            <span v-if="!isSchoolSelectable(school)" class="licence-school-lock-hint">
+                                                {{ schoolLockHint(school) }}
+                                            </span>
+                                            <span v-if="schoolRevokeErrorFor(school)" class="licence-school-error">
+                                                {{ schoolRevokeErrorFor(school) }}
+                                            </span>
+                                        </div>
+                                        <span class="licence-school-status">{{ schoolStatusLabel(school) }}</span>
+                                    </li>
+                                </ul>
+                            </template>
+                            <p v-else>Dieser Lizenz ist keine Schule zugeordnet.</p>
+                        </template>
+                    </v-card-text>
+                    <div class="licence-dialog-footer">
+                        <v-btn
+                            type="button"
+                            variant="text"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="schoolsRevokeBusy"
+                            @click="closeSchoolsDialog">
+                            Schließen
+                        </v-btn>
+                        <v-btn
+                            type="button"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="schoolsRevokeBusy || selectedSchools.length === 0"
+                            @click="startSchoolRevokeReview">
+                            Lizenz entziehen …
+                        </v-btn>
                     </div>
+                </template>
+            </v-card>
+        </v-dialog>
 
-                    <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4" :disabled="is_uploading">
-                        <v-btn color="warning" variant="text" rounded="lg" @click="abort">Abbruch</v-btn>
-                        <v-btn color="success" variant="flat" rounded="lg" type="submit">Speichern</v-btn>
+        <v-dialog
+            v-model="licenceDialogOpen"
+            persistent
+            :max-width="licenceDialogMaxWidth"
+            scrollable
+            aria-labelledby="licence-form-dialog-title"
+            @after-leave="restoreDialogFocus">
+            <v-card class="licence-dialog-card">
+                <div class="licence-dialog-head">
+                    <div class="licence-dialog-head__text">
+                        <h3 id="licence-form-dialog-title" class="licence-dialog-title">{{ licenceDialogTitle }}</h3>
+                        <p class="licence-dialog-subtitle">Stammdaten und Lizenzzeitraum</p>
                     </div>
-                </v-form>
-            </v-card-text>
-        </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="licenceDeleteDialogOpen" persistent max-width="640" scrollable>
-        <v-card class="crud-dialog-card ai-glass-panel">
-            <div class="crud-dialog-head">
-                <div>
-                    <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
-                    <div class="admin-card-title" style="margin-top: 4px">Löschen bestätigen</div>
+                    <v-btn
+                        icon="mdi-close"
+                        variant="text"
+                        rounded="lg"
+                        class="licence-dialog-close"
+                        aria-label="Dialog schließen"
+                        :disabled="is_uploading"
+                        @click="abort" />
                 </div>
-                <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
-            </div>
 
-            <v-card-text class="crud-dialog-body">
-                <v-form ref="deleteForm" v-model="is_valid" @submit.prevent="doDeleteLicences(selected_licences)" class="crud-form">
-                    <div class="empty-state crud-delete-alert">
-                        <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
-                        <div class="admin-card-title crud-delete-title">Lizenz löschen</div>
-                        <div class="kpi-sub mt-2" v-if="selected_licences.length == 1">
-                            Es soll eine Lizenz gelöscht werden. Sind Sie sicher, dass Sie die markierte Lizenz löschen möchten?
-                        </div>
-                    </div>
-
-                    <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
-                        <v-btn color="success" variant="text" rounded="lg" @click="abort">Abbruch</v-btn>
-                        <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete">Löschen</v-btn>
-                    </div>
-                </v-form>
-            </v-card-text>
-        </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="licenceModelDialogOpen" persistent :max-width="licenceModelDialogMaxWidth" scrollable>
-        <v-card class="crud-dialog-card ai-glass-panel">
-            <div class="crud-dialog-head">
-                <div>
-                    <div class="admin-card-eyebrow">Lizenzmodell</div>
-                    <div class="admin-card-title" style="margin-top: 4px">{{ selectedLicence ? selectedLicence.name : 'Lizenzmodell' }}</div>
-                </div>
-                <v-btn icon="mdi-close" variant="text" rounded="lg" @click="closeLicenceModel" />
-            </div>
-
-            <v-card-text class="crud-dialog-body">
-                <v-form ref="licenceModelForm" v-model="is_licence_model_valid" class="crud-form">
-                    <div class="empty-state crud-form-section">
-                        <v-alert type="info" variant="outlined" class="mb-4 text-subtitle-1" v-if="selectedLicence">
-                            Ausgewählte Lizenz: <strong>{{ selectedLicence.name }}</strong>
-                        </v-alert>
-
-                        <v-card variant="outlined" class="pa-4 mb-4" v-if="currentLicenceModel">
-                            <div class="text-subtitle-1 mb-3">Schullizenz</div>
-                            <v-btn-toggle
-                                :model-value="currentLicenceModel.school_licence_enabled"
-                                mandatory
-                                divided
-                                color="primary"
-                                @update:model-value="setSchoolLicenceEnabled">
-                                <v-btn :value="true">JA</v-btn>
-                                <v-btn :value="false">NEIN</v-btn>
-                            </v-btn-toggle>
-
+                <v-form ref="form" v-model="is_valid" class="licence-dialog-form" @submit.prevent="saveLicence(data)">
+                    <v-card-text class="licence-dialog-body">
+                        <div class="licence-form-group">
+                            <h4 class="licence-form-group__title">Bezeichnung</h4>
                             <v-text-field
-                                v-if="currentLicenceModel.school_licence_enabled"
-                                v-model="currentLicenceModel.school_price_per_year"
-                                class="mt-4"
-                                label="Basis-Tarif pro Jahr"
+                                v-model="data.name"
+                                label="Lizenz Bezeichnung"
+                                variant="outlined"
+                                :rules="[required(), maxLength(255)]" />
+                            <v-text-field
+                                v-model="data.long_name"
+                                label="Kurze Beschreibung"
+                                variant="outlined"
+                                :rules="[maxLength(255)]" />
+                            <template v-if="schoolOnly">
+                                <v-text-field
+                                    v-if="isLicenceTypeLocked"
+                                    :model-value="lockedLicenceTypeLabel"
+                                    label="Lizenztyp"
+                                    variant="outlined"
+                                    readonly
+                                    hide-details
+                                    class="mt-2" />
+                                <v-select
+                                    v-else
+                                    v-model="data.licence_type"
+                                    label="Lizenztyp"
+                                    :items="licenceTypeOptions"
+                                    item-title="title"
+                                    item-value="value"
+                                    variant="outlined"
+                                    clearable
+                                    hide-details="auto"
+                                    class="licence-type-select mt-2" />
+                                <p v-if="licenceTypeHint" class="licence-form-note licence-type-hint">{{ licenceTypeHint }}</p>
+                            </template>
+                        </div>
+
+                        <div class="licence-form-group">
+                            <h4 class="licence-form-group__title">Tarif und Zeitraum</h4>
+                            <v-text-field
+                                v-model="data.price_per_year"
+                                label="Kosten pro Jahr"
                                 inputmode="numeric"
+                                variant="outlined"
                                 :rules="[positiveIntegerOrNull(), maxLength(255)]" />
+                            <v-row dense>
+                                <v-col cols="12" sm="6">
+                                    <v-text-field
+                                        v-model="data.start_day_month"
+                                        label="Start-Datum"
+                                        placeholder="TT.MM."
+                                        maxlength="6"
+                                        variant="outlined"
+                                        :rules="[required(), validDayMonth()]"
+                                        @blur="normalizeLicenceDayMonthField('start_day_month')" />
+                                </v-col>
+                            </v-row>
+                            <p class="licence-form-note">End-Datum wird automatisch auf den Vortag gesetzt.</p>
+                        </div>
+                    </v-card-text>
 
-                            <template v-if="currentLicenceModel.school_licence_enabled">
-                                <v-checkbox
-                                    v-model="currentLicenceModel.school_storage_enabled"
-                                    class="mt-2"
-                                    color="primary"
-                                    density="compact"
-                                    hide-details
-                                    label="Speicherstaffel verwenden"
-                                    @update:model-value="setStorageEnabled('school', $event)" />
-
-                                <v-row dense class="mt-1">
-                                    <template v-if="currentLicenceModel.school_storage_enabled">
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.school_included_storage_gb"
-                                            label="Inkl. Speicher (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.school_extra_storage_step_gb"
-                                            label="Je weitere (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.school_extra_storage_step_price"
-                                            label="Mehrpreis pro Jahr"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    </template>
-                                </v-row>
-                            </template>
-                        </v-card>
-
-                        <v-card variant="outlined" class="pa-4 mb-4" v-if="currentLicenceModel">
-                            <div class="text-subtitle-1 mb-3">Admin-Lizenz</div>
-                            <v-btn-toggle
-                                :model-value="currentLicenceModel.admin_licence_enabled"
-                                mandatory
-                                divided
-                                color="primary"
-                                @update:model-value="setAdminLicenceEnabled">
-                                <v-btn :value="true">JA</v-btn>
-                                <v-btn :value="false">NEIN</v-btn>
-                            </v-btn-toggle>
-
-                            <template v-if="currentLicenceModel.admin_licence_enabled">
-                                <v-text-field
-                                    v-model="currentLicenceModel.admin_price_per_year"
-                                    class="mt-4"
-                                    label="Basis-Tarif pro Monat"
-                                    inputmode="numeric"
-                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-
-                                <v-checkbox
-                                    v-model="currentLicenceModel.admin_storage_enabled"
-                                    class="mt-2"
-                                    color="primary"
-                                    density="compact"
-                                    hide-details
-                                    label="Speicherstaffel verwenden"
-                                    @update:model-value="setStorageEnabled('admin', $event)" />
-
-                                <v-row dense class="mt-1">
-                                    <template v-if="currentLicenceModel.admin_storage_enabled">
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.admin_included_storage_gb"
-                                            label="Inkl. Speicher (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.admin_extra_storage_step_gb"
-                                            label="Je weitere (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.admin_extra_storage_step_price"
-                                            label="Mehrpreis pro Monat"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    </template>
-                                </v-row>
-                            </template>
-
-                            <div class="text-subtitle-2 mt-4 mb-3">Zuordnung von Rollen</div>
-                            <div class="d-flex flex-row flex-wrap ga-2" v-if="availableRoles.length >= 1">
-                                <v-chip
-                                    v-for="role in availableRoles"
-                                    :key="`licence-model-admin-role-${role.id}`"
-                                    clickable
-                                    :color="isAdminRoleSelected(role.name) ? 'warning' : undefined"
-                                    :variant="isAdminRoleSelected(role.name) ? 'flat' : 'outlined'"
-                                    @click="toggleAdminRole(role.name)">
-                                    {{ role.name }}
-                                </v-chip>
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-3" v-if="currentLicenceModel.admin_role_names.length >= 1">
-                                Ausgewählt: {{ formatSelectedRoleNames(currentLicenceModel.admin_role_names) }}
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-3" v-else>Noch keine Rollen ausgewählt.</div>
-                        </v-card>
-
-                        <v-card variant="outlined" class="pa-4" v-if="currentLicenceModel">
-                            <div class="text-subtitle-1 mb-3">User-Lizenz</div>
-                            <v-btn-toggle
-                                :model-value="currentLicenceModel.user_licence_enabled"
-                                mandatory
-                                divided
-                                color="primary"
-                                @update:model-value="setUserLicenceEnabled">
-                                <v-btn :value="true">JA</v-btn>
-                                <v-btn :value="false">NEIN</v-btn>
-                            </v-btn-toggle>
-
-                            <template v-if="currentLicenceModel.user_licence_enabled">
-                                <v-text-field
-                                    v-model="currentLicenceModel.user_price_per_year"
-                                    class="mt-4"
-                                    label="Basis-Tarif pro Monat"
-                                    inputmode="numeric"
-                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-
-                                <v-checkbox
-                                    v-model="currentLicenceModel.user_storage_enabled"
-                                    class="mt-2"
-                                    color="primary"
-                                    density="compact"
-                                    hide-details
-                                    label="Speicherstaffel verwenden"
-                                    @update:model-value="setStorageEnabled('user', $event)" />
-
-                                <v-row dense class="mt-1">
-                                    <template v-if="currentLicenceModel.user_storage_enabled">
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.user_included_storage_gb"
-                                            label="Inkl. Speicher (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.user_extra_storage_step_gb"
-                                            label="Je weitere (GB)"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    <v-col cols="12" md="4">
-                                        <v-text-field
-                                            v-model="currentLicenceModel.user_extra_storage_step_price"
-                                            label="Mehrpreis pro Monat"
-                                            inputmode="numeric"
-                                            :rules="[positiveIntegerOrNull(), maxLength(255)]" />
-                                    </v-col>
-                                    </template>
-                                </v-row>
-                            </template>
-
-                            <div class="text-subtitle-2 mt-4 mb-3">Zuordnung von Rollen</div>
-                            <div class="d-flex flex-wrap ga-2 mb-3" v-if="availableRoles.length >= 1">
-                                <v-btn
-                                    color="primary"
-                                    :variant="usesAllUserRoles() ? 'flat' : 'tonal'"
-                                    rounded="lg"
-                                    size="small"
-                                    @click="selectAllUserRoles">
-                                    Alle
-                                </v-btn>
-                            </div>
-                            <div class="d-flex flex-row flex-wrap ga-2" v-if="availableRoles.length >= 1">
-                                <v-chip
-                                    v-for="role in availableRoles"
-                                    :key="`licence-model-user-role-${role.id}`"
-                                    clickable
-                                    :color="isUserRoleSelected(role.name) ? 'primary' : undefined"
-                                    :variant="isUserRoleSelected(role.name) ? 'flat' : 'outlined'"
-                                    @click="toggleUserRole(role.name)">
-                                    {{ role.name }}
-                                </v-chip>
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-3" v-if="currentLicenceModel.user_role_names.length >= 1">
-                                Ausgewählt: {{ formatSelectedRoleNames(currentLicenceModel.user_role_names) }}
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-3" v-else>Noch keine Rollen ausgewählt.</div>
-                            <div class="text-caption text-medium-emphasis mt-3" v-if="availableRoles.length === 0">
-                                Keine Rollen verfügbar.
-                            </div>
-                        </v-card>
-                    </div>
-
-                    <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
-                        <v-btn color="warning" variant="text" rounded="lg" @click="closeLicenceModel">Abbrechen</v-btn>
-                        <v-btn color="success" variant="flat" rounded="lg" @click="saveCurrentLicenceModel">Speichern</v-btn>
+                    <div class="licence-dialog-footer">
+                        <v-btn
+                            type="button"
+                            variant="text"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="is_uploading"
+                            @click="abort">
+                            Abbrechen
+                        </v-btn>
+                        <v-btn
+                            type="submit"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :loading="is_uploading"
+                            :disabled="is_uploading">
+                            Speichern
+                        </v-btn>
                     </div>
                 </v-form>
-            </v-card-text>
-        </v-card>
-    </v-dialog>
+            </v-card>
+        </v-dialog>
+
+        <v-dialog
+            v-model="licenceDeleteDialogOpen"
+            persistent
+            max-width="520"
+            scrollable
+            aria-labelledby="licence-delete-dialog-title"
+            @after-leave="restoreDialogFocus">
+            <v-card class="licence-dialog-card">
+                <div class="licence-dialog-head">
+                    <div class="licence-dialog-head__text">
+                        <h3 id="licence-delete-dialog-title" class="licence-dialog-title">Lizenz löschen</h3>
+                    </div>
+                    <v-btn
+                        icon="mdi-close"
+                        variant="text"
+                        rounded="lg"
+                        class="licence-dialog-close"
+                        aria-label="Dialog schließen"
+                        :disabled="is_uploading"
+                        @click="abort" />
+                </div>
+
+                <v-form class="licence-dialog-form" @submit.prevent="doDeleteLicences(selected_licences)">
+                    <v-card-text class="licence-dialog-body">
+                        <p class="licence-delete-copy">
+                            Möchten Sie die Lizenz <strong>{{ selectedLicence ? selectedLicence.name : 'ohne Namen' }}</strong> wirklich löschen?
+                        </p>
+                        <p class="licence-form-note">Diese Aktion entfernt die ausgewählte Lizenz und kann nicht rückgängig gemacht werden.</p>
+                    </v-card-text>
+
+                    <div class="licence-dialog-footer">
+                        <v-btn
+                            type="button"
+                            variant="text"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="is_uploading"
+                            @click="abort">
+                            Abbrechen
+                        </v-btn>
+                        <v-btn
+                            type="submit"
+                            color="error"
+                            variant="flat"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            prepend-icon="mdi-delete"
+                            :loading="is_uploading"
+                            :disabled="is_uploading || !selectedLicenceId || selectedLicence?.is_in_use === true">
+                            Löschen
+                        </v-btn>
+                    </div>
+                </v-form>
+            </v-card>
+        </v-dialog>
+
+        <v-dialog
+            v-if="!schoolOnly"
+            v-model="licenceModelDialogOpen"
+            persistent
+            :max-width="licenceModelDialogMaxWidth"
+            scrollable
+            aria-labelledby="licence-model-dialog-title"
+            @after-leave="restoreDialogFocus">
+            <v-card class="licence-dialog-card">
+                <div class="licence-dialog-head">
+                    <div class="licence-dialog-head__text">
+                        <h3 id="licence-model-dialog-title" class="licence-dialog-title">Lizenzmodell</h3>
+                        <p class="licence-dialog-subtitle">{{ selectedLicence ? selectedLicence.name : '' }}</p>
+                    </div>
+                    <v-btn
+                        icon="mdi-close"
+                        variant="text"
+                        rounded="lg"
+                        class="licence-dialog-close"
+                        aria-label="Dialog schließen"
+                        :disabled="is_saving_licence_model"
+                        @click="closeLicenceModel" />
+                </div>
+
+                <v-form ref="licenceModelForm" v-model="is_licence_model_valid" class="licence-dialog-form" @submit.prevent="saveCurrentLicenceModel">
+                    <v-card-text class="licence-dialog-body">
+                        <div v-if="currentLicenceModel" class="licence-model-list">
+                            <section
+                                v-for="tier in licenceModelTiers"
+                                :key="`licence-model-tier-${tier.key}`"
+                                :data-tier="tier.key"
+                                class="licence-model-tier">
+                                <div class="licence-model-tier__head">
+                                    <v-switch
+                                        :model-value="currentLicenceModel[`${tier.key}_licence_enabled`]"
+                                        :label="tier.label"
+                                        color="primary"
+                                        density="comfortable"
+                                        hide-details
+                                        class="licence-model-switch"
+                                        @update:model-value="setTierEnabled(tier.key, $event)" />
+                                    <p class="licence-model-tier__hint">{{ tier.description }}</p>
+                                </div>
+
+                                <div v-if="currentLicenceModel[`${tier.key}_licence_enabled`]" class="licence-model-tier__body">
+                                    <v-text-field
+                                        v-model="currentLicenceModel[`${tier.key}_price_per_year`]"
+                                        :label="tier.priceLabel"
+                                        inputmode="numeric"
+                                        variant="outlined"
+                                        :rules="[positiveIntegerOrNull(), maxLength(255)]" />
+
+                                    <template v-if="tier.key !== 'school'">
+                                        <div class="licence-role-group">
+                                            <v-autocomplete
+                                                :model-value="tier.key === 'admin' ? currentLicenceModel.admin_role_names : userRoleModelValue"
+                                                :items="tier.key === 'admin' ? roleSelectionItems : userRoleSelectionItems"
+                                                item-title="title"
+                                                item-value="value"
+                                                label="Wer braucht diese Lizenz?"
+                                                multiple
+                                                chips
+                                                closable-chips
+                                                variant="outlined"
+                                                :error="tier.key === 'admin' ? missingAdminRoles : missingUserRoles"
+                                                @update:model-value="tier.key === 'admin' ? onAdminRolesSelected($event) : onUserRolesSelected($event)" />
+
+                                            <div v-if="tier.key === 'user'" class="licence-role-actions">
+                                                <v-btn
+                                                    type="button"
+                                                    color="primary"
+                                                    variant="tonal"
+                                                    rounded="lg"
+                                                    class="licence-action-btn"
+                                                    @click="selectAllUserRoles">
+                                                    Alle Rollen
+                                                </v-btn>
+                                            </div>
+
+                                            <p
+                                                v-if="tier.key === 'admin' ? missingAdminRoles : missingUserRoles"
+                                                class="licence-inline-error"
+                                                role="alert">
+                                                Bitte mindestens eine Rolle auswählen oder diese Lizenzstufe ausschalten.
+                                            </p>
+                                        </div>
+                                    </template>
+
+                                    <div class="licence-storage-group">
+                                        <v-checkbox
+                                            :model-value="currentLicenceModel[`${tier.key}_storage_enabled`]"
+                                            color="primary"
+                                            density="comfortable"
+                                            hide-details
+                                            label="Speicherstaffel verwenden"
+                                            @update:model-value="setStorageEnabled(tier.key, $event)" />
+
+                                        <v-row v-if="currentLicenceModel[`${tier.key}_storage_enabled`]" dense class="mt-2">
+                                            <v-col cols="12" sm="4">
+                                                <v-text-field
+                                                    v-model="currentLicenceModel[`${tier.key}_included_storage_gb`]"
+                                                    label="Inkl. Speicher (GB)"
+                                                    inputmode="numeric"
+                                                    variant="outlined"
+                                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
+                                            </v-col>
+                                            <v-col cols="12" sm="4">
+                                                <v-text-field
+                                                    v-model="currentLicenceModel[`${tier.key}_extra_storage_step_gb`]"
+                                                    label="Je weitere (GB)"
+                                                    inputmode="numeric"
+                                                    variant="outlined"
+                                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
+                                            </v-col>
+                                            <v-col cols="12" sm="4">
+                                                <v-text-field
+                                                    v-model="currentLicenceModel[`${tier.key}_extra_storage_step_price`]"
+                                                    :label="tier.extraPriceLabel"
+                                                    inputmode="numeric"
+                                                    variant="outlined"
+                                                    :rules="[positiveIntegerOrNull(), maxLength(255)]" />
+                                            </v-col>
+                                        </v-row>
+                                    </div>
+                                </div>
+                            </section>
+                        </div>
+                    </v-card-text>
+
+                    <div class="licence-dialog-footer">
+                        <v-btn
+                            type="button"
+                            variant="text"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :disabled="is_saving_licence_model"
+                            @click="closeLicenceModel">
+                            Abbrechen
+                        </v-btn>
+                        <v-btn
+                            type="submit"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            class="licence-action-btn"
+                            :loading="is_saving_licence_model"
+                            :disabled="is_saving_licence_model">
+                            Speichern
+                        </v-btn>
+                    </div>
+                </v-form>
+            </v-card>
+        </v-dialog>
+    </section>
 </template>
 
 <script>
@@ -519,6 +628,8 @@ import Pagination from '@/pages/components/Pagination.vue'
 
 import { useLicenceStore } from '@/stores/admin/LicenceStore'
 import { useRoleStore } from '@/stores/admin/RoleStore'
+import { show as showLicence } from '@/actions/App/Http/Controllers/Admin/LicenceController'
+import { deleteLicence as deleteSchoolLicence } from '@/actions/App/Http/Controllers/Admin/SchoolController'
 
 export default {
     setup() {
@@ -527,6 +638,10 @@ export default {
 
     components: { Pagination },
 
+    props: {
+        schoolOnly: Boolean,
+    },
+
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.licenceStore = useLicenceStore()
@@ -534,7 +649,9 @@ export default {
         await this.licenceStore.index()
     },
 
-    unmounted() {},
+    beforeUnmount() {
+        this.schoolsRequest?.abort()
+    },
 
     data() {
         return {
@@ -542,11 +659,38 @@ export default {
             licenceStore: null,
             roleStore: null,
             is_valid: false,
-            upload_file: null,
             is_uploading: false,
+            is_searching: false,
+            upload_file: null,
             licence_models: {},
             is_licence_model_valid: false,
+            is_saving_licence_model: false,
+            dialogTriggerElement: null,
+            schoolsDialogOpen: false,
+            schoolsDialogLicenceName: '',
+            assignedSchools: null,
+            schoolsLoadError: false,
+            schoolsRequest: null,
+            schoolsDialogStep: 'list',
+            selectedSchoolLicenceIds: [],
+            confirmedRevokeSchools: [],
+            schoolsRevokeBusy: false,
+            schoolsRevokeResult: '',
+            schoolRevokeFailures: [],
         }
+    },
+
+    watch: {
+        schoolsDialogOpen(open) {
+            if (!open) {
+                if (this.schoolsRevokeBusy) {
+                    this.schoolsDialogOpen = true
+                    return
+                }
+                this.schoolsRequest?.abort()
+                this.resetSchoolRevokeSelection()
+            }
+        },
     },
 
     computed: {
@@ -587,9 +731,6 @@ export default {
         licenceModelDialogMaxWidth() {
             return 1100
         },
-        licencesMainXlCols() {
-            return 11
-        },
         totalLicencesCount() {
             const total = Number(this.meta?.total)
             return Number.isFinite(total) && total >= 0 ? total : this.licences.length
@@ -609,6 +750,30 @@ export default {
         selectedLicence() {
             return this.licences.find((item) => item.id === this.selectedLicenceId) || null
         },
+        licenceTypeOptions() {
+            return [
+                { title: 'Schullizenz', value: 'school' },
+                { title: 'User-Lizenz', value: 'user' },
+            ]
+        },
+        isLicenceTypeLocked() {
+            return this.data?.licence_type_locked === true
+        },
+        lockedLicenceTypeLabel() {
+            return this.licenceTypeLabel(this.data?.licence_type ?? this.data?.licence_type_display) || 'Nicht festgelegt (Altbestand)'
+        },
+        licenceTypeHint() {
+            if (!this.schoolOnly) return ''
+
+            const hints = []
+            if (this.isLicenceTypeLocked) {
+                hints.push('Der Lizenztyp kann nur vor einer Vergabe geändert werden. Stammdaten bleiben speicherbar.')
+            }
+            if (this.data?.licence_type === 'user') {
+                hints.push('User-Rollen werden separat unter User-Lizenzen konfiguriert.')
+            }
+            return hints.join(' ')
+        },
         currentLicenceModel() {
             const licenceId = this.selectedLicenceId
             if (!licenceId) return null
@@ -622,76 +787,417 @@ export default {
         availableRoles() {
             return this.roleStore?.roles ?? []
         },
+        selectableSchools() {
+            return (Array.isArray(this.assignedSchools) ? this.assignedSchools : []).filter((school) =>
+                this.isSchoolSelectable(school)
+            )
+        },
+        selectedSchools() {
+            return this.selectableSchools.filter((school) =>
+                this.selectedSchoolLicenceIds.includes(this.schoolLicenceId(school))
+            )
+        },
+        allSelectableSchoolsSelected() {
+            return this.selectableSchools.length > 0 && this.selectedSchools.length === this.selectableSchools.length
+        },
+        isSchoolSelectionIndeterminate() {
+            return this.selectedSchools.length > 0 && !this.allSelectableSchoolsSelected
+        },
+        licenceModelTiers() {
+            const tiers = [
+                {
+                    key: 'school',
+                    label: 'Schullizenz',
+                    description: 'Deckt die Schule ab.',
+                    priceLabel: 'Basis-Tarif pro Jahr',
+                    extraPriceLabel: 'Mehrpreis pro Jahr',
+                },
+                {
+                    key: 'admin',
+                    label: 'Admin-Lizenz',
+                    description: 'Persönliche Lizenz für ausgewählte Verwaltungsrollen.',
+                    priceLabel: 'Basis-Tarif pro Monat',
+                    extraPriceLabel: 'Mehrpreis pro Monat',
+                },
+                {
+                    key: 'user',
+                    label: 'User-Lizenz',
+                    description: 'Persönliche Lizenz für ausgewählte Nutzerrollen.',
+                    priceLabel: 'Basis-Tarif pro Monat',
+                    extraPriceLabel: 'Mehrpreis pro Monat',
+                },
+            ]
+            return this.schoolOnly ? tiers.filter((tier) => tier.key === 'school') : tiers
+        },
+        roleSelectionItems() {
+            const names = []
+            const pushName = (value) => {
+                const name = typeof value === 'string' ? value.trim() : ''
+                if (name && name !== '*' && !names.includes(name)) names.push(name)
+            }
+
+            for (const role of this.availableRoles) {
+                pushName(role?.name)
+            }
+            for (const name of this.currentLicenceModel?.admin_role_names ?? []) {
+                pushName(name)
+            }
+            for (const name of this.currentLicenceModel?.user_role_names ?? []) {
+                pushName(name)
+            }
+
+            return names.map((name) => ({ title: name, value: name }))
+        },
+        userRoleSelectionItems() {
+            return [{ title: 'Alle Rollen', value: '*' }, ...this.roleSelectionItems]
+        },
+        userRoleModelValue() {
+            return Array.isArray(this.currentLicenceModel?.user_role_names) ? this.currentLicenceModel.user_role_names : []
+        },
+        missingAdminRoles() {
+            const model = this.currentLicenceModel
+            if (!model || !model.admin_licence_enabled) return false
+            return !Array.isArray(model.admin_role_names) || model.admin_role_names.filter(Boolean).length === 0
+        },
+        missingUserRoles() {
+            const model = this.currentLicenceModel
+            if (!model || !model.user_licence_enabled) return false
+            return !Array.isArray(model.user_role_names) || model.user_role_names.filter(Boolean).length === 0
+        },
     },
 
     methods: {
-        deleteLicence() {
+        isSchoolLicence(licence) {
+            return licence.licence_type === 'school'
+                || (!licence.licence_type && this.licenceModelFor(licence).school_licence_enabled)
+        },
+        async showAssignedSchools(licence, triggerElement) {
+            this.captureDialogTrigger(triggerElement)
+            this.schoolsRequest?.abort()
+            const request = new AbortController()
+            this.schoolsRequest = request
+            this.schoolsDialogLicenceName = licence.name
+            this.assignedSchools = null
+            this.schoolsLoadError = false
+            this.schoolsDialogStep = 'list'
+            this.schoolsRevokeResult = ''
+            this.schoolRevokeFailures = []
+            this.confirmedRevokeSchools = []
+            this.selectedSchoolLicenceIds = []
+            this.schoolsDialogOpen = true
+
+            try {
+                const { data } = await axios.get(showLicence.url(licence.id), { signal: request.signal })
+                if (request.signal.aborted) return
+
+                if (Array.isArray(data?.schools)) {
+                    this.assignedSchools = data.schools
+                } else {
+                    this.schoolsLoadError = true
+                }
+            } catch {
+                if (!request.signal.aborted) this.schoolsLoadError = true
+            }
+        },
+        schoolLicenceId(school) {
+            const id = school?.school_licence_id
+            const numericId = typeof id === 'string' && id.trim() !== '' ? Number(id) : id
+            return Number.isInteger(numericId) && numericId > 0 ? numericId : null
+        },
+        isSchoolSelectable(school) {
+            return school?.can_revoke === true && this.schoolLicenceId(school) !== null
+        },
+        isSchoolLicenceSelected(school) {
+            const id = this.schoolLicenceId(school)
+            return id !== null && this.selectedSchoolLicenceIds.includes(id)
+        },
+        schoolRowKey(school, index) {
+            const id = this.schoolLicenceId(school)
+            return id !== null ? `school-licence-${id}` : `school-row-${index}-${school?.id ?? 'unknown'}`
+        },
+        schoolLockHint(school) {
+            if (school?.can_revoke === false) return 'Benutzerlizenzen vorhanden'
+            return 'Zuordnung nicht entziehbar'
+        },
+        schoolStatusLabel(school) {
+            const rawValue = school?.valid_until
+            if (rawValue === null || rawValue === undefined || String(rawValue).trim() === '') {
+                return 'Unbefristet'
+            }
+
+            const matches = String(rawValue).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+            if (!matches) return 'Unbefristet'
+
+            const [, year, month, day] = matches
+            const now = new Date()
+            const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+            const formattedDate = `${day}.${month}.${year}`
+
+            if (`${year}-${month}-${day}` < today) return `Abgelaufen (bis ${formattedDate})`
+            return `Gültig bis ${formattedDate}`
+        },
+        schoolRevokeErrorFor(school) {
+            const id = this.schoolLicenceId(school)
+            const failure = this.schoolRevokeFailures.find((item) => item.school_licence_id === id)
+            return failure ? failure.message : ''
+        },
+        toggleSchoolLicenceSelection(school, value) {
+            if (this.schoolsRevokeBusy || !this.isSchoolSelectable(school)) return
+            const id = this.schoolLicenceId(school)
+            const nextIds = this.selectedSchoolLicenceIds.filter((selectedId) => selectedId !== id)
+            if (value === true) nextIds.push(id)
+            this.selectedSchoolLicenceIds = nextIds
+        },
+        toggleAllSelectableSchools(value) {
+            if (this.schoolsRevokeBusy || this.selectableSchools.length === 0) return
+            this.selectedSchoolLicenceIds = value === true ? this.selectableSchools.map((school) => this.schoolLicenceId(school)) : []
+        },
+        resetSchoolRevokeSelection() {
+            this.selectedSchoolLicenceIds = []
+            this.confirmedRevokeSchools = []
+            this.schoolsDialogStep = 'list'
+        },
+        closeSchoolsDialog() {
+            if (this.schoolsRevokeBusy) return
+            this.schoolsDialogOpen = false
+        },
+        startSchoolRevokeReview() {
+            if (this.schoolsRevokeBusy || this.selectedSchools.length === 0) return
+            this.confirmedRevokeSchools = this.selectedSchools.map((school) => ({
+                school_licence_id: this.schoolLicenceId(school),
+                long_name: school.long_name,
+            }))
+            this.schoolsDialogStep = 'confirm'
+        },
+        cancelSchoolRevokeReview() {
+            if (this.schoolsRevokeBusy) return
+            this.confirmedRevokeSchools = []
+            this.schoolsDialogStep = 'list'
+        },
+        async confirmSchoolRevoke() {
+            if (this.schoolsRevokeBusy || this.schoolsDialogStep !== 'confirm') return
+            const targets = this.confirmedRevokeSchools.filter((target) =>
+                this.assignedSchools?.some(
+                    (school) => this.isSchoolSelectable(school) && this.schoolLicenceId(school) === target.school_licence_id
+                )
+            )
+            if (targets.length === 0) {
+                this.cancelSchoolRevokeReview()
+                return
+            }
+
+            this.schoolsRevokeBusy = true
+            const succeededIds = []
+            const failures = []
+
+            try {
+                for (const target of targets) {
+                    try {
+                        await axios.post(deleteSchoolLicence.url(), { school_licence_id: target.school_licence_id })
+                        succeededIds.push(target.school_licence_id)
+                    } catch (error) {
+                        const serverMessage = error?.response?.data?.message
+                        failures.push({
+                            school_licence_id: target.school_licence_id,
+                            name: target.long_name,
+                            message: typeof serverMessage === 'string' && serverMessage.trim() !== '' ? serverMessage : 'Entzug fehlgeschlagen.',
+                        })
+                    }
+                }
+
+                if (succeededIds.length > 0) {
+                    const currentPage = this.safeMeta?.current_page ?? 1
+                    try {
+                        await this.licenceStore?.index?.(currentPage)
+                    } catch {
+                        // Der Entzug war erfolgreich; ein fehlgeschlagener Katalog-Refresh bleibt ohne Folge für die Ergebnisanzeige.
+                    }
+
+                    if (typeof this.adminStore?.loadConfig === 'function') {
+                        try {
+                            await this.adminStore.loadConfig()
+                        } catch {
+                            // Konfigurations-Refresh ist Diagnose; bestehendes Ergebnis und Teilfehler bleiben erhalten.
+                        }
+                    }
+                }
+
+                if (Array.isArray(this.assignedSchools)) {
+                    this.assignedSchools = this.assignedSchools.filter(
+                        (school) => !succeededIds.includes(this.schoolLicenceId(school))
+                    )
+                }
+
+                this.schoolRevokeFailures = failures
+                const successCount = succeededIds.length
+                const failureCount = failures.length
+                if (failureCount === 0) {
+                    this.schoolsRevokeResult = `${successCount} ${successCount === 1 ? 'Lizenz' : 'Lizenzen'} entzogen.`
+                } else {
+                    this.schoolsRevokeResult = `${successCount} ${successCount === 1 ? 'Lizenz' : 'Lizenzen'} entzogen, ${failureCount} ${failureCount === 1 ? 'Entzug fehlgeschlagen' : 'Entzüge fehlgeschlagen'}.`
+                }
+            } finally {
+                this.selectedSchoolLicenceIds = []
+                this.confirmedRevokeSchools = []
+                this.schoolsDialogStep = 'list'
+                this.schoolsRevokeBusy = false
+            }
+        },
+        selectLicence(licenceId) {
+            if (licenceId === null || licenceId === undefined || licenceId === '') {
+                this.selected_licences = []
+                return
+            }
+
+            this.selected_licences = [licenceId]
+        },
+        captureDialogTrigger(triggerElement) {
+            this.dialogTriggerElement = triggerElement && typeof triggerElement.focus === 'function' ? triggerElement : null
+        },
+        restoreDialogFocus() {
+            const triggerElement = this.dialogTriggerElement
+            this.dialogTriggerElement = null
+
+            if (triggerElement && triggerElement.isConnected && typeof triggerElement.focus === 'function') {
+                triggerElement.focus({ preventScroll: true })
+                return
+            }
+
+            const createButton = this.$el?.querySelector?.('#licences-create-btn')
+            if (createButton && typeof createButton.focus === 'function') {
+                createButton.focus({ preventScroll: true })
+            }
+        },
+        deleteLicence(licenceId = this.selectedLicenceId, triggerElement = null) {
+            if (!licenceId) return
+            if (this.licences.find((item) => item.id === licenceId)?.is_in_use === true) return
+            this.captureDialogTrigger(triggerElement)
+            this.selectLicence(licenceId)
             this.action = 'delete_licence'
         },
-        async doDeleteLicences(selected_licences) {
-            if (!(await this.licenceStore.deleteLicence(selected_licences))) return
-            this.selected_licences = []
-            await this.licenceStore.index()
-            this.action = ''
-        },
-
-        async saveLicence(data) {
+        async doDeleteLicences(ids) {
             if (this.is_uploading) return
-            this.is_valid = false
-            this.normalizeLicenceDayMonthField('start_day_month')
-            await this.$refs.form.validate()
-            if (!this.is_valid) return
+            const targetIds = Array.isArray(ids) && ids.length > 0 ? [ids[0]] : this.selectedLicenceId ? [this.selectedLicenceId] : []
+            if (targetIds.length === 0) return
+            if (this.licences.find((item) => item.id === targetIds[0])?.is_in_use === true) return
 
-            if (data.id) {
-                if (!(await this.licenceStore.update(data))) return
-            } else {
-                if (!(await this.licenceStore.store(data))) return
+            this.is_uploading = true
+            try {
+                if (!(await this.licenceStore.deleteLicence(targetIds))) return
+                this.selected_licences = []
+                await this.licenceStore.index()
+                this.action = ''
+            } finally {
+                this.is_uploading = false
             }
-            this.data = {}
-            this.action = ''
         },
+        async searchLicences() {
+            if (this.is_searching || !this.licenceStore) return
+            this.is_searching = true
+            try {
+                this.selected_licences = []
+                await this.licenceStore.index(1)
+            } finally {
+                this.is_searching = false
+            }
+        },
+        async clearLicenceSearch() {
+            if (this.is_searching || !this.licenceStore) return
+            this.is_searching = true
+            try {
+                this.search_string = ''
+                this.selected_licences = []
+                await this.licenceStore.index(1)
+            } finally {
+                this.is_searching = false
+            }
+        },
+        async saveLicence(data) {
+            if (this.is_uploading || !this.$refs.form) return
+            this.is_uploading = true
+            try {
+                this.is_valid = false
+                this.normalizeLicenceDayMonthField('start_day_month')
+                const validationResult = await this.$refs.form.validate()
+                const isValid =
+                    typeof validationResult === 'object' && validationResult !== null && Object.prototype.hasOwnProperty.call(validationResult, 'valid')
+                        ? !!validationResult.valid
+                        : !!this.is_valid
+                this.is_valid = isValid
+                if (!isValid) return
 
-        createLicence() {
+                const payload = { ...data }
+                if (data?.licence_type_locked === true || (payload.licence_type !== 'school' && payload.licence_type !== 'user')) {
+                    delete payload.licence_type
+                }
+
+                if (payload.id) {
+                    if (!(await this.licenceStore.update(payload))) return
+                } else {
+                    if (!(await this.licenceStore.store(payload))) return
+                }
+                this.data = {}
+                this.action = ''
+            } finally {
+                this.is_uploading = false
+            }
+        },
+        createLicence(triggerElement = null) {
+            this.captureDialogTrigger(triggerElement)
             this.data = {
                 is_selectable: true,
-                start_day_month: '',
+                start_day_month: '01.08.',
+                licence_type: this.schoolOnly ? 'school' : null,
             }
             this.action = 'create_licence'
         },
-
-        editLicence(licence_id) {
+        editLicence(licence_id, triggerElement = null) {
             const licence = this.licences.find((s) => s.id === licence_id)
+            if (!licence) return
+            this.captureDialogTrigger(triggerElement)
+            this.selectLicence(licence_id)
             this.data = JSON.parse(JSON.stringify(licence))
+            this.data.licence_type = licence.licence_type === 'school' || licence.licence_type === 'user' ? licence.licence_type : null
             this.action = 'edit_licence'
         },
-        async openLicenceModel() {
-            if (!this.selectedLicenceId) return
+        async openLicenceModel(licenceId = this.selectedLicenceId, triggerElement = null) {
+            if (!licenceId) return
+            this.captureDialogTrigger(triggerElement)
+            this.selectLicence(licenceId)
+            const licence = this.licences.find((item) => item.id === licenceId)
+            this.licence_models[licenceId] = this.normalizeLicenceModel(licence?.licence_model || null)
             this.action = 'licence_model'
-            if (this.availableRoles.length === 0) {
+            if (this.availableRoles.length === 0 && this.roleStore) {
                 await this.roleStore.loadRoles()
             }
-            this.licence_models[this.selectedLicenceId] = this.normalizeLicenceModel(this.selectedLicence?.licence_model || null)
         },
         closeLicenceModel() {
             this.action = ''
         },
         async saveCurrentLicenceModel() {
-            if (!this.selectedLicenceId || !this.currentLicenceModel) return
-            this.is_licence_model_valid = false
-            const validationResult = await this.$refs.licenceModelForm?.validate()
-            const isValid =
-                typeof validationResult === 'object' && validationResult !== null && Object.prototype.hasOwnProperty.call(validationResult, 'valid')
-                    ? !!validationResult.valid
-                    : validationResult !== false
-            this.is_licence_model_valid = isValid
-            if (!isValid) return
+            if (this.is_saving_licence_model) return
+            const licenceId = this.selectedLicenceId
+            if (!licenceId || !this.currentLicenceModel || !this.$refs.licenceModelForm) return
+            this.is_saving_licence_model = true
+            try {
+                this.is_licence_model_valid = false
+                const validationResult = await this.$refs.licenceModelForm.validate()
+                const isValid =
+                    typeof validationResult === 'object' && validationResult !== null && Object.prototype.hasOwnProperty.call(validationResult, 'valid')
+                        ? !!validationResult.valid
+                        : validationResult !== false
+                this.is_licence_model_valid = isValid
+                if (!isValid || (!this.schoolOnly && (this.missingAdminRoles || this.missingUserRoles))) return
 
-            const payload = this.normalizeLicenceModel(this.currentLicenceModel)
-            const saved = await this.licenceStore.saveLicenceModel(this.selectedLicenceId, payload)
-            if (!saved) return
+                const payload = this.normalizeLicenceModel(this.currentLicenceModel)
+                const saved = await this.licenceStore.saveLicenceModel(licenceId, payload)
+                if (!saved) return
 
-            this.licence_models[this.selectedLicenceId] = this.normalizeLicenceModel(saved.licence_model || null)
-            this.closeLicenceModel()
+                this.licence_models[licenceId] = this.normalizeLicenceModel(saved.licence_model || null)
+                this.closeLicenceModel()
+            } finally {
+                this.is_saving_licence_model = false
+            }
         },
         abort() {
             this.action = ''
@@ -711,6 +1217,15 @@ export default {
         },
         isSelectedLicence(id) {
             return this.selected_licences.includes(id)
+        },
+        setTierEnabled(tierKey, value) {
+            if (tierKey === 'school') {
+                this.setSchoolLicenceEnabled(value)
+            } else if (tierKey === 'admin') {
+                this.setAdminLicenceEnabled(value)
+            } else if (tierKey === 'user') {
+                this.setUserLicenceEnabled(value)
+            }
         },
         setSchoolLicenceEnabled(value) {
             if (typeof value !== 'boolean') return
@@ -743,6 +1258,34 @@ export default {
             this.currentLicenceModel[`${normalizedLayerName}_included_storage_gb`] = ''
             this.currentLicenceModel[`${normalizedLayerName}_extra_storage_step_gb`] = ''
             this.currentLicenceModel[`${normalizedLayerName}_extra_storage_step_price`] = ''
+        },
+        onAdminRolesSelected(values) {
+            if (!this.currentLicenceModel) return
+            const names = []
+            for (const value of Array.isArray(values) ? values : []) {
+                const name = String(value ?? '').trim()
+                if (name && name !== '*' && !names.includes(name)) names.push(name)
+            }
+            this.currentLicenceModel.admin_role_names = names
+        },
+        onUserRolesSelected(values) {
+            if (!this.currentLicenceModel) return
+            const selected = []
+            for (const value of Array.isArray(values) ? values : []) {
+                const name = String(value ?? '').trim()
+                if (name && !selected.includes(name)) selected.push(name)
+            }
+
+            if (selected.includes('*')) {
+                if (!this.usesAllUserRoles() || selected.length === 1) {
+                    this.currentLicenceModel.user_role_names = ['*']
+                } else {
+                    this.currentLicenceModel.user_role_names = selected.filter((name) => name !== '*')
+                }
+                return
+            }
+
+            this.currentLicenceModel.user_role_names = selected
         },
         isAdminRoleSelected(roleName) {
             if (!this.currentLicenceModel) return false
@@ -784,6 +1327,12 @@ export default {
             if (!this.currentLicenceModel) return
             this.currentLicenceModel.user_role_names = ['*']
         },
+        licenceTypeLabel(licenceType) {
+            if (licenceType === 'school') return 'Schullizenz'
+            if (licenceType === 'user') return 'User-Lizenz'
+            if (licenceType === 'mixed') return 'Schul- und User-Lizenz'
+            return ''
+        },
         licenceModelFor(licence) {
             return this.normalizeLicenceModel(licence?.licence_model || null)
         },
@@ -792,7 +1341,7 @@ export default {
                 return false
             }
 
-            return !!(licenceModel.school_licence_enabled || licenceModel.admin_licence_enabled || licenceModel.user_licence_enabled)
+            return !!(licenceModel.school_licence_enabled || (!this.schoolOnly && (licenceModel.admin_licence_enabled || licenceModel.user_licence_enabled)))
         },
         sortedRoleNames(roleNames) {
             const roles = Array.isArray(roleNames) ? [...roleNames] : []
@@ -1106,62 +1655,540 @@ export default {
 }
 </script>
 
-<style scoped src="../../../../../css/admin-index-page.css"></style>
-<style scoped src="../../../../../css/admin-crud-panel.css"></style>
-<style scoped src="../../../../../css/admin-licence-cards.css"></style>
 <style scoped>
-.licences-list :deep(.v-list-item__content) {
-    overflow: visible;
+.licences-page {
+    width: 100%;
+    min-width: 0;
+    max-width: 1100px;
+    padding: 4px 0 24px;
+    color: #25332c;
 }
 
-.licence-card__type-icons {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-}
-
-.licence-card__type-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    border: 1px solid rgba(79, 120, 196, 0.28);
-    background: rgba(79, 120, 196, 0.1);
-    color: rgb(79, 120, 196);
-}
-
-.licence-card__type-icon--admin {
-    border-color: rgba(180, 110, 20, 0.28);
-    background: rgba(180, 110, 20, 0.08);
-    color: rgb(180, 110, 20);
-}
-
-.licence-card__type-icon--user {
-    border-color: rgba(46, 140, 100, 0.28);
-    background: rgba(46, 140, 100, 0.08);
-    color: rgb(46, 140, 100);
-}
-
-.licence-card__roles-row {
+.licences-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-bottom: 16px;
 }
 
-.licence-card__roles-row .licence-card__roles-title {
-    margin-bottom: 0;
+.licences-header__title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    min-width: 0;
+}
+
+.licences-heading {
+    margin: 0;
+    font-size: clamp(1.35rem, 2.4vw, 1.75rem);
+    font-weight: 650;
+    line-height: 1.2;
+    color: #1f2d27;
+}
+
+.licences-count {
+    font-size: 0.9rem;
+    color: #65716c;
+}
+
+.licence-action-btn {
+    min-height: 44px;
+    max-width: 100%;
+    font-weight: 600;
+}
+
+.licence-action-btn:focus-visible,
+.licence-dialog-close:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.licences-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 12px;
+    max-width: 640px;
+    margin-bottom: 16px;
+}
+
+.licences-search__field {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.licences-search__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 2px;
+}
+
+.licences-sheet {
+    border: 1px solid #e2e7ee;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 2px 10px rgb(24 34 48 / 3%);
+}
+
+.licences-empty {
+    padding: 20px 18px;
+    color: #65716c;
+    font-size: 0.95rem;
+}
+
+.licences-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.licence-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    padding: 16px 18px;
+    border-bottom: 1px solid #edf0f4;
+    min-width: 0;
+}
+
+.licence-row:last-child {
+    border-bottom: 0;
+}
+
+.licence-row__identity {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.licence-row__title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 650;
+    line-height: 1.35;
+    color: #1f2d27;
+    overflow-wrap: anywhere;
+}
+
+.licence-row__description,
+.licence-row__period {
+    margin: 2px 0 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: #65716c;
+    overflow-wrap: anywhere;
+}
+
+.licence-row__types {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.licence-row__types--empty {
+    font-size: 0.85rem;
+    color: #65716c;
+}
+
+.licence-type-chip {
+    font-weight: 600;
+}
+
+.licence-row__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+}
+
+.licence-row__actions .licence-action-btn {
+    min-height: 44px;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+}
+
+.licence-row__actions .licence-action-btn :deep(.v-btn__content) {
+    letter-spacing: 0;
+    white-space: nowrap;
+}
+
+.licence-delete-btn {
+    font-weight: 500;
+}
+
+.licence-delete-action {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+}
+
+.licence-in-use-hint {
+    font-size: 0.8rem;
+    line-height: 1.3;
+    color: #65716c;
+}
+
+.licences-pagination {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border: 1px solid #e2e7ee;
+    border-radius: 12px;
+    background: #ffffff;
+}
+
+.licences-pagination :deep(.v-btn) {
+    min-width: 40px;
+    min-height: 40px;
+}
+
+.licence-dialog-card {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 48px);
+    overflow: hidden;
+    background: #ffffff;
+}
+
+.licence-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid #e8ecf1;
     flex: 0 0 auto;
 }
 
-.licence-card__roles-row .licence-card__roles-list {
+.licence-dialog-head__text {
+    min-width: 0;
+}
+
+.licence-dialog-title {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 650;
+    line-height: 1.3;
+    color: #1f2d27;
+    overflow-wrap: anywhere;
+}
+
+.licence-dialog-subtitle {
+    margin: 3px 0 0;
+    font-size: 0.9rem;
+    color: #65716c;
+    overflow-wrap: anywhere;
+}
+
+.licence-dialog-close {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+}
+
+.licence-dialog-form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.licence-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto !important;
+    padding: 18px 20px !important;
+}
+
+.licence-dialog-footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 8px;
-    flex: 1 1 280px;
+    padding: 12px 20px;
+    border-top: 1px solid #e8ecf1;
+    background: #ffffff;
+    flex: 0 0 auto;
+}
+
+.licence-form-group + .licence-form-group {
+    margin-top: 8px;
+    padding-top: 16px;
+    border-top: 1px solid #eef1f5;
+}
+
+.licence-form-group__title {
+    margin: 0 0 12px;
+    font-size: 0.95rem;
+    font-weight: 650;
+    color: #25332c;
+}
+
+.licence-form-note {
+    margin: 0 0 8px;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #65716c;
+}
+
+.licence-delete-copy {
+    margin: 0 0 10px;
+    font-size: 1rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.licence-model-list {
+    display: grid;
+    gap: 14px;
+}
+
+.licence-model-tier {
+    padding: 14px 16px;
+    border: 1px solid #e2e7ee;
+    border-radius: 10px;
+    background: #ffffff;
     min-width: 0;
+}
+
+.licence-model-switch {
+    margin-top: -6px;
+}
+
+.licence-model-tier__hint {
+    margin: -4px 0 0;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: #65716c;
+}
+
+.licence-model-tier__body {
+    display: grid;
+    gap: 12px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid #eef1f5;
+}
+
+.licence-role-group {
+    min-width: 0;
+}
+
+.licence-role-actions {
+    margin-top: 4px;
+}
+
+.licence-inline-error {
+    margin: 6px 0 0;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: rgb(var(--v-theme-error));
+}
+
+.licence-schools-body {
+    overflow-x: hidden !important;
+}
+
+.licence-schools-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+    padding: 8px 12px;
+    margin-bottom: 0;
+    border: 1px solid #dce6ef;
+    border-radius: 10px 10px 0 0;
+    background: #f1f6fb;
+}
+
+.licence-schools-select-all {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.licence-schools-count {
+    margin-left: auto;
+    font-size: 0.88rem;
+    color: #4d6477;
+}
+
+.licence-schools-scanlist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #dce4ec;
+    border-top: 0;
+    border-radius: 0 0 10px 10px;
+    overflow: hidden;
+}
+
+.licence-school-scanrow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 14px;
+    min-width: 0;
+    padding: 10px 14px 10px 8px;
+    background: #ffffff;
+    border-top: 1px solid #e6ecf1;
+}
+
+.licence-school-scanrow:first-child {
+    border-top: 0;
+}
+
+.licence-school-scanrow--selected {
+    background: #f0f7fc;
+}
+
+.licence-school-checkbox {
+    margin: 0;
+}
+
+.licence-school-identity {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.licence-school-name {
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: #1f2d3a;
+    overflow-wrap: anywhere;
+}
+
+.licence-school-lock-hint {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: #65716c;
+}
+
+.licence-school-error {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: rgb(var(--v-theme-error));
+    overflow-wrap: anywhere;
+}
+
+.licence-school-status {
+    max-width: 220px;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    text-align: right;
+    color: #2e4c62;
+    overflow-wrap: anywhere;
+}
+
+.licence-revoke-result {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f1f6fa;
+    color: #245674;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.licence-revoke-result p {
+    margin: 0;
+}
+
+.licence-revoke-failures {
+    margin: 6px 0 0;
+    padding-left: 20px;
+}
+
+.licence-revoke-review .licence-revoke-copy {
+    margin: 0 0 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.licence-revoke-targets {
+    margin: 0 0 14px;
+    padding-left: 22px;
+    overflow-wrap: anywhere;
+}
+
+.licence-revoke-targets li {
+    padding: 3px 0;
+}
+
+@media (max-width: 640px) {
+    .licences-header {
+        align-items: flex-start;
+    }
+
+    .licence-row {
+        padding: 14px 12px;
+    }
+
+    .licence-row__actions {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 6px;
+    }
+
+    .licence-row__actions .licence-action-btn {
+        flex: 0 0 auto;
+        width: auto;
+    }
+
+    .licence-dialog-head,
+    .licence-dialog-body {
+        padding-left: 14px !important;
+        padding-right: 14px !important;
+    }
+
+    .licence-dialog-footer {
+        padding: 10px 14px;
+    }
+
+    .licence-model-tier {
+        padding: 12px;
+    }
+
+    .licence-schools-toolbar {
+        padding: 8px 10px;
+    }
+
+    .licence-schools-count {
+        margin-left: 0;
+    }
+
+    .licence-school-scanrow {
+        grid-template-columns: auto minmax(0, 1fr);
+        padding: 10px 10px 10px 6px;
+    }
+
+    .licence-school-status {
+        grid-column: 2 / 3;
+        max-width: none;
+        text-align: left;
+    }
+
+    .licence-schools-select-all {
+        max-width: 100%;
+    }
 }
 </style>

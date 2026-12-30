@@ -127,8 +127,8 @@ describe('public homepage design', () => {
     it.each([
         ['public layout query without meta (flag false)', false, { layout: '2027' }, false, 'legacy'],
         ['public layout query without meta (flag true)', false, { layout: '2027' }, true, 'school-entry'],
-        ['loopback meta without query on 3.x (flag true)', true, {}, true, 'school-entry'],
-        ['loopback meta without query on 3.x (flag false)', true, {}, false, 'legacy'],
+        ['loopback meta without query on 3.x (flag true)', true, {}, true, 'local-preview'],
+        ['loopback meta without query on 3.x (flag false)', true, {}, false, 'local-preview'],
         ['loopback meta with explicit layout query on 3.x', true, { layout: '2027' }, false, 'local-preview'],
     ])('gates local Lichtglas previews for %s', async (_label, withMeta, query, homepageDesignEnabled, expected) => {
         if (withMeta) {
@@ -238,6 +238,7 @@ describe('public homepage design', () => {
     it.each([
         [3, '2027'],
         [100, '2028'],
+        [7, undefined],
     ])('searches among %i schools inside the graphic and carries the selection to the Unterricht login', async (schoolCount, layout) => {
         const marker = document.createElement('meta')
         marker.name = 'schooltool-local-admin-login-v4'
@@ -264,7 +265,7 @@ describe('public homepage design', () => {
                 { path: '/homepage/student', component: { template: '<div />' } },
             ],
         })
-        await router.push({ path: '/', query: { layout } })
+        await router.push({ path: '/', query: layout ? { layout } : {} })
         await router.isReady()
         render(HomepageIndex, { global: { plugins: [createPinia(), router], stubs: homepageStubs } })
 
@@ -285,6 +286,8 @@ describe('public homepage design', () => {
         await fireEvent.submit(screen.getByRole('search', { name: 'Schulen' }))
         const teaching = await screen.findByRole('button', { name: /Unterricht/ })
         await fireEvent.click(teaching)
-        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe(`/homepage/student?school=HSS&layout=${layout}`))
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe(
+            layout ? `/homepage/student?school=HSS&layout=${layout}` : '/homepage/student?school=HSS',
+        ))
     })
 })

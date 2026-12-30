@@ -7,7 +7,7 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useUserStore } from '@/stores/admin/UserStore20'
 import { useRegisterStore } from '@/stores/admin/RegisterStore'
 
-async function renderPage(path = '/admin/register_system', stubUsers = true) {
+async function renderPage(path = '/admin/register_system', stubUsers = true, configOverrides = {}) {
     const router = createRouter({
         history: createMemoryHistory(),
         routes: [
@@ -20,7 +20,7 @@ async function renderPage(path = '/admin/register_system', stubUsers = true) {
     const pinia = createTestingPinia({
         initialState: {
             AdminAdminStore: {
-                config: { is_auth: true, roles: ['register_admin'] },
+                config: { is_auth: true, roles: ['register_admin'], ...configOverrides },
                 selected_schoolyear: { id: 1 },
             },
         },
@@ -41,6 +41,10 @@ async function renderPage(path = '/admin/register_system', stubUsers = true) {
                 ActiveRegisters: true,
                 Registers: { template: '<div>Anmeldetool-Liste</div>' },
                 RegisterUsers: stubUsers ? { template: '<div>Benutzerverwaltung</div>' } : false,
+                Synchronisation: {
+                    emits: ['applied'],
+                    template: '<div>Synchronisationspanel<button type="button" @click="$emit(\'applied\')">Sync angewendet</button></div>',
+                },
             },
         },
     })
@@ -201,5 +205,79 @@ describe('Register system user navigation', () => {
         await waitFor(() => expect(screen.getByRole('button', { name: 'Benutzer', exact: true })).toBeDisabled())
         expect(screen.getByRole('button', { name: 'Anmeldesysteme' })).toBeDisabled()
         expect(screen.queryByTitle('Anmeldetool-Einstellungen')).not.toBeInTheDocument()
+    })
+
+    it('shows the synchronisation panel for available super_admin config without schoolyear or opening status', async () => {
+        const { router } = await renderPage('/admin/register_system?panel=synchronisation&filter=open', true, {
+            register_synchronisation_available: true,
+            roles: ['super_admin'],
+            admin_tile_navigation_enabled: true,
+        })
+
+        const syncButton = await screen.findByRole('button', { name: 'Synchronisation' })
+        expect(syncButton).toHaveAttribute('aria-pressed', 'true')
+        expect(syncButton).toHaveAttribute('prepend-icon', 'mdi-sync')
+        expect(screen.getByText('Cloudways → lokal')).toBeVisible()
+        expect(screen.getByText('Synchronisationspanel')).toBeVisible()
+        expect(screen.queryByText('Schuljahrauswahl')).not.toBeInTheDocument()
+        expect(document.querySelector('.register-system-nav__status')).toBeNull()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Anmeldesysteme' }))
+        await waitFor(() => expect(router.currentRoute.value.query).toEqual({ filter: 'open' }))
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Synchronisation' }))
+        await waitFor(() => expect(router.currentRoute.value.query).toEqual({ filter: 'open', panel: 'synchronisation' }))
+    })
+
+    it.each([
+        { register_synchronisation_available: false, roles: ['super_admin'] },
+        { register_synchronisation_available: true, roles: ['admin', 'register_admin'] },
+        { register_synchronisation_available: true },
+    ])('hides synchronisation and guards its deep link for config %o', async (configOverrides) => {
+        await renderPage('/admin/register_system?panel=synchronisation', true, configOverrides)
+
+        expect(screen.queryByRole('button', { name: 'Synchronisation' })).not.toBeInTheDocument()
+        expect(screen.queryByText('Synchronisationspanel')).not.toBeInTheDocument()
+        expect(screen.getByText('Anmeldetool-Liste')).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Anmeldesysteme' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('shows only synchronisation in sync-only mode even for users deep links and skips normal store refreshes', async () => {
+        const { registerStore } = await renderPage('/admin/register_system?panel=users', true, {
+            register_synchronisation_available: true,
+            roles: ['super_admin'],
+            capabilities: { register_system: false },
+        })
+
+        expect(await screen.findByText('Synchronisationspanel')).toBeVisible()
+        expect(screen.queryByText('Benutzerverwaltung')).not.toBeInTheDocument()
+        expect(screen.queryByText('Anmeldetool-Liste')).not.toBeInTheDocument()
+        expect(screen.queryByText('Schuljahrauswahl')).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Anmeldesysteme' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Benutzer' })).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Synchronisation' })).toHaveAttribute('aria-pressed', 'true')
+        expect(registerStore.loadActiveRegisters).not.toHaveBeenCalled()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Sync angewendet' }))
+        expect(registerStore.index).not.toHaveBeenCalled()
+        expect(registerStore.loadActiveRegisters).not.toHaveBeenCalled()
+    })
+
+    it('keeps normal navigation and refreshes unchanged for users with the register_system capability', async () => {
+        const { registerStore } = await renderPage('/admin/register_system?panel=users', true, {
+            register_synchronisation_available: true,
+            roles: ['super_admin'],
+            capabilities: { register_system: true },
+        })
+
+        expect(await screen.findByText('Benutzerverwaltung')).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Anmeldesysteme' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Synchronisation' })).toBeVisible()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Synchronisation' }))
+        expect(await screen.findByText('Synchronisationspanel')).toBeVisible()
+        await fireEvent.click(screen.getByRole('button', { name: 'Sync angewendet' }))
+        await waitFor(() => expect(registerStore.index).toHaveBeenCalledOnce())
+        expect(registerStore.loadActiveRegisters).toHaveBeenCalled()
     })
 })

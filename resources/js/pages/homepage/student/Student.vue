@@ -486,7 +486,6 @@ export default {
         userPreviewLayout() {
             if (
                 !this.showUserLayoutPreview
-                || !this.$route.query.layout
                 || this.user
                 || this.login_step === 'select_student'
             ) {
@@ -495,7 +494,9 @@ export default {
             return resolveAdminLoginLayout(this.$route.query.layout)
         },
         userEntryHome() {
-            return this.userPreviewLayout ? { path: '/', query: { layout: this.userPreviewLayout } } : '/'
+            return this.userPreviewLayout && this.$route.query.layout
+                ? { path: '/', query: { layout: this.userPreviewLayout } }
+                : '/'
         },
         showStudentEntryDesign() {
             return this.config?.homepage_design_enabled === true && this.login_step !== 'select_student'

@@ -22,6 +22,68 @@ describe('Super admin licence assignments', () => {
         expect(sorted.map((item: { name: string }) => item.name)).toEqual(['A-Lizenz', 'M-Lizenz', 'Z-Lizenz'])
     })
 
+    it('selects school and legacy-personal licences per scope including mixed models in sorted order', () => {
+        const methods = (LicenceSchools as any).methods
+        const licences = [
+            {
+                id: 1,
+                name: 'Zulu Schullizenz',
+                school_licence_required: true,
+                admin_licence_enabled: false,
+                user_licence_enabled: false,
+            },
+            {
+                id: 2,
+                name: 'Alpha Persönlich',
+                school_licence_required: false,
+                admin_licence_enabled: true,
+                user_licence_enabled: true,
+            },
+            {
+                id: 3,
+                name: 'Mitte Gemischt',
+                school_licence_required: true,
+                admin_licence_enabled: true,
+                user_licence_enabled: true,
+            },
+            {
+                id: 4,
+                name: 'Beta NurPersönlich',
+                school_licence_required: false,
+                admin_licence_enabled: false,
+                user_licence_enabled: true,
+            },
+            {
+                id: 5,
+                name: 'Gamma Reine Schule',
+                school_licence_required: true,
+                admin_licence_enabled: false,
+                user_licence_enabled: false,
+            },
+        ]
+
+        const visibleNames = (scope: string) => {
+            const ctx: any = {
+                scope,
+                sortedLicences: methods.sortedLicences,
+                isSchoolLicenceNotNeeded: methods.isSchoolLicenceNotNeeded,
+                normalizeLicenceModel: methods.normalizeLicenceModel,
+                toBool: methods.toBool,
+            }
+            return methods.visibleLicences.call(ctx, { licences }).map((item: { name: string }) => item.name)
+        }
+
+        expect(visibleNames('school')).toEqual(['Gamma Reine Schule', 'Mitte Gemischt', 'Zulu Schullizenz'])
+        expect(visibleNames('legacy-personal')).toEqual(['Alpha Persönlich', 'Beta NurPersönlich', 'Mitte Gemischt'])
+        expect(visibleNames('mixed')).toEqual([
+            'Alpha Persönlich',
+            'Beta NurPersönlich',
+            'Gamma Reine Schule',
+            'Mitte Gemischt',
+            'Zulu Schullizenz',
+        ])
+    })
+
     it('detects school licence as not needed from direct flag and model', () => {
         const methods = (LicenceSchools as any).methods
         const ctx = {
@@ -327,7 +389,7 @@ describe('Super admin licence assignments', () => {
         expect(source).not.toContain('@click="toggleExpiredSchools"')
         expect(source).not.toContain('>Abgelaufen</v-btn>')
         expect(source).toContain('@click.stop="openEditDateDialog(item)"')
-        expect(source).toContain('v-for="licence in sortedLicences(item.licences)"')
+        expect(source).toContain('v-for="licence in visibleLicences(item)"')
         expect(source).toContain('class="licence-card__roles-list assignment-school-licence-list"')
         expect(source).toContain('class="assignment-school-licence-row"')
         expect(source).toContain('class="assignment-school-licence-row__name"')
@@ -369,7 +431,7 @@ describe('Super admin licence assignments', () => {
         expect(source).toContain('visibleAdminUsers()')
         expect(source).toContain('v-if="visibleAdminUsers.length && !edit_admin_add_mode"')
         expect(source).toContain('v-for="user in visibleAdminUsers"')
-        expect(source).toContain('v-if="!edit_admin_user_edit_id && !edit_admin_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openAdminAddMode"')
+        expect(source).toContain('v-if="scope === \'mixed\' && !edit_admin_user_edit_id && !edit_admin_add_mode" size="small" variant="tonal" color="success" icon="mdi-plus" @click="openAdminAddMode"')
         expect(source).toContain('editLicenceCloseLocked()')
         expect(source).toContain('editLicenceTabLocked()')
         expect(source).toContain(`:disabled="isEditLicenceTabDisabled('school')"`)
@@ -458,7 +520,7 @@ describe('Super admin licence assignments', () => {
         expect(source).toContain('title="Lizenz entfernen"')
         expect(source).toContain('title="Schullizenz entfernen"')
         expect(source).toContain('v-if="canDeleteEditLicenceItem()"')
-        expect(source).toContain('v-if="canDeleteSchoolLicenceFromList(licence)"')
+        expect(source).toContain('v-if="scope !== \'legacy-personal\' && canDeleteSchoolLicenceFromList(licence)"')
         expect(source).toContain('canDeleteEditLicenceItem()')
         expect(source).toContain('canDeleteLicenceItem(licence = this.edit_licence_item)')
         expect(source).toContain('canDeleteSchoolLicenceFromList(licence)')
@@ -672,15 +734,16 @@ describe('Super admin licence assignments', () => {
         expect(loadAdminUsers).toHaveBeenCalledTimes(1)
     })
 
-    it('filters available licences for add mode by excluding already assigned licences', () => {
+    it('excludes already assigned licences and user licences from school assignment', () => {
         const availableEditDateLicences = (LicenceSchools as any).computed.availableEditDateLicences
         const sortedLicences = (LicenceSchools as any).methods.sortedLicences
 
         const result = availableEditDateLicences.call({
             licences: [
                 { id: 2, name: 'B-Lizenz' },
-                { id: 1, name: 'A-Lizenz' },
+                { id: 1, name: 'A-Lizenz', licence_type: 'school' },
                 { id: 3, name: 'C-Lizenz' },
+                { id: 4, name: 'D-Lizenz', licence_type: 'user' },
             ],
             edit_date_school: {
                 licences: [

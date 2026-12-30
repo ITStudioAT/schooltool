@@ -231,6 +231,77 @@ describe('CourseInfos representative countdowns', () => {
         expect(computed.representativeCountdownValueClass.call(ctx)).toBe('text-body-2 font-weight-medium')
     })
 
+    function createCountdownContext(now: Date, courseDates: Record<string, unknown>[]) {
+        const computed = (CourseInfos as any).computed
+        const methods = (CourseInfos as any).methods
+        const ctx: Record<string, any> = {
+            nowTs: now.getTime(),
+            selected_course: { course_dates: courseDates },
+            school_hours: [
+                { hour: 1, from: '08:00:00', until: '08:50:00' },
+                { hour: 2, from: '09:00:00', until: '09:50:00' },
+            ],
+            lessonStartFromHour: methods.lessonStartFromHour,
+            lessonEndFromHour: methods.lessonEndFromHour,
+            padTwo: methods.padTwo,
+        }
+
+        ctx.schoolHoursByHour = computed.schoolHoursByHour.call(ctx)
+        ctx.nextCourseStartAt = computed.nextCourseStartAt.call(ctx)
+        ctx.activeCourseEndAt = computed.activeCourseEndAt.call(ctx)
+        ctx.isCourseActiveNow = computed.isCourseActiveNow.call(ctx)
+        ctx.startsInLabel = computed.startsInLabel.call(ctx)
+        ctx.endsInLabel = computed.endsInLabel.call(ctx)
+
+        return ctx
+    }
+
+    it('skips upcoming free dates with status free or free_reason and counts the next real lesson', () => {
+        const ctx = createCountdownContext(new Date(2026, 2, 2, 7, 0, 0), [
+            { date: toLocalDateString(new Date(2026, 2, 3)), hours: [1], status: ['free'] },
+            { date: toLocalDateString(new Date(2026, 2, 4)), hours: [1], free_reason: 'Schulfrei' },
+            { date: toLocalDateString(new Date(2026, 2, 5)), hours: [1] },
+        ])
+
+        expect(ctx.nextCourseStartAt).toEqual(new Date(2026, 2, 5, 8, 0, 0))
+        expect(ctx.startsInLabel).toBe('3d 01h 00m')
+    })
+
+    it('does not treat a running free date or fully cancelled dates as active or next lesson', () => {
+        const ctx = createCountdownContext(new Date(2026, 2, 2, 8, 10, 0), [
+            { date: toLocalDateString(new Date(2026, 2, 2)), hours: [1, 2], status: ['free'] },
+            { date: toLocalDateString(new Date(2026, 2, 3)), hours: [1, 2], cancelled_hours: [1, 2] },
+            { date: toLocalDateString(new Date(2026, 2, 4)), hours: [1, 2] },
+        ])
+
+        expect(ctx.activeCourseEndAt).toBeNull()
+        expect(ctx.isCourseActiveNow).toBe(false)
+        expect(ctx.nextCourseStartAt).toEqual(new Date(2026, 2, 4, 8, 0, 0))
+    })
+
+    it('skips a cancelled first hour and counts the remaining hours only', () => {
+        const dates = [
+            { date: toLocalDateString(new Date(2026, 2, 2)), hours: [1, 2], cancelled_hours: [1] },
+        ]
+        const upcoming = createCountdownContext(new Date(2026, 2, 2, 7, 0, 0), dates)
+        const duringCancelledHour = createCountdownContext(new Date(2026, 2, 2, 8, 10, 0), dates)
+
+        expect(upcoming.nextCourseStartAt).toEqual(new Date(2026, 2, 2, 9, 0, 0))
+        expect(upcoming.startsInLabel).toBe('02h 00m')
+        expect(duringCancelledHour.isCourseActiveNow).toBe(false)
+        expect(duringCancelledHour.startsInLabel).toBe('50m')
+    })
+
+    it('ends at the remaining hour when a later hour is cancelled', () => {
+        const ctx = createCountdownContext(new Date(2026, 2, 2, 8, 10, 0), [
+            { date: toLocalDateString(new Date(2026, 2, 2)), hours: [1, 2], cancelled_hours: [2] },
+        ])
+
+        expect(ctx.isCourseActiveNow).toBe(true)
+        expect(ctx.activeCourseEndAt).toEqual(new Date(2026, 2, 2, 8, 50, 0))
+        expect(ctx.endsInLabel).toBe('40m')
+    })
+
     it('renders representative labels in template', () => {
         const componentPath = resolve(
             process.cwd(),

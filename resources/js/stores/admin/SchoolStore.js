@@ -21,6 +21,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
         hopper_accounts: [],
         hopper_enrollment_schools: [],
         school_licences: [],
+        personal_licences: [],
         school_licence_users: [],
         school_licence_users_meta: [],
         school_licence_users_roles: [],
@@ -39,6 +40,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
     actions: {
         applySchoolInfos(data = {}) {
             this.school_licences = data.licences || []
+            this.personal_licences = data.personal_licences || []
             this.school_admins = data.admins || []
             this.teachers = data.teachers || []
         },

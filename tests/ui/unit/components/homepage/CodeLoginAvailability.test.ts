@@ -389,8 +389,8 @@ describe('student login entry presentation', () => {
 
     it.each([
         [
-            'loopback meta without layout query keeps 3.x historical light',
-            true, {}, '3.59.4', true, 'historical',
+            'loopback meta without layout query enables the 2027 design on 3.x',
+            true, {}, '3.59.4', true, '2027',
         ],
         [
             'layout query without loopback meta is ignored on 3.x with flag',
@@ -400,7 +400,7 @@ describe('student login entry presentation', () => {
             'layout query without loopback meta is ignored on 4.x flag off',
             false, { layout: '2027' }, '4.0.0', false, 'stock',
         ],
-        ['meta without layout query keeps 4.x flag off stock', true, {}, '4.0.0', false, 'stock'],
+        ['loopback meta enables the 2027 design with the public flag off', true, {}, '4.0.0', false, '2027'],
     ])(
         'gates local previews for %s',
         async (_label, withPreviewMeta, query, version, homepageDesignEnabled, expected) => {
@@ -412,7 +412,11 @@ describe('student login entry presentation', () => {
             })
 
             expectNoAuthRequest(axiosMock)
-            if (expected === 'historical') {
+            if (expected === '2027') {
+                expect(wrapper.find('.lichtglas--2027 .login-2027-art').exists()).toBe(true)
+                expectSingleEmailForm(wrapper)
+                await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
+            } else if (expected === 'historical') {
                 expectHistoricalLightEntry(wrapper)
                 await wrapper.get('.school-entry-header .school-entry-back').trigger('click')
             } else {

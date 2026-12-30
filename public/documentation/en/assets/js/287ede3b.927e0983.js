@@ -1,0 +1,1 @@
+"use strict";(globalThis.webpackChunkschooltool=globalThis.webpackChunkschooltool||[]).push([[5559],{2375(o){o.exports=JSON.parse('{"name":"docusaurus-plugin-content-docs","id":"unterrichtstool"}')}}]);

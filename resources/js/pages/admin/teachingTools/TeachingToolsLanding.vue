@@ -24,7 +24,7 @@ import labImage from '../../../../images/teaching-tools/teaching-tools-lab.webp'
 
 const highlights = [
     {
-        title: 'Button & LED',
+        title: 'Button & LED - Teil 1',
         description: 'Schließe einen Taster am Raspberry Pi Pico an und steuere die LED mit MicroPython.',
         to: '/admin/teaching-tools/explanations/button-led',
         icon: 'mdi-chip',

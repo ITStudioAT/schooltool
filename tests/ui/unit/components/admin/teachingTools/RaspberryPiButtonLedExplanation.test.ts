@@ -12,7 +12,7 @@ const menuTitles = [
     '5 · Programmierung',
     '6 · Erweiterung',
 ]
-const extensionSubTitles = ['6.1 · Ziel & Material', '6.2 · Aufbau', '6.3 · Programm & Test']
+const extensionSubTitles = ['6.1 · Ziel & Material', '6.2 · Aufbau', '6.3 · Programm & Test', '6.4 · LED testen']
 const lessonPath = '/admin/teaching-tools/explanations/button-led'
 
 const wrappers: Array<ReturnType<typeof mount>> = []
@@ -79,7 +79,7 @@ async function mountRoutedLesson(startUrl: string) {
 }
 
 describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
-    it('opens 6.1 via menu 6 and walks 5 → 6.1 → 6.2 → 6.3 and back locally with active menu 6 and focus', async () => {
+    it('walks from 5 through 6.1–6.4 and back locally with active menu 6 and focus', async () => {
         const wrapper = mountAttached(RaspberryPiButtonLedExplanation)
         await flushPromises()
 
@@ -97,7 +97,7 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(wrapper.get('nav[aria-label="Teilseiten zu Erweiterung"]').findAll('button').map(b => b.text())).toEqual(extensionSubTitles)
         expect(subCurrent(wrapper)).toBe('6.1 · Ziel & Material')
-        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 1 von 3')
+        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 1 von 4')
         expect(document.activeElement).toBe(wrapper.get('h2').element)
         expect(findButton(wrapper, 'Weiter').attributes('disabled')).toBeUndefined()
         expect(findButton(wrapper, 'Zurück').attributes('disabled')).toBeUndefined()
@@ -107,17 +107,29 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(wrapper.get('h2').text()).toBe('Aufbau')
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(subCurrent(wrapper)).toBe('6.2 · Aufbau')
-        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 2 von 3')
+        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 2 von 4')
 
         await findButton(wrapper, 'Weiter').trigger('click')
         await nextTick()
         expect(wrapper.get('h2').text()).toBe('Programm & Test')
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(subCurrent(wrapper)).toBe('6.3 · Programm & Test')
-        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 3 von 3')
+        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 3 von 4')
+        expect(findButton(wrapper, 'Weiter').attributes('disabled')).toBeUndefined()
+        expect(document.activeElement).toBe(wrapper.get('h2').element)
+
+        await findButton(wrapper, 'Weiter').trigger('click')
+        await nextTick()
+        expect(wrapper.get('h2').text()).toBe('LED testen')
+        expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
+        expect(subCurrent(wrapper)).toBe('6.4 · LED testen')
+        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 4 von 4')
         expect(findButton(wrapper, 'Weiter').attributes('disabled')).toBeDefined()
         expect(document.activeElement).toBe(wrapper.get('h2').element)
 
+        await findButton(wrapper, 'Zurück').trigger('click')
+        await nextTick()
+        expect(wrapper.get('h2').text()).toBe('Programm & Test')
         await findButton(wrapper, 'Zurück').trigger('click')
         await nextTick()
         expect(wrapper.get('h2').text()).toBe('Aufbau')
@@ -148,7 +160,7 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(wrapper.get('h2').text()).toBe('Ziel & Material')
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(subCurrent(wrapper)).toBe('6.1 · Ziel & Material')
-        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 1 von 3')
+        expect(wrapper.get('.button-led-page-status').text()).toBe('Seite 6 von 6 · Teil 1 von 4')
 
         await findButton(wrapper, '6.2 · Aufbau').trigger('click')
         await flushPromises()
@@ -165,7 +177,15 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(wrapper.get('h2').text()).toBe('Programm & Test')
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(subCurrent(wrapper)).toBe('6.3 · Programm & Test')
+        await findButton(wrapper, '6.4 · LED testen').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query.seite).toBe('erweiterung-test')
+        expect(wrapper.get('h2').text()).toBe('LED testen')
         expect(findButton(wrapper, 'Weiter').attributes('disabled')).toBeDefined()
+
+        router.back()
+        await settleRouter()
+        expect(router.currentRoute.value.query.seite).toBe('erweiterung-programm')
 
         router.back()
         await settleRouter()
@@ -295,7 +315,7 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(section.get('h2').text()).toBe('Programm & Test')
         expect(topCurrent(wrapper)).toBe('6 · Erweiterung')
         expect(subCurrent(wrapper)).toBe('6.3 · Programm & Test')
-        expect(section.find('.button-led-wiring-guide').exists()).toBe(false)
+        expect(section.find('[aria-label="Simulation des Momenttasters"]').exists()).toBe(false)
 
         const codeCard = section.get('figure[aria-labelledby="button-led-extension-code-title"]')
         const program = codeCard.get('pre.button-led-code code').element.textContent ?? ''
@@ -389,15 +409,38 @@ describe('RaspberryPiButtonLedExplanation – Lektion 6 Erweiterung', () => {
         expect(baseProgram).toContain('led = Pin("LED",Pin.OUT)')
         expect(baseProgram).not.toContain('led_15')
     })
+
+    it('opens 6.4 as a deep link and simulates both LEDs when pressing and releasing the button', async () => {
+        const { wrapper } = await mountRoutedLesson(`${lessonPath}?seite=erweiterung-test`)
+
+        const simulation = wrapper.get('section[aria-labelledby="button-led-extension-title"]')
+        expect(simulation.get('h2').text()).toBe('LED testen')
+        expect(simulation.find('[data-usb-cable="connected"]').exists()).toBe(true)
+        const boardLed = simulation.get('[data-board-led]')
+        const redLed = simulation.get('[data-external-led-body]')
+        const status = simulation.get('[role="status"]')
+        expect(boardLed.attributes('data-board-led')).toBe('aus')
+        expect(redLed.attributes('data-external-led-body')).toBe('aus')
+
+        await findButton(simulation, 'Gedrückt').trigger('click')
+        expect(boardLed.attributes('data-board-led')).toBe('an')
+        expect(redLed.attributes('data-external-led-body')).toBe('an')
+        expect(status.text()).toContain('GP13 = 0 (LOW)')
+
+        await findButton(simulation, 'Losgelassen').trigger('click')
+        expect(boardLed.attributes('data-board-led')).toBe('aus')
+        expect(redLed.attributes('data-external-led-body')).toBe('aus')
+        expect(status.text()).toContain('GP13 = 1 (HIGH)')
+    })
 })
 
 describe('RaspberryPiButtonLedExplanation – PDF-Download', () => {
-    it.each([false, true])('offers Button & LED als PDF above project navigation (embedded: %s)', async embedded => {
+    it.each([false, true])('offers Button & LED - Teil 1 als PDF above project navigation (embedded: %s)', async embedded => {
         const wrapper = mountAttached(RaspberryPiButtonLedExplanation, { props: { embedded } })
         await flushPromises()
 
         const pdf = wrapper.get('a[download="button-led.pdf"]')
-        expect(pdf.text()).toBe('Button & LED als PDF')
+        expect(pdf.text()).toBe('Button & LED - Teil 1 als PDF')
         expect(pdf.attributes('download')).toBe('button-led.pdf')
         expect(pdf.attributes('target')).toBe('_blank')
         expect(pdf.attributes('rel')).toBe('noopener')
@@ -409,7 +452,7 @@ describe('RaspberryPiButtonLedExplanation – PDF-Download', () => {
         if (embedded) {
             expect(wrapper.find('h1').exists()).toBe(false)
         } else {
-            expect(wrapper.get('h1').text()).toBe('Button & LED')
+            expect(wrapper.get('h1').text()).toBe('Button & LED - Teil 1')
             expect(wrapper.get('h1').element.compareDocumentPosition(pdf.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
         }
     })

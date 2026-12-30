@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Carbon;
 
 /**
@@ -39,6 +40,10 @@ use Illuminate\Support\Carbon;
  */
 class Licence extends Model
 {
+    public const TYPE_SCHOOL = 'school';
+
+    public const TYPE_USER = 'user';
+
     protected $fillable = [
         'name',
         'long_name',
@@ -79,6 +84,30 @@ class Licence extends Model
     public function schools(): BelongsToMany
     {
         return $this->belongsToMany(School::class, 'school_licences');
+    }
+
+    public function schoolAssignments(): HasMany
+    {
+        return $this->hasMany(SchoolLicence::class);
+    }
+
+    public function directUserLicences(): HasMany
+    {
+        return $this->hasMany(UserLicence::class);
+    }
+
+    public function directUserGrants(): HasManyThrough
+    {
+        return $this->hasManyThrough(UserLicenceGrant::class, UserLicence::class);
+    }
+
+    public function configuredLicenceType(): ?string
+    {
+        return match ($this->licence_model['licence_type'] ?? null) {
+            self::TYPE_SCHOOL => self::TYPE_SCHOOL,
+            self::TYPE_USER => self::TYPE_USER,
+            default => null,
+        };
     }
 
     public function userPlans(): HasMany

@@ -118,32 +118,22 @@ describe('Admin settings page', () => {
         expect(screen.queryByText('Teacher accounts')).not.toBeInTheDocument()
     })
 
-    it('builds the updated super-admin sub navigation with grundeinstellungen first', () => {
+    it('builds the updated super-admin sub navigation without licence and role panels', () => {
         const items = (Settings as any).computed.subNavigationItems.call({
             isAdminTab: false,
             isSuperAdminTab: true,
         })
 
-        expect(items.map((item: { key: string }) => item.key)).toEqual(['general', 'schools', 'schoolyears', 'users', 'school_groups', 'log', 'licence_models', 'roles', 'school_switch', 'user_impersonation'])
+        expect(items.map((item: { key: string }) => item.key)).toEqual(['general', 'schools', 'schoolyears', 'users', 'school_groups', 'log', 'school_switch', 'user_impersonation'])
         expect(items[0]).toMatchObject({
             key: 'general',
             label: 'Grundeinstellungen',
         })
-        expect(items[6]).toMatchObject({
-            key: 'licence_models',
-            label: 'Lizenzen Modelle',
-        })
-        expect(items[7]).toMatchObject({
-            key: 'roles',
-            label: 'Rollen',
-        })
-    })
-
-    it('builds the nested licence navigation with both source actions', () => {
-        const items = (Settings as any).computed.visibleLicenceNavigationItems.call({})
-
-        expect(items.map((item: { key: string }) => item.key)).toEqual(['overview', 'schools'])
-        expect(items.map((item: { label: string }) => item.label)).toEqual(['Alle Lizenzen', 'Lizenzvergaben'])
+        expect(items.map((item: { key: string }) => item.key)).not.toContain('licence_models')
+        expect(items.map((item: { key: string }) => item.key)).not.toContain('roles')
+        expect((Settings as any).components).not.toHaveProperty('Licences')
+        expect((Settings as any).components).not.toHaveProperty('LicenceSchools')
+        expect((Settings as any).components).not.toHaveProperty('Roles')
     })
 
     it('redirects a legacy register link when settings are already mounted', async () => {
@@ -180,18 +170,30 @@ describe('Admin settings page', () => {
     })
 
     it.each([
-        '/admin/settings?general_panel=licences',
-        '/admin/settings?panel=general&general_panel=licences',
-        '/admin/settings?panel=licence_models',
-    ])('opens the single licence overview from %s', async (url) => {
+        ['/admin/settings?panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?tab=admin&panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?tab=super_admin&panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
+        ['/admin/settings?tab=super_admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
+        ['/admin/settings?panel=roles', '/admin/lizenzverwaltung?panel=roles'],
+        ['/admin/settings?tab=admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
+        ['/admin/settings?tab=super_admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
+        ['/admin/settings?general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?panel=general&general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?tab=super_admin&general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
+        ['/admin/settings?tab=admin&general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
+    ])('redirects the super-admin legacy licence link %s to %s', async (url, expectedTarget) => {
         const router = createRouter({
             history: createMemoryHistory(),
-            routes: [{ path: '/admin/settings', component: Settings }],
+            routes: [
+                { path: '/admin/settings', component: Settings },
+                { path: '/admin/lizenzverwaltung', component: { template: '<div>Licence management page</div>' } },
+            ],
         })
         await router.push(url)
         await router.isReady()
 
-        render(Settings, {
+        render({ template: '<router-view />' }, {
             global: {
                 plugins: [
                     router,
@@ -207,28 +209,109 @@ describe('Admin settings page', () => {
                 stubs: {
                     ...vuetifyStubs,
                     AdminSectionHero: true,
+                    Schoolyears: { template: '<div>Schoolyears settings</div>' },
                     ModuleStatusesCard: { template: '<div>Module visibility</div>' },
-                    Licences: { template: '<div>Licences Component</div>' },
                 },
             },
         })
 
         await waitFor(() => {
-            expect(router.currentRoute.value.fullPath).toBe('/admin/settings?panel=licence_models')
-            expect(screen.getAllByText('Licences Component')).toHaveLength(1)
+            expect(router.currentRoute.value.fullPath).toBe(expectedTarget)
+            expect(screen.getByText('Licence management page')).toBeInTheDocument()
         })
-        expect(screen.queryByText('Lizenzen')).not.toBeInTheDocument()
+        expect(screen.queryByText('Module visibility')).not.toBeInTheDocument()
+    })
 
-        await fireEvent.click(screen.getByText('Grundeinstellungen'))
-        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/settings'))
-        expect(screen.getByText('Module visibility')).toBeInTheDocument()
-        expect(screen.queryByText('Licences Component')).not.toBeInTheDocument()
+    it.each([
+        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
+        ['/admin/settings?tab=super_admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
+        ['/admin/settings?general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
+    ])('redirects a legacy licence link %s when settings are already mounted', async (url, expectedTarget) => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [
+                { path: '/admin/settings', component: Settings },
+                { path: '/admin/lizenzverwaltung', component: { template: '<div>Licence management page</div>' } },
+            ],
+        })
+        await router.push('/admin/settings')
+        await router.isReady()
 
-        await router.push('/admin/settings?general_panel=licences')
+        render({ template: '<router-view />' }, {
+            global: {
+                plugins: [
+                    router,
+                    createTestingPinia({
+                        stubActions: true,
+                        initialState: {
+                            AdminAdminStore: {
+                                config: { is_auth: true, roles: ['super_admin'] },
+                            },
+                        },
+                    }),
+                ],
+                stubs: {
+                    ...vuetifyStubs,
+                    AdminSectionHero: true,
+                    Schoolyears: { template: '<div>Schoolyears settings</div>' },
+                    ModuleStatusesCard: { template: '<div>Module visibility</div>' },
+                },
+            },
+        })
+
+        await waitFor(() => expect(screen.getByText('Module visibility')).toBeInTheDocument())
+        await router.push(url)
+
         await waitFor(() => {
-            expect(router.currentRoute.value.fullPath).toBe('/admin/settings?panel=licence_models')
-            expect(screen.getAllByText('Licences Component')).toHaveLength(1)
+            expect(router.currentRoute.value.fullPath).toBe(expectedTarget)
+            expect(screen.getByText('Licence management page')).toBeInTheDocument()
         })
+    })
+
+    it.each([
+        '/admin/settings?panel=licence_models',
+        '/admin/settings?tab=admin&panel=licence_models&licence_tab=schools',
+        '/admin/settings?tab=admin&panel=roles',
+        '/admin/settings?tab=admin&general_panel=licences',
+    ])('does not redirect an ordinary admin from %s to licence management', async (url) => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [
+                { path: '/admin/settings', component: Settings },
+                { path: '/admin/lizenzverwaltung', component: { template: '<div>Licence management page</div>' } },
+            ],
+        })
+        await router.push(url)
+        await router.isReady()
+
+        render({ template: '<router-view />' }, {
+            global: {
+                plugins: [
+                    router,
+                    createTestingPinia({
+                        stubActions: true,
+                        initialState: {
+                            AdminAdminStore: {
+                                config: { is_auth: true, roles: ['admin'] },
+                            },
+                        },
+                    }),
+                ],
+                stubs: {
+                    ...vuetifyStubs,
+                    AdminSectionHero: true,
+                    Schoolyears: { template: '<div>Schoolyears settings</div>' },
+                },
+            },
+        })
+
+        await waitFor(() => {
+            expect(screen.getByText('Schoolyears settings')).toBeInTheDocument()
+            expect(router.currentRoute.value.path).toBe('/admin/settings')
+            expect(router.currentRoute.value.query.panel).toBeUndefined()
+            expect(router.currentRoute.value.query.general_panel).toBeUndefined()
+        })
+        expect(screen.queryByText('Licence management page')).not.toBeInTheDocument()
     })
 
     it('builds the admin sub navigation with own-school appearance settings', () => {
@@ -881,7 +964,8 @@ describe('Admin settings page', () => {
         expect(screen.queryByText('Lizenzen')).not.toBeInTheDocument()
         expect(screen.getByText('ModuleStatusesCard Component')).toBeInTheDocument()
         expect(screen.queryByText('Schools Component')).not.toBeInTheDocument()
-        expect(screen.getByText('Lizenzen Modelle')).toBeInTheDocument()
+        expect(screen.queryByText('Lizenzen Modelle')).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Rollen/ })).not.toBeInTheDocument()
 
         await fireEvent.click(screen.getByText('Schulen'))
 
@@ -889,33 +973,16 @@ describe('Admin settings page', () => {
             expect(screen.getByText('Schools Component')).toBeInTheDocument()
         })
 
-        await fireEvent.click(screen.getByText('Lizenzen Modelle'))
-
-        await waitFor(() => {
-            expect(screen.getByText('Licences Component')).toBeInTheDocument()
-        })
-
-        expect(container.querySelector('.settings-licences-wrap')).not.toBeNull()
-        expect(screen.getByRole('button', { name: 'Lizenzen Modelle Lizenzverwaltung' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: 'Schulen Verwaltung' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: 'Grundeinstellungen Allgemein' })).toHaveAttribute('aria-pressed', 'false')
-        expect(screen.getByText('Alle Lizenzen')).toBeInTheDocument()
-        expect(screen.getByText('Lizenzvergaben')).toBeInTheDocument()
 
-        expect(screen.queryByText('Speicherprüfung')).not.toBeInTheDocument()
-
-        await fireEvent.click(screen.getByText('Lizenzvergaben'))
+        await fireEvent.click(screen.getByText('Benutzer wechseln'))
 
         await waitFor(() => {
-            expect(screen.getByText('LicenceSchools Component')).toBeInTheDocument()
+            expect(container.querySelector('.settings-user-impersonation-wrap')).not.toBeNull()
         })
-
-        await fireEvent.click(screen.getByText('Rollen'))
-
-        await waitFor(() => {
-            expect(screen.getByText('Roles Component')).toBeInTheDocument()
-        })
-
-        expect(container.querySelector('.settings-roles-wrap')).not.toBeNull()
+        expect(screen.queryByText('Licences Component')).not.toBeInTheDocument()
+        expect(screen.queryByText('Roles Component')).not.toBeInTheDocument()
     })
 
     it('includes the module status card on the super-admin general panel source', () => {

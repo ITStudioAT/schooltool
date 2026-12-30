@@ -1,19 +1,34 @@
-.student-docs .navbar__items {
-    flex-wrap: wrap;
-    gap: 8px 20px;
-}
-.student-docs .navbar__item {
-    display: inline-flex;
+html.student-docs {
+    scrollbar-gutter: stable;
 }
 .student-docs .navbar {
-    height: auto;
-    min-height: var(--ifm-navbar-height);
+    height: var(--ifm-navbar-height);
 }
-.student-docs .navbar__inner {
-    gap: 12px;
+.student-docs .sepp-navbar-mobile-menu {
+    display: none;
+}
+.student-docs .sepp-navbar-mobile-link {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+}
+.student-docs .sepp-navbar-mobile-link:hover,
+.student-docs .sepp-navbar-mobile-link--active {
+    background: var(--ice);
+    color: var(--ink);
+    text-decoration: none;
 }
 .student-docs .docItemCol_VOVn {
     max-width: 100%;
+}
+.student-docs .sepp-doc-status {
+    margin-bottom: 1rem;
+    color: var(--ifm-color-emphasis-700);
+    font-size: 0.875rem;
 }
 .student-docs .documentation-sections {
     display: grid;
@@ -58,6 +73,19 @@
     height: auto;
 }
 @media (max-width: 996px) {
+    .student-docs .sepp-navbar-mobile-menu:not([hidden]) {
+        display: block;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        max-height: calc(100vh - var(--ifm-navbar-height));
+        overflow-y: auto;
+        padding: 8px 28px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--bg);
+        box-shadow: var(--shadow-md);
+    }
     .student-docs .mobile-documentation-nav {
         display: block;
         margin-bottom: 24px;
@@ -74,21 +102,8 @@
     }
 }
 @media (max-width: 600px) {
-    .student-docs .navbar__inner {
-        display: block;
-    }
-    .student-docs .navbar__items {
-        width: 100%;
-        justify-content: flex-start;
-    }
-    .student-docs .navbar__items--right {
-        margin-top: 8px;
-    }
     .student-docs .documentation-sections {
         grid-template-columns: 1fr;
-    }
-    .student-docs .navbar__brand {
-        flex-basis: 100%;
     }
     .student-docs .theme-doc-markdown h1 {
         font-size: 2rem;

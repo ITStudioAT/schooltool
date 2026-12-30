@@ -3,9 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Importe und Datenaktualisierung | Admin | SEPP | SchoolTool</title>
+    <title>Importe und Datenaktualisierung | Administration | SEPP | SchoolTool</title>
     <meta name="description" content="Sokrates 116, Stundenplandaten und Anrechnungen importieren und die zentralen Studierendendaten aktualisieren.">
-    <link rel="icon" href="/documentation/img/schooltool.ico">
+    <link rel="icon" type="image/png" sizes="16x16" href="/storage/images/schooltool/favicon-16.png">
+    <link rel="icon" type="image/svg+xml" href="/storage/images/schooltool/schooltool-mark.svg">
     <link rel="canonical" href="https://schooltool.at/documentation/schuelerstundenplaene/admin/importe/">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
@@ -29,16 +30,18 @@
 <body>
 <div id="__docusaurus">
     <div role="region" aria-label="Zum Hauptinhalt springen"><a class="skipToContent_fXgn" href="#documentation-content">Zum Hauptinhalt springen</a></div>
-    <nav aria-label="Main" class="theme-layout-navbar navbar navbar--fixed-top">
+    <nav aria-label="Hauptnavigation" class="theme-layout-navbar navbar navbar--fixed-top">
         <div class="navbar__inner">
             <div class="navbar__items">
+                <button aria-label="Navigationsmenü öffnen" aria-expanded="false" aria-controls="sepp-navbar-menu" class="navbar__toggle clean-btn" type="button" data-sepp-menu-toggle><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-miterlimit="10" stroke-width="2" d="M4 7h22M4 15h22M4 23h22"></path></svg></button>
                 <a class="navbar__brand" href="/documentation/"><div class="navbar__logo"><img src="/documentation/img/brand-mark.svg" alt=""></div><b class="navbar__title text--truncate">SchoolTool</b></a>
+                <a class="navbar__item navbar__link" href="/documentation/anmeldetool/">Anmeldetool</a>
                 <a class="navbar__item navbar__link" href="/documentation/restauranttool/">Restauranttool</a>
                 <a class="navbar__item navbar__link navbar__link--active" href="/documentation/schuelerstundenplaene/">SEPP</a>
             </div>
             <div class="navbar__items navbar__items--right">
                 <a class="navbar__item navbar__link" href="/documentation/releases/">Changelog</a>
-                <button class="clean-btn navbar__link" type="button" data-documentation-theme-toggle>Dunkle Ansicht</button>
+                <div class="toggle_vylO"><button class="clean-btn toggleButton_gllP" type="button" data-documentation-theme-toggle title="Dunkle Ansicht aktivieren" aria-label="Dunkle Ansicht aktivieren"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP lightToggleIcon_pyhR"><path fill="currentColor" d="M12,9c1.65,0,3,1.35,3,3s-1.35,3-3,3s-3-1.35-3-3S10.35,9,12,9 M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5s5-2.24,5-5 S14.76,7,12,7L12,7z M2,13l2,0c0.55,0,1-0.45,1-1s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S1.45,13,2,13z M20,13l2,0c0.55,0,1-0.45,1-1 s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S19.45,13,20,13z M11,2v2c0,0.55,0.45,1,1,1s1-0.45,1-1V2c0-0.55-0.45-1-1-1S11,1.45,11,2z M11,20v2c0,0.55,0.45,1,1,1s1-0.45,1-1v-2c0-0.55-0.45-1-1-1C11.45,19,11,19.45,11,20z M5.99,4.58c-0.39-0.39-1.03-0.39-1.41,0 c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0s0.39-1.03,0-1.41L5.99,4.58z M18.36,16.95 c-0.39-0.39-1.03-0.39-1.41,0c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0c0.39-0.39,0.39-1.03,0-1.41 L18.36,16.95z M19.42,5.99c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06c-0.39,0.39-0.39,1.03,0,1.41 s1.03,0.39,1.41,0L19.42,5.99z M7.05,18.36c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06 c-0.39,0.39-0.39,1.03,0,1.41s1.03,0.39,1.41,0L7.05,18.36z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP darkToggleIcon_wfgR"><path fill="currentColor" d="M9.37,5.51C9.19,6.15,9.1,6.82,9.1,7.5c0,4.08,3.32,7.4,7.4,7.4c0.68,0,1.35-0.09,1.99-0.27C17.45,17.19,14.93,19,12,19 c-3.86,0-7-3.14-7-7C5,9.07,6.81,6.55,9.37,5.51z M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9s9-4.03,9-9c0-0.46-0.04-0.92-0.1-1.36 c-0.98,1.37-2.58,2.26-4.4,2.26c-2.98,0-5.4-2.42-5.4-5.4c0-1.81,0.89-3.42,2.26-4.4C12.92,3.04,12.46,3,12,3L12,3z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP systemToggleIcon_QzmC"><path fill="currentColor" d="m12 21c4.971 0 9-4.029 9-9s-4.029-9-9-9-9 4.029-9 9 4.029 9 9 9zm4.95-13.95c1.313 1.313 2.05 3.093 2.05 4.95s-0.738 3.637-2.05 4.95c-1.313 1.313-3.093 2.05-4.95 2.05v-14c1.857 0 3.637 0.737 4.95 2.05z"></path></svg></button></div>
             </div>
         </div>
     </nav>
@@ -47,16 +50,16 @@
             <div class="docRoot_UBD9">
                 <aside class="theme-doc-sidebar-container docSidebarContainer_YfHR">
                     <div class="sidebarViewport_aRkj"><div class="sidebar_njMd">
-                        <nav aria-label="Docs sidebar" class="menu thin-scrollbar menu_SIkG">
+                        <nav aria-label="SEPP-Kapitel" class="menu thin-scrollbar menu_SIkG">
                             <ul class="theme-doc-sidebar-menu menu__list">
 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item sidebar-section-title"><a class="menu__link" href="/documentation/schuelerstundenplaene/"><span class="linkLabel_WmDU">SEPP</span></a></li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderator</span></a></div>
+    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderation</span></a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/anmeldung/"><span class="linkLabel_WmDU">Anmeldung</span></a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/kennwort-aendern/"><span class="linkLabel_WmDU">Kennwort ändern</span></a></li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan mit Studierendem</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Mit ausgewählter Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/automatischer-stundenplan/"><span class="categoryLinkLabel_W154">Automatischer Stundenplan</span></a></div>
@@ -68,14 +71,14 @@
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/"><span class="categoryLinkLabel_W154">Manueller Stundenplan</span></a></div>
                     <ul class="menu__list">
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Speichern für Studierende</span></a></li>
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">PDF</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Stundenplan bereitstellen</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">Stundenplan als PDF</span></a></li>
                     </ul>
                 </li>
             </ul>
         </li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan ohne Studierenden</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Ohne ausgewählte Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/auswahl-der-module/"><span class="linkLabel_WmDU">Auswahl der Module</span></a></li>
             </ul>
@@ -83,7 +86,7 @@
     </ul>
 </li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/">Admin</a></div>
+    <div class="menu__list-item-collapsible"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/">Administration</a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/importe/">Importe und Datenaktualisierung</a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/tt-eintraege/">TT-Einträge und Unterrichtsangebot</a></li>
@@ -115,12 +118,12 @@
                             <nav aria-label="Dokumentationsbereiche"><ul class="menu__list">
 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item sidebar-section-title"><a class="menu__link" href="/documentation/schuelerstundenplaene/"><span class="linkLabel_WmDU">SEPP</span></a></li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderator</span></a></div>
+    <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/"><span class="categoryLinkLabel_W154">Moderation</span></a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/anmeldung/"><span class="linkLabel_WmDU">Anmeldung</span></a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/kennwort-aendern/"><span class="linkLabel_WmDU">Kennwort ändern</span></a></li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan mit Studierendem</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-mit-studierenden/"><span class="categoryLinkLabel_W154">Mit ausgewählter Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/automatischer-stundenplan/"><span class="categoryLinkLabel_W154">Automatischer Stundenplan</span></a></div>
@@ -132,14 +135,14 @@
                 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item">
                     <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/"><span class="categoryLinkLabel_W154">Manueller Stundenplan</span></a></div>
                     <ul class="menu__list">
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Speichern für Studierende</span></a></li>
-                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">PDF</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/speichern-fuer-studierende/"><span class="linkLabel_WmDU">Stundenplan bereitstellen</span></a></li>
+                        <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/manueller-stundenplan/pdf/"><span class="linkLabel_WmDU">Stundenplan als PDF</span></a></li>
                     </ul>
                 </li>
             </ul>
         </li>
         <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item">
-            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Stundenplan ohne Studierenden</span></a></div>
+            <div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/"><span class="categoryLinkLabel_W154">Ohne ausgewählte Person planen</span></a></div>
             <ul class="menu__list">
                 <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/lehrer/stundenplan-ohne-studierenden/auswahl-der-module/"><span class="linkLabel_WmDU">Auswahl der Module</span></a></li>
             </ul>
@@ -147,7 +150,7 @@
     </ul>
 </li>
 <li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item">
-    <div class="menu__list-item-collapsible"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/">Admin</a></div>
+    <div class="menu__list-item-collapsible"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/">Administration</a></div>
     <ul class="menu__list">
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link menu__link--active" aria-current="page" href="/documentation/schuelerstundenplaene/admin/importe/">Importe und Datenaktualisierung</a></li>
         <li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" href="/documentation/schuelerstundenplaene/admin/tt-eintraege/">TT-Einträge und Unterrichtsangebot</a></li>
@@ -172,41 +175,71 @@
                         </details>
                         <div class="row"><div class="col docItemCol_VOVn"><div class="docItemContainer_Djhp">
                             <article>
-                                <nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Breadcrumbs">
+                                <nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Brotkrumennavigation">
                                     <ul class="breadcrumbs">
                                         <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/">Startseite</a></li>
                                         <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/schuelerstundenplaene/">SEPP</a></li>
-                                        <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/schuelerstundenplaene/admin/">Admin</a></li>
+                                        <li class="breadcrumbs__item"><a class="breadcrumbs__link" href="/documentation/schuelerstundenplaene/admin/">Administration</a></li>
                                         <li class="breadcrumbs__item breadcrumbs__item--active"><span class="breadcrumbs__link" aria-current="page">Importe und Datenaktualisierung</span></li>
                                     </ul>
                                 </nav>
                                 <div class="theme-doc-markdown markdown">
                                     <header><h1>Importe und Datenaktualisierung</h1></header>
-<p>Unter <strong>Importe</strong> finden Sie <strong>Stundenplan</strong>, <strong>Anrechnungen</strong>, <strong>Sokrates 116</strong> und <strong>Datenaktualisierung</strong>. Diese Funktionen stehen Stundenplan-Admins zusätzlich zur Moderation zur Verfügung.</p>
+<p>Unter <strong>Importe</strong> finden Sie <strong>Stundenplan</strong>, <strong>Anrechnungen</strong>, <strong>Sokrates 116</strong> und <strong>Datenaktualisierung</strong>. Diese Bereiche stehen Stundenplan-Admins zur Verfügung, nicht der Moderation. Alle Funktionen beziehen sich auf das gewählte persönliche Schuljahr, das oben in der jeweiligen Ansicht angezeigt wird.</p>
 <h2 id="sokrates">Sokrates 116: Studierendendaten</h2>
-<ol><li>Öffnen Sie <strong>Importe → Sokrates 116</strong>.</li><li>Verwenden Sie die unveränderte Sokrates-Abfrage 116 als <strong>.xlsx</strong>-Datei. Benennen Sie die Spalten nicht um.</li><li>Laden Sie die Datei hoch und beachten Sie die Rückmeldungen zu fehlenden Pflichtangaben oder ungültigen Daten.</li><li>Kontrollieren Sie nach Abschluss den Importverlauf und die verfügbaren Studierenden. Für die Tests müssen auch die Schulstufen passend hinterlegt sein.</li></ol>
+<ol>
+<li>Öffnen Sie <strong>Importe → Sokrates 116</strong> und prüfen Sie das persönliche Schuljahr.</li>
+<li>Exportieren Sie in Sokrates Bund die unveränderte Abfrage <strong>116</strong> als <strong>.xlsx</strong>-Datei: <strong>Auswertungen</strong> → <strong>Dynamische Suche</strong> (Name der Abfrage: 116) → <strong>Alle auswählen</strong> → <strong>Ausführen</strong> → <strong>Exportieren (XLSX)</strong>. Benennen Sie Spalten nicht um; alte <strong>.xls</strong>-Dateien werden abgelehnt.</li>
+<li>Ziehen Sie die Datei in das Uploadfeld oder klicken Sie darauf. Vor jeder Änderung werden Pflichtspalten und mindestens ein vollständiger Studierendendatensatz geprüft. Besteht die Prüfung nicht, erscheint <strong>Semantische Prüfung fehlgeschlagen</strong> und der bestehende Datenbestand bleibt unverändert.</li>
+<li>Warten Sie auf die Abschlussmeldung. Prüfen Sie unter <strong>Details anzeigen</strong> die Änderungen und Hinweise zu fehlerhaften Zeilen. Für die Tests braucht jede Person eine passende Schulstufe.</li>
+</ol>
+<p><strong>Import zurücksetzen</strong> nimmt Änderungen wieder zurück. Wählen Sie dazu in der Liste einen Lauf mit dem Chip <strong>zurücksetzbar</strong> per Klick als Ziel aus und klicken Sie auf <strong>Import zurücksetzen</strong>. Zurückgesetzt werden der gewählte Lauf <strong>und alle neueren, noch nicht zurückgesetzten Läufe</strong>. Der Dialog <strong>Importe zurücksetzen</strong> listet diese Läufe auf. Bestätigen Sie mit <strong>Zurücksetzen</strong> und danach im Sicherheitsdialog mit Ihrem aktuellen Kennwort, 2FA-Code oder Passkey über <strong>Bestätigen</strong>.</p>
+<p>Das Zurücksetzen ist begrenzt und kann abgelehnt werden, etwa wenn noch ein Import läuft oder betroffene Daten inzwischen geändert wurden. Beachten Sie den angezeigten Hinweis.</p>
 <h2 id="stundenplan">Stundenplan: Unterrichtsangebote und Termine</h2>
-<ol><li>Öffnen Sie <strong>Importe → Stundenplan</strong> und laden Sie die Stundenplan-Textdatei hoch.</li><li>Prüfen Sie in der Vorschau die TT-Einträge, den Zeitraum und Hinweise zu unplausiblen Datumsangaben.</li><li>Bei einer falschen Datei wählen Sie <strong>Datei löschen</strong> und laden die richtige Datei hoch.</li><li>Mit <strong>Jetzt importieren</strong> übernehmen Sie die geprüften Daten in den aktiven Stundenplanbestand. Warten Sie auf die Abschlussmeldung.</li><li>Kontrollieren Sie die übernommenen Unterrichte und ihre Aktivierung unter <strong>Einzeltermine</strong>.</li></ol>
-<aside class="alert alert--info"><strong>Vorschau und Übernahme</strong><p>Das Hochladen allein ändert den aktiven Unterrichtsbestand noch nicht. Erst „Jetzt importieren“ übernimmt die Daten. „Datei löschen“ verwirft die hochgeladene Vorschau.</p></aside>
+<p>Verwenden Sie die im Upload vorgegebene <strong>TXT-Datei</strong> aus Untis. Fehlt im persönlichen Schuljahr der Beginn des 2. Semesters, ist der Upload gesperrt. Lassen Sie das Datum zuerst im Schuljahr ergänzen.</p>
+<ol>
+<li>Öffnen Sie <strong>Importe → Stundenplan</strong> und prüfen Sie den aktuellen Bestand.</li>
+<li>Klicken Sie in der Karte <strong>Benötigte Importdatei</strong> auf <strong>Import</strong> und laden Sie die TXT-Datei hoch.</li>
+<li>Prüfen Sie unter <strong>1. Datei geprüft</strong> die erkannten und nicht übernehmbaren Einträge sowie den Terminzeitraum. Termine außerhalb des Schuljahrs verhindern die Übernahme.</li>
+<li>Wählen Sie unter <strong>2. Übernahme wählen</strong> die Art der Übernahme:</li>
+</ol>
+<ul>
+<li><strong>Daten ergänzen:</strong> fügt Einträge hinzu oder aktualisiert sie. Bestehende Termine bleiben erhalten.</li>
+<li><strong>Plan ersetzen:</strong> ersetzt einen vollständigen Plan in einem bestimmten Zeitraum. Wählen Sie zusätzlich unter <strong>Welchen Zeitraum ersetzt die vollständige Datei?</strong> <strong>1. Semester</strong>, <strong>2. Semester</strong> oder <strong>Ganzes Schuljahr</strong>. Enthält die Datei Termine außerhalb dieses Zeitraums, bleibt die Übernahme gesperrt.</li>
+</ul>
+<ol>
+<li value="5">Prüfen Sie unter <strong>3. Änderungen prüfen</strong>, welche Einträge neu sind, geändert werden oder wegfallen.</li>
+<li>Bestätigen Sie mit <strong>Daten ergänzen – Änderungen übernehmen</strong> oder <strong>Plan ersetzen – Änderungen übernehmen</strong>. Der Import wird in die Warteschlange gestellt und Sie kehren zur Übersicht zurück.</li>
+<li>Warten Sie im <strong>Importverlauf</strong> auf <strong>Abgeschlossen</strong> und prüfen Sie übersprungene Einträge. Prüfen Sie nach einem Ersatz auch bereits gespeicherte Stundenpläne.</li>
+</ol>
+<aside class="alert alert--info"><strong>Vorschau, Datei löschen und Einzeltermine</strong><p>Pro Schuljahr kann nur eine Vorschau gleichzeitig offen sein. <strong>Datei löschen</strong> verwirft die offene Vorschau samt Quelldatei und lässt den aktiven Stundenplan unverändert. Abgeschlossene Läufe werden stattdessen im Importverlauf über <strong>Löschen</strong> entfernt.</p><p>Das aufklappbare Panel <strong>Einzeltermine</strong> auf der Stundenplan-Übersicht listet Serien mit höchstens zwei Terminen. Über die Checkbox <strong>Aktiv</strong> in der Kopfzeile, je Kurs oder einzeln schalten Sie Termine für den aktiven Stundenplan ein oder aus. Änderungen werden kurz danach automatisch im Hintergrund gespeichert; einen Speicher-Button gibt es hier nicht.</p></aside>
 <h2 id="anrechnungen">Anrechnungen</h2>
-<ol><li>Öffnen Sie <strong>Importe → Anrechnungen</strong>.</li><li>Laden Sie die dafür vorgesehene CSV-Datei mit Fach, Personen- beziehungsweise Lehrkraftkennung und Anrechnungswert hoch.</li><li>Prüfen Sie die Rückmeldungen und den Importverlauf. Kontrollieren Sie anschließend die Anrechnungen bei einer betroffenen Person.</li></ol>
-<p>Auch hier können Sie Quelldateien herunterladen und Importe löschen. Achten Sie darauf, dass die Personen- und Fachkennungen zu den übrigen Daten passen.</p>
+<ol>
+<li>Öffnen Sie <strong>Importe → Anrechnungen</strong> und klicken Sie bei <strong>Benötigte Importdatei</strong> auf <strong>Import</strong>. Verwenden Sie eine <strong>CSV-Datei</strong> aus Sokrates Bund.</li>
+<li>Die CSV muss ein Fach (etwa Gegenstand oder Fach), eine Studierenden- oder Lehrkraftkennung (etwa Schülerinnenkennzahl oder Lehrkürzel) und einen Anrechnungswert (etwa Note) enthalten.</li>
+<li>Laden Sie die Datei hoch; im Uploadfeld sind auch mehrere CSV-Dateien gleichzeitig möglich. Fehlen erwartete Spalten, sind keine gültigen Daten enthalten oder fehlt in relevanten Zeilen Fach oder Kennung, bricht die Prüfung mit <strong>Import nicht möglich</strong> ab. Bestehende Daten bleiben unverändert.</li>
+<li>Prüfen Sie nach Abschluss im <strong>Importverlauf</strong>, welche Zeilen importiert oder übersprungen wurden.</li>
+</ol>
+<p>Im Importverlauf lädt <strong>Excel</strong> die Anrechnungen als Excel-Datei (.xlsx) herunter, <strong>Original (ZIP)</strong> lädt die ursprüngliche CSV-Datei in einem ZIP-Archiv. Ist die Quelldatei nicht mehr verfügbar, sind beide Schaltflächen deaktiviert. Laufende Importe können nicht gelöscht werden.</p>
 <h2 id="loeschen">Was bewirkt das Löschen eines Imports?</h2>
 <p>Das Löschen im Importverlauf hat je nach Datenart unterschiedliche Folgen:</p>
 <ul>
-<li><strong>Stundenplan:</strong> Die zugehörigen Stundenplaneinträge werden entfernt. Der aktive Plan wird aus den verbleibenden Importläufen neu aufgebaut.</li>
-<li><strong>Anrechnungen:</strong> Die zugehörigen Anrechnungszeilen und die CSV-Datei werden entfernt.</li>
-<li><strong>Sokrates 116:</strong> Gelöscht werden das Importprotokoll und die Daten zum Zurücksetzen. Die bereits übernommenen Studierendendaten bleiben bestehen. Ein gelöschter Import kann anschließend nicht mehr zurückgesetzt werden.</li>
+<li><strong>Stundenplan:</strong> Die dem Lauf zugeordneten Einträge werden entfernt und der aktive Plan aus den verbleibenden Importläufen neu aufgebaut (Status <strong>Löschen läuft</strong>). Vor dem Löschen prüft das System alle verbleibenden Quelldateien: Ist eine Datei nicht wiederherstellbar, wird nichts gelöscht.</li>
+<li><strong>Anrechnungen:</strong> Die Anrechnungszeilen und die gespeicherte CSV-Datei werden entfernt (Dialog <strong>Anrechnungs-Import löschen</strong>). Danach kann die Datei erneut importiert werden.</li>
+<li><strong>Sokrates 116:</strong> Das Importprotokoll und die Möglichkeit, diesen Lauf zurückzusetzen, werden gelöscht. Die übernommenen Studierendendaten bleiben bestehen. Bestätigen Sie den Vorgang im Sicherheitsdialog.</li>
 </ul>
-<p>Kontrollieren Sie deshalb den ausgewählten Import und den Bestätigungsdialog. „Löschen“ und „Import zurücksetzen“ haben bei Sokrates 116 unterschiedliche Wirkungen.</p>
 <h2 id="aktualisierung">Studienauswahl und Noten neu aufbereiten</h2>
-<p>Die <strong>Datenaktualisierung</strong> bereitet Studienauswahl und Noten für alle aktiven Personen aus Sokrates 116 in Ihrer Schule und Ihrem persönlichen Schuljahr neu auf.</p>
-<ol><li>Öffnen Sie <strong>Importe → Datenaktualisierung</strong>.</li><li>Klicken Sie auf <strong>Datenaktualisierung starten</strong>.</li><li>Verfolgen Sie den Fortschritt. Pro Schule und Schuljahr kann nur ein solcher Lauf gleichzeitig aktiv sein.</li><li>Prüfen Sie nach Abschluss die Ergebniszahlen und gegebenenfalls gemeldete Fehler. Kontrollieren Sie danach betroffene Studierendendaten oder führen Sie die Tests aus.</li></ol>
-<p>Diese Aktualisierung betrifft den gemeinsamen Datenstand. Die Auswahl einer einzelnen Person in der Stundenplanung begrenzt den Lauf nicht auf diese Person.</p>
+<p>Die <strong>Datenaktualisierung</strong> aktualisiert für das gewählte persönliche Schuljahr die Studienauswahl und die Noten aller aktiven Studierenden aus Sokrates 116 in Ihrer Schule. Sie ist auch nötig, wenn die Tests die Aufbereitung bisheriger Kursresultate anmahnen.</p>
+<ol>
+<li>Öffnen Sie <strong>Importe → Datenaktualisierung</strong>.</li>
+<li>Klicken Sie auf <strong>Datenaktualisierung starten</strong>.</li>
+<li>Verfolgen Sie den Fortschritt (Status „Datenaktualisierung wird vorbereitet“ oder „Datenaktualisierung läuft“). Pro Schule und Schuljahr läuft nur ein solcher Vorgang gleichzeitig; die Schaltfläche ist währenddessen deaktiviert.</li>
+<li>Prüfen Sie nach <strong>Datenaktualisierung abgeschlossen</strong> die Zahlen zu verarbeiteten Studierenden, aktualisierter Studienauswahl und aktualisierten Noten. Bei <strong>Datenaktualisierung fehlgeschlagen</strong> beheben Sie den gemeldeten Fehler und starten den Lauf erneut.</li>
+</ol>
                                 </div>
                             </article>
 <nav class="docusaurus-mt-lg pagination-nav" aria-label="Dokumentation Seiten">
-<a class="pagination-nav__link pagination-nav__link--prev" href="/documentation/schuelerstundenplaene/admin/"><div class="pagination-nav__sublabel">Zurück</div><div class="pagination-nav__label">Admin</div></a>
+<a class="pagination-nav__link pagination-nav__link--prev" href="/documentation/schuelerstundenplaene/admin/"><div class="pagination-nav__sublabel">Zurück</div><div class="pagination-nav__label">Administration</div></a>
 <a class="pagination-nav__link pagination-nav__link--next" href="/documentation/schuelerstundenplaene/admin/tt-eintraege/"><div class="pagination-nav__sublabel">Weiter</div><div class="pagination-nav__label">TT-Einträge und Unterrichtsangebot</div></a>
 </nav>
                         </div></div></div>

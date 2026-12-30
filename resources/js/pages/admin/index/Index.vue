@@ -319,8 +319,9 @@
                                 </div>
                                 <span
                                     class="admin-dashboard-page__licence-status"
-                                    :class="{ 'admin-dashboard-page__licence-status--expired': !entry.is_active }">
-                                    <template v-if="entry.is_active && entry.valid_until">
+                                    :class="{ 'admin-dashboard-page__licence-status--expired': !entry.is_active && !entry.is_pending }">
+                                    <template v-if="entry.is_pending">ab {{ formatDateDisplay(entry.valid_from) }}</template>
+                                    <template v-else-if="entry.is_active && entry.valid_until">
                                         bis {{ formatDateDisplay(entry.valid_until) }}
                                     </template>
                                     <template v-else-if="entry.is_active">unbegrenzt</template>
@@ -591,7 +592,7 @@ export default {
             return [name, String(user?.email || '').trim()].filter(Boolean).join(' · ')
         },
         ...mapWritableState(useAdminStore, ['config', 'health']),
-        ...mapWritableState(useSchoolStore, ['school_licences', 'school_admins']),
+        ...mapWritableState(useSchoolStore, ['school_licences', 'personal_licences', 'school_admins']),
         dashboardStatus() {
             const includesConnections = this.config?.is_auth && this.config?.user?.roles?.includes('super_admin')
             if (!this.health_loaded || this.health_loading || (includesConnections && this.connections_status.loading)) {
@@ -709,7 +710,7 @@ export default {
         },
         expiredLicenceCount() {
             const expiredSchoolLicences = this.schoolLicencesWithSchoolLicence.filter((licence) => !this.isLicenceActive(licence)).length
-            const expiredPersonalLicences = this.myLicenceEntries.filter((entry) => !this.isMyLicenceEntryActive(entry)).length
+            const expiredPersonalLicences = this.myLicenceEntries.filter((entry) => !entry.is_pending && !this.isMyLicenceEntryActive(entry)).length
 
             return expiredSchoolLicences + expiredPersonalLicences
         },
@@ -717,7 +718,16 @@ export default {
             return (this.school_licences || []).filter((licence) => licence.school_licence_enabled)
         },
         myLicenceEntries() {
-            const entries = []
+            const today = this.localDateKey()
+            const entries = (this.personal_licences || []).map((licence) => ({
+                key: `direct-${licence.id}`,
+                licence_name: licence.name,
+                type_label: 'Userlizenz',
+                is_active: licence.valid_from <= today && licence.valid_until >= today,
+                is_pending: licence.valid_from > today,
+                valid_from: licence.valid_from,
+                valid_until: licence.valid_until,
+            }))
             for (const licence of this.school_licences || []) {
                 if (licence.my_admin_licence) {
                     entries.push({

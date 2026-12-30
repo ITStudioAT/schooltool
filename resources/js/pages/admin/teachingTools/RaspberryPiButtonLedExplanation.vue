@@ -4,17 +4,18 @@
         :class="{ 'button-led-explanation--embedded': embedded }"
         :aria-labelledby="embedded ? undefined : 'raspberry-pi-button-led-title'"
     >
-        <div class="button-led-topbar">
+        <div v-if="!toggleLesson || !embedded" class="button-led-topbar">
             <header v-if="!embedded" class="button-led-header">
-                <h1 id="raspberry-pi-button-led-title">Button &amp; LED</h1>
+                <h1 id="raspberry-pi-button-led-title">Button &amp; LED - Teil {{ toggleLesson ? 2 : 1 }}</h1>
             </header>
             <a
+                v-if="!toggleLesson"
                 class="button-led-pdf-download"
                 :href="buttonLedPdf"
                 download="button-led.pdf"
                 target="_blank"
                 rel="noopener"
-            >Button &amp; LED als PDF</a>
+            >Button &amp; LED - Teil 1 als PDF</a>
         </div>
 
         <nav class="button-led-page-nav" aria-label="Projektseiten">
@@ -32,11 +33,25 @@
             <div class="button-led-goal-layout">
                 <div class="button-led-goal-copy">
                     <h2 id="button-led-goal-title" ref="sectionHeading" tabindex="-1">Ziel</h2>
-                    <p class="button-led-lead">Die eingebaute LED leuchtet, solange du den Taster gedrückt hältst.</p>
-                    <p class="button-led-description">
-                        Du steuerst die LED auf dem Pico 2 mit einem Drucktaster. Sobald du ihn loslässt, geht die LED aus.
-                        Das ist ein Momenttaster: Er rastet nicht ein.
-                    </p>
+                    <template v-if="toggleLesson">
+                        <p class="button-led-lead">Einmal drücken: Licht an. Noch einmal drücken: Licht aus.</p>
+                        <p class="button-led-description">
+                            Mit einem Raspberry Pi Pico 2, einem Drucktaster und einer LED baust du eine Mini-Tischlampe.
+                            In Teil 1 funktioniert der Taster wie eine Türklingel: Er wirkt nur, solange du ihn
+                            gedrückt hältst. Hier leuchtet die LED auch nach dem Loslassen weiter.
+                        </p>
+                        <p class="button-led-description">
+                            Der Taster rastet nicht ein. Stattdessen merkt sich das Programm, ob die LED gerade an
+                            oder aus ist, und wechselt bei jedem neuen Tastendruck in den anderen Zustand.
+                        </p>
+                    </template>
+                    <template v-else>
+                        <p class="button-led-lead">Die eingebaute LED leuchtet, solange du den Taster gedrückt hältst.</p>
+                        <p class="button-led-description">
+                            Du steuerst die LED auf dem Pico 2 mit einem Drucktaster. Sobald du ihn loslässt, geht die LED aus.
+                            Das ist ein Momenttaster: Er rastet nicht ein.
+                        </p>
+                    </template>
                 </div>
 
                 <div class="button-led-states" role="list" aria-label="LED-Zustände">
@@ -53,7 +68,7 @@
                             <circle cx="24" cy="17" r="4" fill="#c2ffb3" />
                             <path d="M16 17h-3m22 0h-3" stroke="#c2ffb3" stroke-width="2" stroke-linecap="round" />
                         </svg>
-                        <strong>Gedrückt</strong>
+                        <strong>{{ toggleLesson ? 'Erster Druck' : 'Gedrückt' }}</strong>
                         <span class="button-led-state-tag button-led-state-tag--on">LED an</span>
                     </div>
 
@@ -69,11 +84,147 @@
                             <rect x="20" y="25" width="9" height="9" rx="2" fill="#193247" stroke="#b8d3dd" />
                             <circle cx="24" cy="17" r="4" fill="#193247" stroke="#b8d3dd" />
                         </svg>
-                        <strong>Losgelassen</strong>
+                        <strong>{{ toggleLesson ? 'Zweiter Druck' : 'Losgelassen' }}</strong>
                         <span class="button-led-state-tag button-led-state-tag--off">LED aus</span>
                     </div>
                 </div>
             </div>
+        </section>
+
+        <section v-else-if="currentPage.slug === 'debounce'" class="button-led-section" aria-labelledby="button-led-debounce-title">
+            <h2 id="button-led-debounce-title" ref="sectionHeading" tabindex="-1">Debounce beim Drucktaster</h2>
+            <p class="button-led-lead">Ein Tastendruck soll nur einmal zählen.</p>
+            <div class="button-led-debounce-copy">
+                <div>
+                    <h3>Warum prellt der Taster?</h3>
+                    <p>
+                        Beim Drücken und Loslassen kann der Kontakt kurz mehrmals öffnen und schließen.
+                        Das nennt man <strong>Bounce</strong> (Prellen). Ohne Entprellung könnte der Pico 2
+                        einen einzigen Druck mehrfach zählen und die LED sofort wieder ausschalten.
+                    </p>
+                </div>
+                <div>
+                    <h3>So bestätigt das Programm einen Tastendruck</h3>
+                    <ol class="button-led-steps">
+                        <li><strong>GP13 lesen:</strong> LOW (0) ist das erste Signal für einen Tastendruck.</li>
+                        <li><strong>20 ms warten:</strong> Der Kontakt bekommt Zeit, zur Ruhe zu kommen.</li>
+                        <li><strong>Erneut lesen:</strong> Noch LOW (0)? Die LED schaltet um. Wieder HIGH (1)? Das Programm ignoriert das erste Signal.</li>
+                    </ol>
+                </div>
+                <div>
+                    <h3>Was passiert beim Halten und Loslassen?</h3>
+                    <p>
+                        Solange GP13 LOW bleibt, wartet das Programm. Beim Loslassen liest es wieder HIGH
+                        und ist bereit für den nächsten Druck. Die LED behält dabei ihren Zustand.
+                        Das Loslassen wird nicht separat entprellt.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <section v-else-if="currentPage.slug === 'toggle-aufbau'" class="button-led-section" aria-labelledby="button-led-toggle-wiring-title">
+            <h2 id="button-led-toggle-wiring-title" ref="sectionHeading" tabindex="-1">Aufbau</h2>
+            <div class="button-led-safety" role="note">
+                <strong>Zieh vor dem Umbau das USB-Kabel ab.</strong> Steck es erst nach der Kontrolle wieder ein.
+            </div>
+            <div class="button-led-build">
+                <div class="button-led-build-step">
+                    <div class="button-led-build-copy">
+                        <h3>1 · Taster so lassen</h3>
+                        <p>
+                            Lass den Taster, seine drei Kabel und die beiden 10-kΩ-Widerstände wie in Teil 1 gesteckt.
+                            Das Kabel zum Taster bleibt am <strong>GP13</strong> (Pin 17).
+                        </p>
+                        <p>Wenn die rote LED aus der Erweiterung schon steckt, vergleiche sie einfach mit Schritt 2.</p>
+                    </div>
+                    <ButtonLedWiringGuide mode="button-detail" />
+                </div>
+                <div class="button-led-build-step">
+                    <div class="button-led-build-copy">
+                        <h3>2 · Rote LED anschließen</h3>
+                        <p>Für Teil 2 brauchst du die rote LED auf dem Steckbrett, nicht die eingebaute LED am Pico.</p>
+                        <p>Für die gezeigten Steckplätze muss dein Steckbrett bis Spalte 41 reichen.</p>
+                        <ul>
+                            <li><strong>Kabel von GP15 (Pin 20):</strong> I20 → E35</li>
+                            <li><strong>330-Ω-Widerstand:</strong> A35 → A40</li>
+                            <li><strong>Rote LED:</strong> langes Bein (+) in D40, kurzes Bein (−) in D41</li>
+                            <li><strong>Kabel zur Masse (GND):</strong> E41 → H34</li>
+                        </ul>
+                    </div>
+                    <ButtonLedWiringGuide mode="led-detail" />
+                </div>
+                <p>
+                    <strong>3 · Vor dem Einstecken prüfen:</strong> Sitzen das lange und das kurze LED-Bein in den
+                    richtigen Spalten? Sind die GND-Kabel vom Taster und von der LED gesteckt?
+                </p>
+            </div>
+            <details class="button-led-pinout">
+                <summary>Gesamtes Steckbild und LED-Steckschritte ansehen</summary>
+                <div class="button-led-pinout-body">
+                    <ButtonLedWiringGuide mode="extension" />
+                </div>
+            </details>
+        </section>
+
+        <section v-else-if="currentPage.slug === 'toggle-programmierung'" class="button-led-section" aria-labelledby="button-led-toggle-programming-title">
+            <h2 id="button-led-toggle-programming-title" ref="sectionHeading" tabindex="-1">Programmierung</h2>
+            <p>Schließe den Pico 2 mit einem USB-Datenkabel an. Wähle in Thonny den MicroPython-Interpreter für den Raspberry Pi Pico, kopiere das Programm in den Editor und starte es mit F5.</p>
+            <figure class="button-led-code-card" aria-labelledby="button-led-toggle-code-title">
+                <figcaption id="button-led-toggle-code-title">MicroPython-Programm · für Thonny</figcaption>
+                <div class="button-led-code-layout">
+                    <ol class="button-led-line-numbers" aria-hidden="true">
+                        <li v-for="line in toggleProgramLineCount" :key="line">{{ line }}</li>
+                    </ol>
+                    <pre class="button-led-code"><code>{{ toggleProgram }}</code></pre>
+                </div>
+            </figure>
+            <section class="button-led-imports" aria-labelledby="button-led-imports-title">
+                <header class="button-led-imports-header">
+                    <h3 id="button-led-imports-title">Zwei Zeilen, zwei Arten zu importieren</h3>
+                    <p>Die Importform bestimmt, ob der Modulname im weiteren Code nötig ist.</p>
+                </header>
+                <div class="button-led-imports-row">
+                    <h4 class="button-led-imports-line">
+                        <span>Zeile 1</span>
+                        <code>from machine import Pin</code>
+                    </h4>
+                    <div class="button-led-imports-explanation">
+                        <p><strong>Eine Klasse importieren</strong></p>
+                        <p>Die Klasse <code>Pin</code> aus <code>machine</code> ist direkt verfügbar.</p>
+                        <p><strong>Beispiel:</strong> <code>Pin(15, Pin.OUT)</code> richtet GP15 als LED-Ausgang ein.</p>
+                    </div>
+                </div>
+                <div class="button-led-imports-row">
+                    <h4 class="button-led-imports-line">
+                        <span>Zeile 2</span>
+                        <code>import time</code>
+                    </h4>
+                    <div class="button-led-imports-explanation">
+                        <p><strong>Ein Modul importieren</strong></p>
+                        <p>Die Funktionen des Moduls <code>time</code> werden über den Modulnamen aufgerufen.</p>
+                        <p><strong>Beispiel:</strong> <code>time.sleep_ms(20)</code> pausiert das Programm für 20 Millisekunden.</p>
+                    </div>
+                </div>
+                <p class="button-led-imports-summary">
+                    <strong>Kurz gesagt:</strong> Bei <code>from machine import Pin</code> reicht <code>Pin(...)</code>.
+                    Bei <code>import machine</code> steht der Modulname davor: <code>machine.Pin(...)</code>.
+                </p>
+            </section>
+        </section>
+
+        <section v-else-if="currentPage.slug === 'toggle-test'" class="button-led-section" aria-labelledby="button-led-toggle-test-title">
+            <h2 id="button-led-toggle-test-title" ref="sectionHeading" tabindex="-1">Test</h2>
+            <ol class="button-led-steps">
+                <li><strong>Programm starten:</strong> Die rote LED ist aus.</li>
+                <li><strong>Einmal drücken und kurz halten:</strong> Die LED geht an und schaltet beim Halten nicht erneut um.</li>
+                <li><strong>Loslassen:</strong> Die LED bleibt an.</li>
+                <li><strong>Erneut drücken und loslassen:</strong> Die LED geht aus und bleibt aus.</li>
+                <li><strong>Mit Strg+C stoppen:</strong> Das Programm endet und schaltet die LED aus.</li>
+            </ol>
+            <p>
+                Schaltet die LED gar nicht, prüfe bei abgezogenem USB-Kabel zuerst GP15, den Vorwiderstand und die
+                LED-Polung. Prüfe danach, ob der Taster wirklich an GP13 angeschlossen ist und beim Drücken nach GND schaltet.
+            </p>
         </section>
 
         <section v-else-if="currentPage.number === 2" class="button-led-section" aria-labelledby="button-led-contacts-title">
@@ -331,6 +482,10 @@
                     </ol>
                 </section>
             </template>
+
+            <div v-else-if="currentPage.slug === 'erweiterung-test'" class="button-led-extension-block">
+                <ButtonLedWiringGuide mode="extension-test" />
+            </div>
         </section>
 
         <div class="button-led-page-actions">
@@ -342,7 +497,7 @@
             >Zurück</button>
             <p class="button-led-page-status" aria-live="polite">
                 Seite {{ currentPage.number }} von {{ menuPages.length }}
-                <template v-if="currentPage.number === 2">· Teil {{ buttonPages.indexOf(currentPage) + 1 }} von {{ buttonPages.length }}</template>
+                <template v-if="!toggleLesson && currentPage.number === 2">· Teil {{ buttonPages.indexOf(currentPage) + 1 }} von {{ buttonPages.length }}</template>
                 <template v-else-if="currentPage.number === 6">· Teil {{ extensionPages.indexOf(currentPage) + 1 }} von {{ extensionPages.length }}</template>
             </p>
             <button
@@ -364,6 +519,7 @@ import PushButtonContacts from './PushButtonContacts.vue'
 import buttonLedPdf from './button-led.pdf?url'
 
 const props = defineProps({
+    toggleLesson: Boolean,
     embedded: {
         type: Boolean,
         default: false,
@@ -443,7 +599,36 @@ finally:
     led.off()`
 const extensionProgramLineCount = extensionProgram.split('\n').length
 
-const pages = [
+const toggleProgram = `from machine import Pin
+import time
+
+led = Pin(15, Pin.OUT, value=0)  # Rote LED an GP15; startet aus.
+button = Pin(13, Pin.IN)       # Taster an GP13: 0 = gedrückt, 1 = losgelassen.
+
+def reverseGPIO():
+    # Ist die LED an (1), schalte sie aus (0) – und umgekehrt.
+    if led.value():
+        led.value(0)
+    else:
+        led.value(1)
+
+try:
+    while True:
+        if not button.value():
+            # Der Kontakt kann kurz prellen. Warte 20 ms und prüfe erneut.
+            time.sleep_ms(20)
+            if not button.value():
+                # Der Taster ist noch gedrückt: LED einmal umschalten.
+                reverseGPIO()
+                # Warte auf das Loslassen, damit Halten nicht erneut umschaltet.
+                while not button.value():
+                    time.sleep_ms(20)
+except KeyboardInterrupt:
+    # Bei Strg+C die LED ausschalten.
+    led.value(0)`
+const toggleProgramLineCount = toggleProgram.split('\n').length
+
+const momentaryPages = [
     { number: 1, slug: 'ziel', title: 'Ziel' },
     { number: 2, slug: 'taster', title: 'Taster verstehen', partTitle: 'So schaltet der Taster' },
     { number: 2, slug: 'taster-steckbrett', title: 'Steckbrett und Messwerte', partTitle: 'Steckbrett und Messwerte', subpage: true },
@@ -453,19 +638,28 @@ const pages = [
     { number: 6, slug: 'erweiterung', title: 'Erweiterung', partTitle: 'Ziel & Material' },
     { number: 6, slug: 'erweiterung-aufbau', title: 'Aufbau', partTitle: 'Aufbau', subpage: true },
     { number: 6, slug: 'erweiterung-programm', title: 'Programm & Test', partTitle: 'Programm & Test', subpage: true },
+    { number: 6, slug: 'erweiterung-test', title: 'LED testen', partTitle: 'LED testen', subpage: true },
 ]
-const menuPages = pages.filter(page => !page.subpage)
-const buttonPages = pages.filter(page => page.number === 2)
-const extensionPages = pages.filter(page => page.number === 6)
-const localPageSlug = ref(pages[0].slug)
+const togglePages = [
+    momentaryPages[0],
+    { number: 2, slug: 'debounce', title: 'Debounce' },
+    { number: 3, slug: 'toggle-aufbau', title: 'Aufbau' },
+    { number: 4, slug: 'toggle-programmierung', title: 'Programmierung' },
+    { number: 5, slug: 'toggle-test', title: 'Test' },
+]
+const pages = computed(() => props.toggleLesson ? togglePages : momentaryPages)
+const menuPages = computed(() => pages.value.filter(page => !page.subpage))
+const buttonPages = momentaryPages.filter(page => page.number === 2)
+const extensionPages = momentaryPages.filter(page => page.number === 6)
+const localPageSlug = ref('ziel')
 const sectionHeading = ref(null)
 const currentPage = computed(() => {
     const slug = props.locationQuery ? props.locationQuery.page : localPageSlug.value
-    return pages.find(page => page.slug === slug) ?? pages[0]
+    return pages.value.find(page => page.slug === slug) ?? pages.value[0]
 })
-const currentPageIndex = computed(() => pages.indexOf(currentPage.value))
+const currentPageIndex = computed(() => pages.value.indexOf(currentPage.value))
 const isFirstPage = computed(() => currentPageIndex.value === 0)
-const isLastPage = computed(() => currentPageIndex.value === pages.length - 1)
+const isLastPage = computed(() => currentPageIndex.value === pages.value.length - 1)
 
 function goToPage(slug) {
     if (!slug || slug === currentPage.value.slug) return
@@ -478,7 +672,7 @@ function goToPage(slug) {
 }
 
 function goToAdjacentPage(offset) {
-    goToPage(pages[currentPageIndex.value + offset]?.slug)
+    goToPage(pages.value[currentPageIndex.value + offset]?.slug)
 }
 
 watch(currentPage, () => {
@@ -638,6 +832,127 @@ watch(currentPage, () => {
     color: var(--muted);
     font-size: var(--body-size);
     line-height: 1.55;
+}
+.button-led-steps {
+    margin-block: 12px;
+    padding-inline-start: 1.5em;
+}
+.button-led-steps li + li {
+    margin-top: 6px;
+}
+.button-led-debounce-copy {
+    display: grid;
+    gap: 16px;
+    max-width: 62ch;
+    margin-top: 20px;
+}
+.button-led-debounce-copy > div + div {
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+}
+.button-led-debounce-copy h3 {
+    margin-bottom: 4px;
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+.button-led-debounce-copy .button-led-steps {
+    margin-block: 4px 0;
+}
+.button-led-build {
+    display: grid;
+    gap: 20px;
+    margin-block: 20px;
+}
+.button-led-build-step {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    align-items: start;
+    gap: 16px;
+}
+.button-led-build-copy {
+    max-width: 46ch;
+}
+.button-led-build-copy h3 {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+.button-led-build-copy p,
+.button-led-build-copy ul {
+    margin-top: 6px;
+}
+.button-led-build-copy ul {
+    padding-inline-start: 1.35em;
+}
+.button-led-build-step > .button-led-wiring-guide {
+    width: min(100%, 340px);
+}
+.button-led-imports {
+    container: button-led-imports / inline-size;
+    --imports-padding: clamp(14px, 3vw, 24px);
+    margin-top: 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+}
+.button-led-imports-header,
+.button-led-imports-row,
+.button-led-imports-summary {
+    padding: 16px var(--imports-padding);
+}
+.button-led-imports-header {
+    background: #f5f8fa;
+    border-bottom: 1px solid var(--line);
+}
+.button-led-imports h3 {
+    font-size: clamp(1.2rem, 2vw, 1.5rem);
+    font-weight: 750;
+    line-height: 1.2;
+    text-wrap: balance;
+}
+.button-led-imports-header p {
+    margin-top: 6px;
+    color: var(--muted);
+}
+.button-led-imports code {
+    overflow-wrap: anywhere;
+}
+.button-led-imports-row {
+    display: grid;
+    align-items: start;
+    gap: 10px 24px;
+}
+.button-led-imports-row + .button-led-imports-row {
+    border-top: 1px solid var(--line);
+}
+.button-led-imports-line {
+    display: grid;
+    justify-items: start;
+    gap: 5px;
+    font-size: .95rem;
+    font-weight: 650;
+}
+.button-led-imports-line span {
+    color: var(--muted);
+    font-size: .85rem;
+    font-variant-numeric: tabular-nums;
+}
+.button-led-imports-line code {
+    padding: 4px 8px;
+    border-radius: 5px;
+    background: #eaf0f4;
+}
+.button-led-imports-explanation p + p {
+    margin-top: 3px;
+    color: var(--muted);
+}
+.button-led-imports-summary {
+    border-top: 1px solid var(--line);
+    background: var(--active);
+}
+@container button-led-imports (min-width: 650px) {
+    .button-led-imports-row {
+        grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr);
+    }
 }
 .button-led-states {
     display: grid;

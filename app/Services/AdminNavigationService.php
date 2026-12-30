@@ -182,6 +182,20 @@ class AdminNavigationService
             $menu[] = ['title' => 'Einstellungen', 'icon' => 'mdi-cog', 'to' => '/admin/settings', 'active_paths' => ['/admin/settings'], 'is_active' => true];
         }
 
+        if ($isSuperAdmin) {
+            $menu[] = [
+                'title' => 'Lizenzen',
+                'icon' => 'mdi-card-account-details-outline',
+                'to' => '/admin/lizenzverwaltung',
+                'active_paths' => ['/admin/lizenzverwaltung', '/admin/userlizenzen'],
+                'is_active' => true,
+            ];
+        }
+
+        if (app(FeatureRolloutService::class)->canManage($user)) {
+            $menu[] = ['title' => 'Funktionsfreigaben', 'icon' => 'mdi-toggle-switch-outline', 'to' => '/admin/funktionsfreigaben', 'active_paths' => ['/admin/funktionsfreigaben'], 'is_active' => true];
+        }
+
         // ABMELDEN
         $menu[] = ['title' => 'Abmelden', 'icon' => 'mdi-power-cycle', 'click' => 'logout', 'is_active' => true];
         $hopperDashboardMenu = $this->hopperDashboardMenu($user);
@@ -210,6 +224,8 @@ class AdminNavigationService
             'home' => false,
             'helpers' => false,
             'settings' => false,
+            'licence_management' => false,
+            'feature_rollouts' => false,
             'profile' => false,
             'users' => false,
             'user_roles' => false,
@@ -237,6 +253,8 @@ class AdminNavigationService
         $capabilities['home'] = $user->hasAdminShellAccess();
         $capabilities['helpers'] = $capabilities['home'] && isset($menuByPath['/admin/helpers']);
         $capabilities['settings'] = $user->hasAnyRole(self::SETTINGS_ROLES);
+        $capabilities['licence_management'] = $isSuperAdmin;
+        $capabilities['feature_rollouts'] = app(FeatureRolloutService::class)->canManage($user);
         $capabilities['profile'] = $capabilities['home'];
         $capabilities['users'] = $user->hasAnyRole(['admin', 'super_admin']);
         $capabilities['user_roles'] = $user->hasRole('super_admin');

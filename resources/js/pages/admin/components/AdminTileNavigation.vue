@@ -116,7 +116,7 @@ const layout = [
     {
         title: 'Verwaltung und Hilfe',
         color: 'admin-tile-panel--orange',
-        destinations: ['/admin', '/admin/settings', '/admin/groups', '/admin/speicher', '/admin/helpers', '/documentation/index.html'],
+        destinations: ['/admin', '/admin/settings', '/admin/lizenzverwaltung', '/admin/funktionsfreigaben', '/admin/groups', '/admin/speicher', '/admin/helpers', '/documentation/index.html'],
     },
 ]
 

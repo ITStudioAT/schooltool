@@ -30,6 +30,7 @@ use App\Models\User;
 use App\Services\AdminNavigationService;
 use App\Services\AdminService;
 use App\Services\PrivilegedAuthenticatorEnrollment;
+use App\Services\RegisterSynchronisationService;
 use App\Services\SchoolService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolyearService;
@@ -136,6 +137,8 @@ class AdminController extends Controller
                 : null,
             'timeout' => config('spa.timeout', 3000),
             'register_admin_allowed' => (bool) config('spa.register_admin_allowed', false),
+            'register_synchronisation_available' => $user?->hasRole('super_admin') === true
+                && ! $isImpersonating && app(RegisterSynchronisationService::class)::allowsRequest(request()),
             'payment_active' => config('schooltool.payment_active', false),
             'licence_renewal_days' => (int) config('schooltool.licence_renewal_days', 30),
             'is_auth' => $user !== null,

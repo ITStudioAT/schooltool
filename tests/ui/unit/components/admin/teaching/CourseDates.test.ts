@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import axios from 'axios'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createTestingPinia } from '@pinia/testing'
+import { createPinia, setActivePinia } from 'pinia'
 import CourseDates from '@/pages/admin/teaching/overview/components/CourseDates.vue'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
 vi.mock('axios', () => ({
     default: {
@@ -82,6 +86,65 @@ describe('CourseDates course-specific schema', () => {
             .toEqual([1, 2, 3])
     })
 
+    it('keeps a linked date outside the active semester in the chronological V4 overview list', () => {
+        const { computed } = CourseDates as any
+        const semesterDate = { id: 501, date: '2026-01-12' }
+        const linkedDate = { id: 502, date: '2026-06-15', content: 'Unterrichtsstoff' }
+        const context = {
+            v4Layout: true,
+            selected_course: { course_dates: [semesterDate, linkedDate] },
+            selected_courseDate: { id: linkedDate.id },
+            displayedCourseDates: [semesterDate],
+            highlightedCourseDate: semesterDate,
+            get workspaceSelectedDate() {
+                return computed.workspaceSelectedDate.call(this)
+            },
+            get workspaceDateOutsideSemester() {
+                return computed.workspaceDateOutsideSemester.call(this)
+            },
+            get workspaceDateOptions() {
+                return computed.workspaceDateOptions.call(this)
+            },
+            get dateDetailRows() {
+                return computed.dateDetailRows.call(this)
+            },
+        }
+
+        expect(context.workspaceDateOptions).toEqual([linkedDate, semesterDate])
+        expect(context.dateDetailRows).toEqual([semesterDate, linkedDate])
+    })
+
+    it('keeps the active V4 date selected on repeat clicks and while editing or saving', () => {
+        const { selectCourseDate } = (CourseDates as any).methods
+        const activeDate = { id: 501 }
+        const otherDate = { id: 502 }
+        const replaceRoute = vi.fn().mockResolvedValue(undefined)
+        const context = {
+            v4Layout: true,
+            selected_courseDate: activeDate,
+            isEditingContent: false,
+            isBusyDateUi: false,
+            $route: { query: { course: '23', panel: 'dates', date: '501' } },
+            $router: { replace: replaceRoute },
+        }
+
+        selectCourseDate.call(context, activeDate)
+        context.isEditingContent = true
+        selectCourseDate.call(context, otherDate)
+        context.isEditingContent = false
+        context.isBusyDateUi = true
+        selectCourseDate.call(context, otherDate)
+
+        expect(context.selected_courseDate).toBe(activeDate)
+        expect(replaceRoute).not.toHaveBeenCalled()
+
+        context.isBusyDateUi = false
+        selectCourseDate.call(context, otherDate)
+
+        expect(context.selected_courseDate).toBe(otherDate)
+        expect(replaceRoute).toHaveBeenCalledWith({ query: { course: '23', panel: 'dates', date: '502' } })
+    })
+
     it('shows the Curriculum card beside Termine with assigned and unassigned states', () => {
         const source = readFileSync(resolve('resources/js/pages/admin/teaching/overview/components/CourseDates.vue'), 'utf8')
         const curriculumCardStart = source.indexOf('data-testid="course-dates-curriculum-card"')
@@ -104,7 +167,7 @@ describe('CourseDates course-specific schema', () => {
         expect(curriculumCard).toContain('in selectedCourseCurriculumTopics')
         expect(curriculumCard).toContain('in topic.units')
         expect(source).toContain('class="course-date-curriculum-connector"')
-        expect(source).toContain('v-if="curriculaEnabled && selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked"')
+        expect(source).toContain('v-if="!v4Layout && curriculaEnabled && selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked"')
         expect(source).toContain('data-testid="connect-date-curriculum-item"')
         expect(source).toContain('<v-icon size="14" color="success" class="mr-1">mdi-link-variant</v-icon>')
         expect(source.match(/^\s+icon="mdi-link-off"$/gm)).toHaveLength(3)
@@ -510,13 +573,14 @@ describe('CourseDates course-specific schema', () => {
         expect(context.selectedCurriculumDetailLoadingId).toBeNull()
     })
 
-    it('moves the date actions into the Termine row and removes the entry area chip', () => {
+    it('keeps the date actions in the legacy Termine row and removes the entry area chip', () => {
         const source = readFileSync(resolve('resources/js/pages/admin/teaching/overview/components/CourseDates.vue'), 'utf8')
-        const termineRowPosition = source.indexOf('<v-card-title class="text-subtitle-1')
-        const countPosition = source.indexOf('{{ displayedCourseDatesCount }}')
-        const deletePosition = source.indexOf('title="Alle Termine löschen"')
-        const addPosition = source.indexOf('title="Termin hinzufügen"')
+        const termineRowPosition = source.indexOf('<v-card-title v-if="!v4Layout"')
+        const countPosition = source.indexOf('{{ displayedCourseDatesCount }}', termineRowPosition)
+        const deletePosition = source.indexOf('title="Alle Termine löschen"', termineRowPosition)
+        const addPosition = source.indexOf('title="Termin hinzufügen"', termineRowPosition)
 
+        expect(termineRowPosition).toBeGreaterThan(-1)
         expect(termineRowPosition).toBeLessThan(countPosition)
         expect(countPosition).toBeLessThan(deletePosition)
         expect(deletePosition).toBeLessThan(addPosition)
@@ -687,7 +751,7 @@ describe('CourseDates course-specific schema', () => {
 
         expect(hourChipPosition).toBeLessThan(dateActionsPosition)
         expect(dateActionsPosition).toBeLessThan(inlineContentPosition)
-        expect(source).toContain('{{ courseDateInlineContent(courseDate) }}')
+        expect(source).toContain('courseDateHasContent(courseDate) ? courseDateInlineContent(courseDate)')
         expect(source).toContain('v-if="courseDateAdoptedMaterials(courseDate).length"')
         expect(source).not.toContain('v-html="courseDateDisplayHtml(courseDate)"')
     })
@@ -1433,5 +1497,556 @@ describe('CourseDates course-specific schema', () => {
         expect(ctx.courseStore.index).toHaveBeenCalledTimes(1)
         expect(ctx.closeAdoptDialog).toHaveBeenCalledTimes(1)
         expect(ctx.adoptSaving).toBe(false)
+    })
+})
+
+describe('CourseDates Planungsplatz (V4)', () => {
+    it('shows linked units first and keeps the initial list short without limiting search results', () => {
+        const computed = (CourseDates as any).computed
+        const rows = Array.from({ length: 10 }, (_, index) => ({
+            key: `unit-${index}`,
+            currentAssignment: index === 9 ? { courseDateId: 1 } : null,
+        }))
+        const context = {
+            workspaceFilteredCurriculumUnits: rows,
+            workspaceShowAllUnits: false,
+            curriculumUnitSearch: '',
+        }
+
+        const initial = computed.workspaceVisibleCurriculumUnits.call(context)
+        const matching = computed.workspaceVisibleCurriculumUnits.call({ ...context, curriculumUnitSearch: 'Einheit' })
+        const expanded = computed.workspaceVisibleCurriculumUnits.call({ ...context, workspaceShowAllUnits: true })
+
+        expect(initial.map((row: { key: string }) => row.key)).toEqual([
+            'unit-9', 'unit-0', 'unit-1', 'unit-2', 'unit-3', 'unit-4',
+        ])
+        expect(matching).toHaveLength(10)
+        expect(expanded).toHaveLength(10)
+    })
+
+    const curriculum = {
+        id: 7,
+        title: 'Mathematik 1',
+        topics: [
+            {
+                id: 11,
+                title: 'Lineare Funktionen',
+                materials: [{ id: 99, title: 'Einführungsfolie' }],
+                units: [
+                    { id: 101, title: 'Steigung und Achsenabschnitt', materials: [{ id: 10, title: 'Übungsblatt' }] },
+                    { id: 102, title: 'Sachaufgaben mit sehr langem thematischen Titel zum Modellieren' },
+                ],
+            },
+            {
+                id: 12,
+                title: 'Statistik',
+                units: [{ id: 201, title: 'Mittelwert und Median' }],
+            },
+        ],
+    }
+    const unitOneKey = 'unit:11:101'
+    const extraVuetifyStubs = Object.fromEntries([
+        'v-card-subtitle',
+        'v-chip-group',
+        'v-date-input',
+        'v-divider',
+        'v-list-item-subtitle',
+        'v-list-item-title',
+    ].map((name) => [name, { template: '<div><slot /></div>' }]))
+
+    function buildCourse(dates: Record<string, any>[]) {
+        return {
+            id: 23,
+            title: 'Mathe 1A',
+            teaching_curriculum_id: 7,
+            teaching_curriculum: curriculum,
+            course_dates: dates,
+        }
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks()
+        setActivePinia(createPinia())
+    })
+
+    it('filters curriculum units by topic or unit title and separates current from other dates', () => {
+        const computed = (CourseDates as any).computed
+        const date = { id: 501, date: '2026-01-18' }
+        const topics = computed.selectedCourseCurriculumTopics.call({
+            selectedCourseCurriculumForContent: curriculum,
+            selected_course: {
+                course_dates: [
+                    {
+                        id: 501,
+                        date: '2026-01-18',
+                        adopted_materials: [{ title: 'Lineare Funktionen: Steigung und Achsenabschnitt' }],
+                    },
+                    {
+                        id: 502,
+                        date: '2026-06-15',
+                        adopted_materials: [
+                            { title: 'Lineare Funktionen: Steigung und Achsenabschnitt' },
+                            { title: 'Statistik: Mittelwert und Median' },
+                        ],
+                    },
+                ],
+            },
+        })
+
+        const context: Record<string, any> = {
+            selectedCourseCurriculumTopics: topics,
+            curriculumUnitSearch: '',
+            workspaceDate: date,
+        }
+
+        let rows = computed.workspaceFilteredCurriculumUnits.call(context)
+        expect(rows).toHaveLength(3)
+        expect(rows[0].currentAssignment).toEqual({ courseDateId: 501, date: '2026-01-18' })
+        expect(rows[0].otherAssignments).toEqual([{ courseDateId: 502, date: '2026-06-15' }])
+        expect(rows[1].currentAssignment).toBeNull()
+        expect(rows[1].otherAssignments).toEqual([])
+
+        context.curriculumUnitSearch = 'STATISTIK'
+        rows = computed.workspaceFilteredCurriculumUnits.call(context)
+        expect(rows.map((row: any) => row.title)).toEqual(['Mittelwert und Median'])
+        expect(rows[0].otherAssignments).toEqual([{ courseDateId: 502, date: '2026-06-15' }])
+
+        context.curriculumUnitSearch = 'sehr langem'
+        rows = computed.workspaceFilteredCurriculumUnits.call(context)
+        expect(rows.map((row: any) => row.title)).toEqual(['Sachaufgaben mit sehr langem thematischen Titel zum Modellieren'])
+
+        context.curriculumUnitSearch = 'gibt es nicht'
+        expect(computed.workspaceFilteredCurriculumUnits.call(context)).toEqual([])
+    })
+
+    it('builds overview rows with titles and excludes free/cancelled dates from unassigned filter and counts', () => {
+        const { computed } = CourseDates as any
+        const methods = (CourseDates as any).methods
+        const assignedDate = {
+            id: 501,
+            date: '2026-01-11',
+            status: [],
+            adopted_materials: [{ title: 'Lineare Funktionen: Steigung und Achsenabschnitt' }],
+        }
+        const openDate = { id: 502, date: '2026-01-18', status: [], adopted_materials: [] }
+        const freeDate = { id: 503, date: '2026-02-01', status: ['free'], free_reason: 'Semesterferien', adopted_materials: [] }
+        const cancelledDate = { id: 504, date: '2026-01-25', status: ['entfaellt'], adopted_materials: [] }
+        const context: Record<string, any> = {
+            assignmentFilter: 'all',
+            dateDetailRows: [assignedDate, openDate, freeDate, cancelledDate],
+            selectedCourseCurriculumTopics: computed.selectedCourseCurriculumTopics.call({
+                selectedCourseCurriculumForContent: curriculum,
+                selected_course: { course_dates: [assignedDate, openDate, freeDate, cancelledDate] },
+            }),
+            selected_courseDate: openDate,
+            workspaceDateOutsideSemester: null,
+            $route: { query: { date: '502' } },
+        }
+        context.assignmentOverviewRows = computed.assignmentOverviewRows.call(context)
+
+        const assignedRow = context.assignmentOverviewRows.find((row: any) => row.courseDate.id === 501)
+        const openRow = context.assignmentOverviewRows.find((row: any) => row.courseDate.id === 502)
+        expect(assignedRow.linkedUnits.map((item: any) => item.title)).toEqual(['Steigung und Achsenabschnitt'])
+        expect(assignedRow.primaryActionLabel).toBe('Einheit hinzufügen')
+        expect(openRow.primaryActionLabel).toBe('Zuordnen')
+        expect(openRow.isOpenUnassigned).toBe(true)
+        expect(openRow.isHighlighted).toBe(true)
+
+        expect(computed.assignmentFilterCounts.call(context)).toEqual({ all: 4, unassigned: 1, assigned: 1 })
+
+        context.assignmentFilter = 'unassigned'
+        expect(computed.filteredAssignmentOverviewRows.call(context).map((row: any) => row.courseDate.id)).toEqual([502])
+        context.assignmentFilter = 'assigned'
+        expect(computed.filteredAssignmentOverviewRows.call(context).map((row: any) => row.courseDate.id)).toEqual([501])
+        expect(methods.curriculumUnitAssignmentForDate({ assignedCourseDates: [{ courseDateId: 501, date: '2026-01-11' }] }, openDate)).toBeNull()
+    })
+
+    it('links an unlinked unit directly via openAdoptDialog/confirmAdopt with double-click guard', async () => {
+        const methods = (CourseDates as any).methods
+        const courseDate = { id: 501, date: '2026-01-18', adopted_materials: [] }
+        const course = buildCourse([courseDate])
+        let releasePost: (() => void) | null = null
+
+        vi.mocked(axios.get).mockImplementation(async (url: string) => {
+            if (String(url).endsWith('/10')) {
+                return { data: { data: { id: 10, title: 'Übungsblatt', attachments: [{ id: 101, attachment_type: 'file' }] } } }
+            }
+            return { data: { data: null } }
+        })
+        vi.mocked(axios.post).mockImplementationOnce(() => new Promise((resolve) => {
+            releasePost = () => resolve({ data: {} })
+        }))
+
+        const ctx: Record<string, any> = {
+            curriculaEnabled: true,
+            selected_course: course,
+            selectedCourseCurriculumId: 7,
+            selectedCourseCurriculumForContent: curriculum,
+            linkingCurriculumUnitKey: null,
+            connectingCurriculumItem: false,
+            adoptSaving: false,
+            deletingAdoptedId: null,
+            unlinkingCurriculumAssignmentKey: null,
+            isEditingContent: false,
+            isBusyDateUi: false,
+            workspacePlanningStatus: '',
+            adoptDialogOpen: false,
+            adoptDialogCourseDate: null,
+            adoptDialogEntry: null,
+            adoptDialogMaterialCards: [],
+            adoptDialogMaterialLoading: false,
+            adoptDialogSelectedAttachmentIdsByMaterial: {},
+            adoptDialogSelectedMaterialIds: [],
+            courseStore: { index: vi.fn().mockResolvedValue(true) },
+        }
+        Object.assign(ctx, methods)
+        ctx.syncSelectedCourseDateFromCourse = vi.fn()
+
+        const firstLink = methods.linkCurriculumUnitToDate.call(ctx, courseDate, unitOneKey)
+        expect(ctx.linkingCurriculumUnitKey).toBe(`501:${unitOneKey}`)
+
+        const doubleClick = await methods.linkCurriculumUnitToDate.call(ctx, courseDate, unitOneKey)
+        expect(doubleClick).toBe(false)
+
+        await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+        releasePost?.()
+        const linked = await firstLink
+
+        expect(linked).toBe(true)
+        expect(axios.post).toHaveBeenCalledTimes(1)
+        expect(axios.post).toHaveBeenCalledWith('/api/admin/teaching/course_dates/501/adopt-curriculum-content', {
+            content: 'Lineare Funktionen: Steigung und Achsenabschnitt',
+            material_card_ids: [99, 10],
+            material_attachment_ids: { 99: [], 10: [101] },
+        })
+        expect(ctx.courseStore.index).toHaveBeenCalledTimes(1)
+        expect(ctx.linkingCurriculumUnitKey).toBeNull()
+        expect(ctx.adoptSaving).toBe(false)
+        expect(ctx.adoptDialogOpen).toBe(false)
+        expect(ctx.workspacePlanningStatus).toContain('Lineare Funktionen: Steigung und Achsenabschnitt')
+        expect(useNotificationStore().type).toBe('success')
+    })
+
+    it('guards direct linking for busy states, already linked units, foreign dates and disabled curricula', async () => {
+        const methods = (CourseDates as any).methods
+        const courseDate = { id: 501, date: '2026-01-18', adopted_materials: [] }
+        const baseContext = (): Record<string, any> => ({
+            curriculaEnabled: true,
+            selected_course: buildCourse([courseDate]),
+            selectedCourseCurriculumId: 7,
+            selectedCourseCurriculumForContent: curriculum,
+            linkingCurriculumUnitKey: null,
+            connectingCurriculumItem: false,
+            adoptSaving: false,
+            deletingAdoptedId: null,
+            unlinkingCurriculumAssignmentKey: null,
+            isEditingContent: false,
+            isBusyDateUi: false,
+            adoptDialogMaterialCards: [],
+        })
+
+        const scenarios: Array<(ctx: Record<string, any>) => void> = [
+            (ctx) => { ctx.isBusyDateUi = true },
+            (ctx) => { ctx.adoptSaving = true },
+            (ctx) => { ctx.linkingCurriculumUnitKey = '501:other' },
+            (ctx) => { ctx.isEditingContent = true },
+            (ctx) => { ctx.curriculaEnabled = false },
+        ]
+
+        for (const applyScenario of scenarios) {
+            const ctx = { ...baseContext(), openAdoptDialog: vi.fn() }
+            Object.assign(ctx, methods)
+            ctx.openAdoptDialog = vi.fn()
+            applyScenario(ctx)
+
+            const result = await methods.linkCurriculumUnitToDate.call(ctx, courseDate, unitOneKey)
+            expect(result).toBe(false)
+            expect(ctx.openAdoptDialog).not.toHaveBeenCalled()
+        }
+
+        const alreadyLinkedDate = {
+            ...courseDate,
+            adopted_materials: [{ id: 1, title: 'Lineare Funktionen: Steigung und Achsenabschnitt' }],
+        }
+        const linkedCtx = { ...baseContext(), selected_course: buildCourse([alreadyLinkedDate]), openAdoptDialog: vi.fn() }
+        Object.assign(linkedCtx, methods)
+        linkedCtx.openAdoptDialog = vi.fn()
+        expect(await methods.linkCurriculumUnitToDate.call(linkedCtx, alreadyLinkedDate, unitOneKey)).toBe(false)
+        expect(linkedCtx.openAdoptDialog).not.toHaveBeenCalled()
+
+        const foreignDate = { id: 999, date: '2026-01-19' }
+        expect(await methods.linkCurriculumUnitToDate.call(linkedCtx, foreignDate, unitOneKey)).toBe(false)
+        expect(linkedCtx.openAdoptDialog).not.toHaveBeenCalled()
+        expect(axios.post).not.toHaveBeenCalled()
+    })
+
+    it('surfaces a failed direct link with feedback and resets busy guards', async () => {
+        const methods = (CourseDates as any).methods
+        const courseDate = { id: 501, date: '2026-01-18', adopted_materials: [] }
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: { id: 10, attachments: [] } } })
+        vi.mocked(axios.post).mockRejectedValueOnce({
+            response: { status: 422, data: { message: 'Synthetischer Verknüpfungsfehler' } },
+        })
+
+        const ctx: Record<string, any> = {
+            curriculaEnabled: true,
+            selected_course: buildCourse([courseDate]),
+            selectedCourseCurriculumId: 7,
+            selectedCourseCurriculumForContent: curriculum,
+            linkingCurriculumUnitKey: null,
+            connectingCurriculumItem: false,
+            adoptSaving: false,
+            deletingAdoptedId: null,
+            unlinkingCurriculumAssignmentKey: null,
+            isEditingContent: false,
+            isBusyDateUi: false,
+            workspacePlanningStatus: '',
+            adoptDialogOpen: false,
+            adoptDialogCourseDate: null,
+            adoptDialogEntry: null,
+            adoptDialogMaterialCards: [],
+            adoptDialogMaterialLoading: false,
+            adoptDialogSelectedAttachmentIdsByMaterial: {},
+            adoptDialogSelectedMaterialIds: [],
+            courseStore: { index: vi.fn().mockResolvedValue(true) },
+        }
+        Object.assign(ctx, methods)
+
+        const linked = await methods.linkCurriculumUnitToDate.call(ctx, courseDate, unitOneKey)
+
+        expect(linked).toBe(false)
+        expect(ctx.linkingCurriculumUnitKey).toBeNull()
+        expect(ctx.adoptSaving).toBe(false)
+        expect(ctx.adoptDialogOpen).toBe(false)
+        expect(ctx.workspacePlanningStatus).toContain('konnte nicht gespeichert werden')
+        expect(useNotificationStore().type).toBe('error')
+        expect(useNotificationStore().message).toBe('Synthetischer Verknüpfungsfehler')
+
+        ctx.openAdoptDialog = vi.fn().mockRejectedValueOnce(new Error('Netzwerkfehler'))
+        expect(await methods.linkCurriculumUnitToDate.call(ctx, courseDate, unitOneKey)).toBe(false)
+        expect(ctx.linkingCurriculumUnitKey).toBeNull()
+    })
+
+    it('keeps documentation collapsed by default and keeps editor start/cancel intact', () => {
+        const methods = (CourseDates as any).methods
+        const courseDate = { id: 501, content: '<p>Brüche wiederholt</p>' }
+        const ctx: Record<string, any> = {
+            workspaceDokuOpen: false,
+            editing_content_id: null,
+            saving_content_id: null,
+            isSavingContent: false,
+            isBusyDateUi: false,
+            isEditingContent: false,
+            action: '',
+            content_drafts: {},
+            $nextTick: (callback: () => void) => Promise.resolve().then(callback),
+            $refs: {},
+        }
+        Object.assign(ctx, methods)
+
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(false)
+        methods.toggleWorkspaceDoku.call(ctx, courseDate)
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(true)
+        methods.toggleWorkspaceDoku.call(ctx, courseDate)
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(false)
+
+        methods.startWorkspaceContentEdit.call(ctx, courseDate)
+        expect(ctx.workspaceDokuOpen).toBe(true)
+        expect(ctx.editing_content_id).toBe(501)
+        expect(ctx.action).toBe('edit_course_date_content')
+        expect(ctx.content_drafts[501]).toBe('<p>Brüche wiederholt</p>')
+
+        ctx.workspaceDokuOpen = false
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(true)
+        methods.toggleWorkspaceDoku.call(ctx, courseDate)
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(true)
+
+        methods.cancelEditContent.call(ctx, courseDate)
+        expect(ctx.editing_content_id).toBeNull()
+        expect(ctx.action).toBe('')
+        expect(methods.isWorkspaceDokuOpen.call(ctx, courseDate)).toBe(false)
+    })
+
+    it('renders multiple dates as an assignment overview with filters, targeted picker saving and secondary details', async () => {
+        const dateAssigned = {
+            id: 501,
+            date: '2026-01-11',
+            hours: [2, 3],
+            status: [],
+            content: '<p>Begriffe eingeführt</p>',
+            adopted_materials: [
+                { id: 900, title: 'Lineare Funktionen: Steigung und Achsenabschnitt', material_title: 'Übungsblatt', attachments: [{ id: 77, name: 'Blatt.pdf' }] },
+            ],
+        }
+        const dateOpen = { id: 502, date: '2026-01-18', hours: [2], status: [], content: '', adopted_materials: [] }
+        const dateFree = { id: 503, date: '2026-02-01', hours: [], status: ['free'], free_reason: 'Semesterferien', adopted_materials: [] }
+        const dateCancelled = { id: 504, date: '2026-01-25', hours: [2], status: ['entfaellt'], adopted_materials: [] }
+        const course = buildCourse([dateCancelled, dateFree, dateOpen, dateAssigned])
+
+        vi.mocked(axios.get).mockImplementation(async (url: string) => {
+            const match = String(url).match(/cards\/(\d+)$/)
+            const id = Number(match?.[1] || 0)
+            const rawUnit = curriculum.topics.flatMap((t) => t.units).find((u) => u.materials?.some((m) => m.id === id))
+            const card = rawUnit?.materials?.find((m) => m.id === id)
+            return { data: { data: card ? { ...card, attachments: [] } : { id, attachments: [] } } }
+        })
+        vi.mocked(axios.post).mockImplementation(async (url: string, payload: any) => {
+            const match = String(url).match(/course_dates\/(\d+)\/adopt-curriculum-content$/)
+            const target = course.course_dates.find((d) => d.id === Number(match?.[1]))
+            if (target) {
+                target.adopted_materials.push({
+                    id: 999 + target.adopted_materials.length,
+                    title: payload.content,
+                    material_title: 'Synthetisch',
+                    attachments: [],
+                })
+            }
+            return { data: {} }
+        })
+
+        const pinia = createTestingPinia({
+            createSpy: vi.fn,
+            initialState: {
+                AdminAdminStore: {
+                    action: '',
+                    config: {
+                        user: { teaching_curricula_enabled: true, teaching_active_semester: 1 },
+                        selected_schoolyear: { sem_2_start: '2026-02-09' },
+                    },
+                },
+                AdminCourseStore: { selected_course: course },
+                AdminCourseDateStore: { selected_courseDate: dateOpen },
+                AdminCourseWorkStore: { courseWorks: [] },
+            },
+        })
+        const replace = vi.fn().mockResolvedValue(undefined)
+        const wrapper = mount(CourseDates, {
+            props: { v4Layout: true },
+            global: {
+                plugins: [pinia],
+                mocks: {
+                    $route: { query: { course: '23', panel: 'dates', date: '502' } },
+                    $router: { replace },
+                },
+                stubs: { ...extraVuetifyStubs, ItsRichTextEditor: true },
+            },
+        })
+        try {
+            await flushPromises()
+            const courseStore = wrapper.vm.courseStore as any
+            courseStore.index.mockImplementation(async () => {
+                courseStore.selected_course = {
+                    ...course,
+                    course_dates: course.course_dates.map((date: Record<string, any>) => ({
+                        ...date,
+                        adopted_materials: [...(date.adopted_materials || [])],
+                    })),
+                }
+                return true
+            })
+
+            expect(wrapper.find('[data-testid="course-dates-curriculum-card"]').exists()).toBe(false)
+            expect(wrapper.find('.date-workspace-board').exists()).toBe(false)
+            const overview = wrapper.get('[data-testid="course-dates-assignment-overview"]')
+
+            const headers = overview.findAll('thead th')
+            expect(headers.map((th) => th.text())).toEqual(['Termin', 'Curriculum-Zuordnung', 'Aktion'])
+
+            // Chronologische Reihenfolge, mehrere Termine gleichzeitig sichtbar, Deep-Link markiert
+            const rows = overview.findAll('tr.assignment-row')
+            expect(rows).toHaveLength(4)
+            expect(rows.map((row) => row.attributes('data-date-id'))).toEqual(['501', '502', '504', '503'])
+            expect(wrapper.get('[data-testid="assignment-row-502"]').attributes('aria-current')).toBe('true')
+
+            // Titel konkret statt nur Zahl, leere reguläre Zeile klar beschriftet
+            expect(wrapper.get('[data-testid="assignment-row-501"]').text()).toContain('Steigung und Achsenabschnitt')
+            expect(wrapper.get('[data-testid="assignment-row-501"]').get('[data-testid="assign-units-501"]').text()).toContain('Einheit hinzufügen')
+            const openRow = wrapper.get('[data-testid="assignment-row-502"]')
+            expect(openRow.text()).toContain('Noch nicht zugeordnet')
+            expect(openRow.get('[data-testid="assign-units-502"]').text()).toContain('Zuordnen')
+
+            // Freie / entfallene Termine textlich, nicht „Noch nicht zugeordnet“
+            expect(wrapper.get('[data-testid="assignment-row-503"]').text()).toContain('Freier Tag')
+            expect(wrapper.get('[data-testid="assignment-row-503"]').text()).toContain('Semesterferien')
+            expect(wrapper.get('[data-testid="assignment-row-503"]').text()).not.toContain('Noch nicht zugeordnet')
+            expect(wrapper.get('[data-testid="assignment-row-504"]').text()).toContain('Entfällt')
+            expect(wrapper.get('[data-testid="assignment-row-504"]').text()).not.toContain('Noch nicht zugeordnet')
+
+            // Filter „Ohne Zuordnung“ / „Mit Zuordnung“ mit echten Zählern
+            expect(wrapper.get('[data-testid="assignment-filter-unassigned"]').text()).toContain('1')
+            await wrapper.get('[data-testid="assignment-filter-unassigned"]').trigger('click')
+            expect(wrapper.findAll('tr.assignment-row').map((row) => row.attributes('data-date-id'))).toEqual(['502'])
+            await wrapper.get('[data-testid="assignment-filter-assigned"]').trigger('click')
+            expect(wrapper.findAll('tr.assignment-row').map((row) => row.attributes('data-date-id'))).toEqual(['501'])
+            await wrapper.get('[data-testid="assignment-filter-all"]').trigger('click')
+            expect(wrapper.findAll('tr.assignment-row')).toHaveLength(4)
+
+            // Sekundäre Termindetails initial zugeklappt, ohne zweites Curriculum-Verzeichnis, Editor/Speicher/Cancel erreichbar
+            expect(wrapper.find('.assignment-detail-row').exists()).toBe(false)
+            expect(wrapper.find('.date-workspace-editor').exists()).toBe(false)
+            await wrapper.get('[data-testid="assignment-details-502"]').trigger('click')
+            const detail = wrapper.get('[data-testid="assignment-detail-502"]')
+            expect(detail.text()).toContain('Unterrichtsdokumentation')
+            expect(detail.text()).toContain('Noch kein Stoff eingetragen.')
+            expect(detail.find('.unit-picker-unit-list').exists()).toBe(false)
+            expect(detail.find('[data-testid="picker-connect-unit"]').exists()).toBe(false)
+
+            const editButton = detail.findAll('v-btn').find((btn) => btn.text().includes('Stoff eintragen'))
+            expect(editButton).toBeTruthy()
+            await editButton!.trigger('click')
+            await flushPromises()
+            expect(detail.find('[aria-label="Speichern"]').exists()).toBe(true)
+            expect(detail.find('[aria-label="Abbrechen"]').exists()).toBe(true)
+            await detail.find('[aria-label="Abbrechen"]').trigger('click')
+            expect(wrapper.vm.editing_content_id).toBeNull()
+
+            // Picker für konkreten Zieltermin öffnen, direkt speichern, Erfolg zeigen und zurück zur Übersicht
+            await wrapper.get('[data-testid="assign-units-502"]').trigger('click')
+            await flushPromises()
+            const picker = wrapper.get('[data-testid="course-dates-unit-picker"]')
+            expect(picker.text()).toContain('Einheit zuordnen')
+            expect(picker.text()).toContain('18. Jänner 2026')
+            expect(wrapper.find('.unit-picker-current').exists()).toBe(true)
+
+            const connectButtons = picker.findAll('[data-testid="picker-connect-unit"]')
+            expect(connectButtons.length).toBeGreaterThan(0)
+            await connectButtons[0].trigger('click')
+            await flushPromises()
+
+            expect(axios.post).toHaveBeenCalledTimes(1)
+            expect(axios.post).toHaveBeenCalledWith(
+                '/api/admin/teaching/course_dates/502/adopt-curriculum-content',
+                expect.objectContaining({ content: expect.any(String) }),
+            )
+            expect(picker.find('.unit-picker-feedback').exists()).toBe(true)
+            expect(picker.find('.unit-picker-feedback').text()).toContain('wurde mit')
+            expect(wrapper.get('[data-testid="assignment-row-502"]').text()).not.toContain('Noch nicht zugeordnet')
+            expect(wrapper.get('[data-testid="assign-units-502"]').text()).toContain('Einheit hinzufügen')
+
+            await wrapper.get('[data-testid="unit-picker-close"]').trigger('click')
+            await flushPromises()
+            expect(wrapper.find('[data-testid="course-dates-unit-picker"]').exists()).toBe(false)
+        } finally {
+            wrapper.unmount()
+        }
+
+        const legacyWrapper = mount(CourseDates, {
+            props: { v4Layout: false },
+            global: {
+                plugins: [createTestingPinia({ createSpy: vi.fn, initialState: { AdminCourseStore: { selected_course: course } } })],
+                mocks: {
+                    $route: { query: {} },
+                    $router: { replace },
+                },
+                stubs: { ...extraVuetifyStubs },
+            },
+        })
+        try {
+            await flushPromises()
+            expect(legacyWrapper.find('[data-testid="course-dates-curriculum-card"]').exists()).toBe(true)
+            expect(legacyWrapper.find('[data-testid="course-dates-assignment-overview"]').exists()).toBe(false)
+        } finally {
+            legacyWrapper.unmount()
+        }
     })
 })

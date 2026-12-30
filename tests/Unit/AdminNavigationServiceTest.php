@@ -347,9 +347,8 @@ describe('dashboardMenu', function () {
 
         expect($result)
             ->toBeArray()
-            ->toHaveCount(9)
             ->and(collect($result)->pluck('title')->toArray())
-            ->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Gruppen'])
+            ->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Gruppen'])
             ->not->toContain('Anmeldetool', 'Nachhilfe', 'Unterricht', 'Unterricht Tools', 'Materialien', 'Restaurant', 'ABA');
 
         expect(collect($result)->firstWhere('title', 'Profil'))->toMatchArray([
@@ -458,7 +457,7 @@ describe('dashboardMenu', function () {
         $menu = $this->service->dashboardMenu();
         $titles = array_column($menu, 'title');
 
-        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Hopp', 'Gruppen'])
+        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Hopp', 'Gruppen'])
             ->and(collect($menu)->last()['divider_before'])->toBeTrue();
     });
 
@@ -1275,6 +1274,8 @@ describe('routeCapabilities', function () {
             'home' => false,
             'helpers' => false,
             'settings' => false,
+            'licence_management' => false,
+            'feature_rollouts' => false,
             'profile' => false,
             'users' => false,
             'user_roles' => false,

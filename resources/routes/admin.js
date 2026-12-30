@@ -33,6 +33,9 @@ const Restaurant = () => import('@/pages/admin/restaurant/Restaurant.vue')
 const MenuPlansEntry = () => import('@/pages/admin/restaurant/components/MenuPlansEntry.vue')
 const StudentsTimetables = () => import('@/pages/admin/studentsTimetables/StudentsTimetables.vue')
 const Settings = () => import('@/pages/admin/settings/Settings.vue')
+const LicenceManagement = () => import('@/pages/admin/settings/LicenceManagement.vue')
+const UserLicenceManagement = () => import('@/pages/admin/settings/UserLicenceManagement.vue')
+const FeatureRollouts = () => import('@/pages/admin/settings/FeatureRollouts.vue')
 const GroupAdministration = () => import('@/pages/admin/groups/GroupAdministration.vue')
 const Profile = () => import('@/pages/admin/profile/Profile.vue')
 const Aba = () => import('@/pages/admin/aba/Aba.vue')
@@ -41,6 +44,10 @@ const AbaDetails = () => import('@/pages/admin/aba/AbaDetails.vue')
 export const routes = [
     { path: '/admin', component: Index, meta: { capability: 'home' } },
     { path: '/admin/settings', component: Settings, meta: { capability: 'settings' } },
+    { path: '/admin/lizenzverwaltung', component: LicenceManagement, meta: { capability: 'licence_management' } },
+    { path: '/admin/userlizenzen', component: UserLicenceManagement, meta: { capability: 'licence_management' } },
+    { path: '/admin/userlizenzen/altbestand', component: LicenceManagement, props: { legacyOnly: true }, meta: { capability: 'licence_management' } },
+    { path: '/admin/funktionsfreigaben', component: FeatureRollouts, meta: { capability: 'feature_rollouts' } },
     { path: '/admin/groups', component: GroupAdministration, meta: { capability: 'groups' } },
     { path: '/admin/login', component: Auth_Login, meta: { public: true } },
     { path: '/admin/unknown_password', component: Auth_UnknownPassword, meta: { public: true } },
@@ -163,6 +170,7 @@ export const routes = [
     },
     { path: '/admin/teaching-tools/explanations/projekt-blink', component: TeachingTools, props: { section: 'explanations', explanation: 'projekt-blink' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/button-led', component: TeachingTools, props: { section: 'explanations', explanation: 'button-led' }, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/explanations/button-led-2', component: TeachingTools, props: { section: 'explanations', explanation: 'button-led-2' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases/skill-check', component: TeachingTools, props: { section: 'explanations', category: 'database-skill-check' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/databases/workshop', component: TeachingTools, props: { section: 'explanations', category: 'database-workshop' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/database-workshop', redirect: '/admin/teaching-tools/explanations/databases/workshop' },
@@ -242,6 +250,13 @@ function normalizeAdminPath(path) {
 const router = createRouter({
     history: createWebHistory(),
     routes,
+    scrollBehavior(to, from, savedPosition) {
+        if (['/admin/lizenzverwaltung', '/admin/userlizenzen', '/admin/userlizenzen/altbestand', '/admin/funktionsfreigaben'].includes(to.path)) {
+            return savedPosition ?? (to.path === from.path ? false : { top: 0, left: 0 })
+        }
+
+        return false
+    },
 })
 
 router.beforeEach(async (to, from, next) => {
@@ -274,6 +289,16 @@ router.beforeEach(async (to, from, next) => {
             next(destination)
             return
         }
+    }
+
+    if (
+        normalizeAdminPath(to.path) === '/admin/register_system'
+        && config.register_synchronisation_available === true
+        && Array.isArray(config.roles)
+        && config.roles.includes('super_admin')
+    ) {
+        next()
+        return
     }
 
     if (config.capabilities?.[routeAccess.capability] === true) {

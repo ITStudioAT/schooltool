@@ -907,7 +907,7 @@ describe('Teaching tools navigation', () => {
         const landingPath = '/admin/teaching-tools'
         const { wrapper, router } = await renderTools(landingPath, 'mailpit', 1, ['teacher'], true)
         const highlights = [
-            { title: 'Button & LED', path: `${landingPath}/explanations/button-led` },
+            { title: 'Button & LED - Teil 1', path: `${landingPath}/explanations/button-led` },
             { title: 'SQL-Werkstatt', path: `${landingPath}/explanations/databases/workshop` },
         ]
 
@@ -2366,7 +2366,8 @@ describe('Teaching tools navigation', () => {
         const { wrapper, router } = await renderTools(overview, 'mailpit', 42, ['teacher'], true)
         const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
         expect(cards.findAll('a').map(link => link.attributes('aria-label'))).toEqual([
-            'Erste Schritte öffnen', 'Projekt Blink öffnen', 'Button & LED öffnen',
+            'Erste Schritte öffnen', 'Projekt Blink öffnen', 'Button & LED - Teil 1 öffnen',
+            'Button & LED - Teil 2 öffnen',
         ])
 
         await cards.get('[aria-label="Projekt Blink öffnen"]').trigger('click')
@@ -2518,6 +2519,49 @@ describe('Teaching tools navigation', () => {
         expect(activeWiringStep()).toMatch(/^0\b/)
         await router.push(`${path}?seite=unbekannt`)
         expect(article().get('h2').text()).toBe('Ziel')
+    })
+
+    it('opens Button & LED - Teil 2 from the Raspberry Pi overview and guides readers through the test', async () => {
+        const overview = '/admin/teaching-tools/explanations/raspberry-pi/overview'
+        const { wrapper, router } = await renderTools(overview, 'mailpit', 42, ['teacher'], true)
+
+        await wrapper.get('a[aria-label="Button & LED - Teil 2 öffnen"]').trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('.explanation-detail article h2').text()).toBe('Ziel'))
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/button-led-2')
+        expect(wrapper.get('.explanation-detail h1').text()).toBe('Button & LED - Teil 2')
+        const lesson = () => wrapper.get('.explanation-detail article')
+        expect(lesson().get('nav[aria-label="Projektseiten"]').findAll('button').map(button => button.text()))
+            .toEqual(['1 · Ziel', '2 · Debounce', '3 · Aufbau', '4 · Programmierung', '5 · Test'])
+        expect(lesson().text()).toContain('Einmal drücken: Licht an. Noch einmal drücken: Licht aus.')
+        expect(lesson().text()).toContain('nach dem Loslassen weiter')
+        expect(lesson().find('a[download]').exists()).toBe(false)
+
+        await lesson().get('button.button-led-page-action--next').trigger('click')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Debounce beim Drucktaster'))
+        expect(router.currentRoute.value.query.seite).toBe('debounce')
+        expect(lesson().text()).toContain('Das nennt man Bounce')
+        expect(lesson().get('.button-led-page-status').text()).toBe('Seite 2 von 5')
+
+        await lesson().get('button.button-led-page-action--next').trigger('click')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Aufbau'))
+        const [buttonPicture, ledPicture] = lesson().findAll('.button-led-build svg[role="img"]')
+        expect(buttonPicture.find('[data-part="button"]').exists()).toBe(true)
+        expect(ledPicture.find('[data-external-led="red"]').exists()).toBe(true)
+        expect(lesson().find('.button-led-build button').exists()).toBe(false)
+
+        await lesson().get('button.button-led-page-action--next').trigger('click')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Programmierung'))
+        expect(router.currentRoute.value.query.seite).toBe('toggle-programmierung')
+        expect(lesson().get('pre code').text()).toContain('def reverseGPIO():')
+
+        await lesson().get('button.button-led-page-action--next').trigger('click')
+        await vi.waitFor(() => expect(lesson().get('h2').text()).toBe('Test'))
+        expect(lesson().get('.button-led-page-status').text()).toBe('Seite 5 von 5')
+        expect(lesson().get('button.button-led-page-action--next').attributes('disabled')).toBeDefined()
+
+        await router.push({ query: { seite: 'material' } })
+        expect(lesson().get('h2').text()).toBe('Ziel')
+        expect(lesson().text()).not.toContain('Material')
     })
 
     it('separates Button & LED material, assembly and programming across navigation and history', async () => {

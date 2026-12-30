@@ -8,12 +8,15 @@
                     <h2 class="student-notes-name">{{ student.last_name }}, {{ student.first_name }}</h2>
                     <v-btn v-if="studentEmail" variant="text" size="small" class="student-notes-email text-none px-0"
                         append-icon="mdi-content-copy" :aria-label="`E-Mail-Adresse kopieren: ${studentEmail}`"
-                        data-testid="student-notes-email" @click="copyStudentEmail">{{ studentEmail }}</v-btn>
+                        data-testid="student-notes-email" @click="copyEmail(studentEmail)">{{ studentEmail }}</v-btn>
                     <span v-if="emailCopyMessage" class="student-notes-email-status" role="status">{{ emailCopyMessage }}</span>
                     <p v-if="profileMode && studentSubtitle" class="student-notes-subtitle">{{ studentSubtitle }}</p>
-                    <div v-if="profileMode && statusChips.length" class="student-notes-status-chips d-flex flex-wrap ga-1 mt-1">
+                    <div v-if="profileMode" class="student-notes-status-chips d-flex flex-wrap ga-1 mt-1">
                         <v-chip v-for="chip in statusChips" :key="chip.key" :color="chip.color" :variant="chip.variant"
                             size="small" :data-testid="`student-status-chip-${chip.key}`">{{ chip.label }}</v-chip>
+                        <v-chip v-if="student.has_special_information" color="deep-purple" variant="tonal" size="small"
+                            prepend-icon="mdi-shield-alert-outline" :disabled="saving"
+                            @click="selectSection('special')">Besondere Informationen vorhanden</v-chip>
                     </div>
                 </div>
                 <v-btn v-if="student.course_student_id" variant="tonal" size="small" height="44"
@@ -56,19 +59,11 @@
                                     <dt>Telefon</dt>
                                     <dd>{{ studentPhone }}</dd>
                                 </div>
-                                <div class="student-profile-row">
-                                    <dt>Kursstatus</dt>
-                                    <dd>{{ courseMembershipStatus }}</dd>
-                                </div>
-                                <div class="student-profile-row">
-                                    <dt>Kontostatus</dt>
-                                    <dd>{{ accountStatusText }}</dd>
-                                </div>
-                                <div v-if="course?.teaching_show_student_age" class="student-profile-row" data-testid="student-profile-birth">
+                                <div v-if="showProfileBirth" class="student-profile-row" data-testid="student-profile-birth">
                                     <dt>Geburtsdatum</dt>
-                                    <dd>{{ studentBirthDetails || 'Keine Angabe' }}</dd>
+                                    <dd>{{ tableIdentityDetails && guardiansLoading ? 'Wird geladen …' : (studentBirthDetails || 'Keine Angabe') }}</dd>
                                 </div>
-                                <div v-if="course?.teaching_show_student_last_login" class="student-profile-row" data-testid="student-profile-last-login">
+                                <div v-if="showProfileLastLogin" class="student-profile-row" data-testid="student-profile-last-login">
                                     <dt>Letzte Anmeldung</dt>
                                     <dd>{{ lastLoginText }}</dd>
                                 </div>
@@ -91,6 +86,29 @@
                             <p v-if="!gradeDetails.length" class="text-body-2 text-medium-emphasis mb-0">Keine Noten eingetragen.</p>
                         </section>
                     </div>
+                    <section v-if="tableIdentityDetails && student.course_student_id" class="student-profile-group mt-4"
+                        aria-labelledby="student-profile-guardians-heading">
+                        <h3 id="student-profile-guardians-heading" class="text-subtitle-1 font-weight-bold mb-2">
+                            Erziehungsberechtigte
+                        </h3>
+                        <p v-if="guardiansLoading" class="text-body-2 mb-0" role="status">Kontakte werden geladen …</p>
+                        <p v-else-if="guardiansFailed" class="text-body-2 mb-0" role="status">Kontakte konnten nicht geladen werden.</p>
+                        <p v-else-if="!guardians?.length" class="text-body-2 text-medium-emphasis mb-0">
+                            Keine Kontaktdaten verfügbar.
+                        </p>
+                        <ul v-else class="student-profile-guardians">
+                            <li v-for="(guardian, index) in guardians" :key="index">
+                                <strong>{{ guardian.name || `Erziehungsberechtigte Person ${index + 1}` }}</strong>
+                                <div v-if="guardian.email" class="d-flex align-center ga-1">
+                                    <span>{{ guardian.email }}</span>
+                                    <v-btn icon="mdi-content-copy" variant="text" size="small"
+                                        :aria-label="`E-Mail-Adresse kopieren: ${guardian.email}`"
+                                        @click="copyEmail(guardian.email)" />
+                                </div>
+                                <div v-for="phone in guardian.phones" :key="phone">{{ phone }}</div>
+                            </li>
+                        </ul>
+                    </section>
                     <div v-if="studentEarlyWarnings.length" class="student-profile-warnings mt-4 pt-2">
                         <CourseStudentEarlyWarnings
                             :course-id="courseId" :membership-id="student.course_student_id || null"
@@ -260,6 +278,7 @@ export default {
         profilePerformance: { type: Object, default: null },
         studentPresencePercentage: { type: Function, default: null },
         canOpenPerformanceEntries: { type: Boolean, default: false },
+        tableIdentityDetails: { type: Object, default: null },
     },
     emits: ['create-undated-entry', 'load-performance', 'open-performance-entry'],
     data() {
@@ -285,6 +304,10 @@ export default {
             lastLoginLoading: false,
             lastLoginFailed: false,
             lastLoginLoadedFor: '',
+            tableIdentityRow: null,
+            guardians: null,
+            guardiansLoading: false,
+            guardiansFailed: false,
             restoreFocusSuppressed: false,
             starReason: '',
             starDate: '',
@@ -294,6 +317,9 @@ export default {
         }
     },
     computed: {
+        profileViewerId() {
+            return useAdminStore().config?.user?.id
+        },
         studentEmail() {
             return typeof this.student?.email === 'string' ? this.student.email.trim() : ''
         },
@@ -330,29 +356,27 @@ export default {
             if (!chips.length) chips.push({ key: 'active', label: 'Aktiv', color: 'success', variant: 'tonal' })
             return chips
         },
-        courseMembershipStatus() {
-            if (this.student?.canceled_at) {
-                const date = this.formatProfileDate(this.student.canceled_at)
-                return date ? `Storniert seit ${date}` : 'Storniert'
-            }
-            if (this.student?.deleted_at) return 'Aus dem Kurs entfernt'
-            return 'Aktiv im Kurs'
-        },
-        accountStatusText() {
-            if (!this.student?.user_id) {
-                return isImportedStudent(this.student) ? 'Importiert, kein Benutzerkonto zugeordnet' : 'Kein Benutzerkonto zugeordnet'
-            }
-            return hasInactiveAccount(this.student) ? 'Konto inaktiv' : 'Konto aktiv'
-        },
         studentBirthDetails() {
-            const birthDate = this.formatProfileDate(this.student?.birth_date)
+            const details = this.tableIdentityDetails ? this.tableIdentityRow : this.student
+            const birthDate = this.formatProfileDate(details?.birth_date)
             if (!birthDate) return ''
-            const age = Number(this.student?.age)
-            const hasAge = this.student?.age !== null && this.student?.age !== undefined && this.student?.age !== ''
+            const age = Number(details?.age)
+            const hasAge = details?.age !== null && details?.age !== undefined && details?.age !== ''
                 && Number.isFinite(age) && age >= 0
             return hasAge ? `${birthDate} · ${age} Jahre` : birthDate
         },
+        showProfileBirth() {
+            return this.tableIdentityDetails?.birthDetails ?? this.course?.teaching_show_student_age
+        },
+        showProfileLastLogin() {
+            return this.tableIdentityDetails?.lastLogin ?? this.course?.teaching_show_student_last_login
+        },
         lastLoginText() {
+            if (this.tableIdentityDetails) {
+                if (this.guardiansLoading) return 'Wird geladen …'
+                if (this.guardiansFailed) return 'Konnte nicht geladen werden.'
+                return this.tableIdentityRow?.login_at?.replace(/\s{2,}/, ', ') || 'Keine Angabe'
+            }
             if (this.lastLoginLoading) return 'Wird geladen …'
             if (this.lastLoginFailed) return 'Konnte nicht geladen werden.'
             if (!this.student?.course_student_id) return 'Keine Kurszugehörigkeit'
@@ -479,6 +503,9 @@ export default {
         'course.id'() {
             this.reset()
         },
+        profileViewerId() {
+            this.reset()
+        },
     },
     beforeUnmount() {
         this.reset()
@@ -489,12 +516,12 @@ export default {
 
             this.filesStudent = student
         },
-        async copyStudentEmail() {
-            if (!this.studentEmail) return
+        async copyEmail(email) {
+            if (!email) return
             const version = this.requestVersion
             this.emailCopyMessage = ''
             try {
-                await navigator.clipboard.writeText(this.studentEmail)
+                await navigator.clipboard.writeText(email)
                 if (version === this.requestVersion) this.emailCopyMessage = 'E-Mail-Adresse kopiert.'
             } catch {
                 if (version === this.requestVersion) this.emailCopyMessage = 'E-Mail-Adresse konnte nicht kopiert werden.'
@@ -544,6 +571,10 @@ export default {
             this.lastLoginLoading = false
             this.lastLoginFailed = false
             this.lastLoginLoadedFor = ''
+            this.tableIdentityRow = null
+            this.guardians = null
+            this.guardiansLoading = false
+            this.guardiansFailed = false
             this.mainTab = 'overview'
             this.error = ''
             this.success = ''
@@ -564,7 +595,41 @@ export default {
         requestProfileData() {
             if (!this.profileMode || !this.isOpen || !this.courseId) return
             this.$emit('load-performance')
-            if (this.course?.teaching_show_student_last_login) this.loadStudentLastLogin()
+            if (!this.tableIdentityDetails && this.showProfileLastLogin) this.loadStudentLastLogin()
+            if (this.tableIdentityDetails && this.mainTab === 'overview') this.loadTableProfileDetails()
+        },
+        async loadTableProfileDetails() {
+            const courseId = this.courseId
+            const membershipId = this.student?.course_student_id
+            const viewerId = this.profileViewerId
+            if (!membershipId || this.guardiansLoading || this.guardians !== null) return
+
+            const version = this.requestVersion
+            const isCurrent = () => version === this.requestVersion && viewerId === this.profileViewerId
+                && String(this.course?.id) === String(courseId) && String(this.student?.course_student_id) === String(membershipId)
+            this.guardiansLoading = true
+            this.guardiansFailed = false
+            try {
+                const { data: { data } } = await axios.get(studentLoginDates.url(courseId, {
+                    query: {
+                        ...(this.showProfileBirth ? { table_birth_details: 1 } : {}),
+                        ...(this.showProfileLastLogin ? { table_last_login: 1 } : {}),
+                        table_guardians: 1,
+                        course_student_id: membershipId,
+                    },
+                }))
+                if (!isCurrent()) return
+                if (String(data?.course_id) !== String(courseId) || !Array.isArray(data?.students)) {
+                    this.guardiansFailed = true
+                    return
+                }
+                this.tableIdentityRow = data.students.find(row => String(row?.course_student_id) === String(membershipId)) ?? null
+                this.guardians = this.tableIdentityRow?.guardians ?? []
+            } catch {
+                if (isCurrent()) this.guardiansFailed = true
+            } finally {
+                if (isCurrent()) this.guardiansLoading = false
+            }
         },
         async loadStudentLastLogin() {
             const courseId = this.courseId
@@ -610,8 +675,9 @@ export default {
             }
             const student = this.student
             const trigger = this.openTrigger
+            const profileSection = this.mainTab === 'notes' ? this.section : this.mainTab
             this.closeForEntryDialog()
-            this.$nextTick(() => this.$emit('create-undated-entry', student, trigger))
+            this.$nextTick(() => this.$emit('create-undated-entry', student, trigger, profileSection))
         },
         handlePerformanceOpen(student, entryRef, event) {
             if (!this.canOpenPerformanceEntries || !entryRef?.id) return
@@ -873,6 +939,16 @@ export default {
 
 .student-profile-details {
     margin: 0;
+}
+
+.student-profile-guardians {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 12px 24px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
 }
 
 .student-profile-row {

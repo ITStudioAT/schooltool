@@ -114,7 +114,12 @@ class TeachingExplanationCatalog
             ],
             'button-led' => [
                 'key' => 'button-led',
-                'title' => 'Button & LED',
+                'title' => 'Button & LED - Teil 1',
+                'category' => 'Raspberry Pi',
+            ],
+            'button-led-2' => [
+                'key' => 'button-led-2',
+                'title' => 'Button & LED - Teil 2',
                 'category' => 'Raspberry Pi',
             ],
         ];

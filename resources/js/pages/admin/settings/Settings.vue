@@ -49,22 +49,6 @@
             </v-sheet>
 
             <v-sheet
-                v-if="showsLicenceSubNavigation"
-                rounded="xl"
-                class="settings-licence-subnav mb-2">
-                <v-btn-toggle v-model="licence_models_action" mandatory class="settings-licence-subnav__switcher" color="primary" divided>
-                    <v-btn
-                        v-for="item in visibleLicenceNavigationItems"
-                        :key="item.key"
-                        :value="item.key"
-                        class="settings-licence-subnav__button"
-                        :prepend-icon="item.icon">
-                        {{ item.label }}
-                    </v-btn>
-                </v-btn-toggle>
-            </v-sheet>
-
-            <v-sheet
                 v-if="showsGeneralSubNavigation"
                 rounded="xl"
                 class="settings-general-subnav mb-2">
@@ -112,15 +96,6 @@
                         <Log :embedded="true" />
                     </div>
 
-                    <div v-else-if="isSuperAdminTab && sub_action === 'licence_models'" class="settings-licences-wrap">
-                        <Licences v-if="licence_models_action === 'overview'" />
-                        <LicenceSchools v-else-if="licence_models_action === 'schools'" />
-                    </div>
-
-                    <div v-else-if="isSuperAdminTab && sub_action === 'roles'" class="settings-roles-wrap">
-                        <Roles />
-                    </div>
-
                     <div v-else-if="isSuperAdminTab && sub_action === 'school_switch'" class="settings-school-switch-wrap">
                         <ActiveSchool :hide-details="true" />
                     </div>
@@ -161,9 +136,6 @@ import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vu
 const Schools = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schools.vue'))
 const Schoolyears = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schoolyears.vue'))
 const Users = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Users.vue'))
-const Licences = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Licences.vue'))
-const LicenceSchools = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/LicenceSchools.vue'))
-const Roles = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Roles.vue'))
 const Log = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Log.vue'))
 const ModuleStatusesCard = defineAsyncComponent(() => import('@/pages/admin/settings/components/ModuleStatusesCard.vue'))
 const AdminTileDesignSetting = defineAsyncComponent(() => import('@/pages/admin/settings/components/AdminTileDesignSetting.vue'))
@@ -178,7 +150,7 @@ const generalNavigationItems = [
 
 export default {
     components: {
-        AdminSectionSubNavigation, AdminTilePageHeader, Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log,
+        AdminSectionSubNavigation, AdminTilePageHeader, Schools, Schoolyears, Users, Log,
         ModuleStatusesCard, AdminTileDesignSetting, ActiveSchool, UserImpersonation, Groups,
     },
 
@@ -190,7 +162,6 @@ export default {
         return {
             main_action: this.initialTab(),
             sub_action: this.initialSubAction(),
-            licence_models_action: this.initialLicenceModelsAction(),
             general_action: this.initialGeneralAction(),
         }
     },
@@ -198,23 +169,14 @@ export default {
     watch: {
         main_action() {
             this.sub_action = this.defaultSubAction
-            this.licence_models_action = 'overview'
             this.general_action = 'module_visibility'
             this.syncRouteQuery()
         },
         sub_action(val) {
-            if (!this.showsLicenceSubNavigation || val !== 'licence_models') {
-                this.licence_models_action = 'overview'
-            }
             if (!this.showsGeneralSubNavigation || val !== 'general') {
                 this.general_action = 'module_visibility'
             }
             this.syncRouteQuery()
-        },
-        licence_models_action() {
-            if (this.showsLicenceSubNavigation && this.sub_action === 'licence_models') {
-                this.syncRouteQuery()
-            }
         },
         general_action() {
             if (this.showsGeneralSubNavigation && this.sub_action === 'general') {
@@ -234,43 +196,27 @@ export default {
             if (this.navigationItems.some((i) => i.key === tab)) {
                 this.main_action = tab
             }
+            this.syncRouteQuery()
         },
         '$route.query.panel'(val) {
-            if (!this.showsSubNavigation) {
-                return
+            if (this.showsSubNavigation) {
+                const panel = val || this.defaultSubAction
+                if (this.subNavigationItems.some((i) => i.key === panel)) {
+                    this.sub_action = panel
+                }
             }
 
-            const panel = this.isSuperAdminTab && (!val || val === 'general') && this.$route.query.general_panel === 'licences'
-                ? 'licence_models'
-                : val || this.defaultSubAction
-            if (this.subNavigationItems.some((i) => i.key === panel)) {
-                this.sub_action = panel
-            }
-        },
-        '$route.query.licence_tab'(val) {
-            if (!this.isSuperAdminTab) {
-                return
-            }
-
-            const licenceTab = val || 'overview'
-            if (this.visibleLicenceNavigationItems.some((i) => i.key === licenceTab)) {
-                this.licence_models_action = licenceTab
-            }
+            this.syncRouteQuery()
         },
         '$route.query.general_panel'(val) {
-            if (!this.showsGeneralSubNavigation) {
-                return
+            if (this.showsGeneralSubNavigation) {
+                const generalPanel = val || 'module_visibility'
+                if (this.generalNavigationItems.some((i) => i.key === generalPanel)) {
+                    this.general_action = generalPanel
+                }
             }
 
-            if (val === 'licences') {
-                this.sub_action = 'licence_models'
-                return
-            }
-
-            const generalPanel = val || 'module_visibility'
-            if (this.generalNavigationItems.some((i) => i.key === generalPanel)) {
-                this.general_action = generalPanel
-            }
+            this.syncRouteQuery()
         },
     },
 
@@ -350,9 +296,6 @@ export default {
         isTeachingTab() {
             return this.main_action === 'teaching'
         },
-        showsLicenceSubNavigation() {
-            return this.isSuperAdminTab && this.sub_action === 'licence_models'
-        },
         showsGeneralSubNavigation() {
             return this.isSuperAdminTab && this.sub_action === 'general'
         },
@@ -390,26 +333,8 @@ export default {
                 { key: 'users', label: 'Benutzer', meta: 'Organisation', icon: 'mdi-account-group-outline' },
                 { key: 'school_groups', label: 'Schulgruppen', meta: 'Gruppen', icon: 'mdi-account-multiple-outline' },
                 { key: 'log', label: 'Log', meta: 'System', icon: 'mdi-file-document-outline' },
-                { key: 'licence_models', label: 'Lizenzen Modelle', meta: 'Lizenzverwaltung', icon: 'mdi-card-account-details' },
-                { key: 'roles', label: 'Rollen', meta: 'Rechte', icon: 'mdi-badge-account-horizontal-outline' },
                 { key: 'school_switch', label: 'Schule wechseln', meta: 'Aktive Schule', icon: 'mdi-swap-horizontal' },
                 { key: 'user_impersonation', label: 'Benutzer wechseln', meta: 'Übernahme', icon: 'mdi-account-switch' },
-            ]
-        },
-        visibleLicenceNavigationItems() {
-            return [
-                {
-                    key: 'overview',
-                    label: 'Alle Lizenzen',
-                    meta: 'Übersicht',
-                    icon: 'mdi-home',
-                },
-                {
-                    key: 'schools',
-                    label: 'Lizenzvergaben',
-                    meta: 'Schulen',
-                    icon: 'mdi-card-account-details-outline',
-                },
             ]
         },
         navigationItems() {
@@ -461,7 +386,7 @@ export default {
             return keys.includes(tab) ? tab : keys[0]
         },
         initialSubAction() {
-            const panel = this.$route?.query?.panel || (this.$route?.query?.tab === 'admin' ? 'schoolyears' : 'general')
+            const panel = this.$route?.query?.panel || (this.$route?.query?.tab === 'admin' && !this.$route?.query?.general_panel ? 'schoolyears' : 'general')
             const requestedTab = this.$route?.query?.tab
             const tab = !requestedTab || requestedTab === 'super_admin' ? 'admin' : requestedTab
             const adminStore = useAdminStore()
@@ -485,33 +410,63 @@ export default {
                 keys = ['schoolyears', 'schools', 'users', 'school_groups', 'log']
                 fallback = 'schoolyears'
                 if (canAccessSuperAdminTab) {
-                    keys.push('general', 'licence_models', 'roles', 'school_switch', 'user_impersonation')
+                    keys.push('general', 'school_switch', 'user_impersonation')
                     fallback = 'general'
                 }
             } else if (resolvedTab === 'teaching') {
                 keys = ['teaching_admin']
                 fallback = 'teaching_admin'
             } else {
-                keys = ['general', 'schools', 'licence_models', 'roles', 'school_switch', 'user_impersonation']
+                keys = ['general', 'schools', 'school_switch', 'user_impersonation']
                 fallback = 'general'
             }
 
-            if (canAccessSuperAdminTab && resolvedTab === 'admin' && panel === 'general' && this.$route?.query?.general_panel === 'licences') {
-                return 'licence_models'
-            }
-
             return keys.includes(panel) ? panel : fallback
-        },
-        initialLicenceModelsAction() {
-            const tab = this.$route?.query?.licence_tab || 'overview'
-            const keys = ['overview', 'schools']
-            return keys.includes(tab) ? tab : 'overview'
         },
         initialGeneralAction() {
             const panel = this.$route?.query?.general_panel || 'module_visibility'
             return generalNavigationItems.some((item) => item.key === panel) ? panel : 'module_visibility'
         },
+        legacyLicenceRedirectTarget() {
+            if (!this.canAccessSuperAdminSettingsTab) {
+                return null
+            }
+
+            const query = this.$route?.query || {}
+            const tab = query.tab
+            if (tab !== undefined && tab !== 'admin' && tab !== 'super_admin') {
+                return null
+            }
+
+            if (query.panel === 'licence_models') {
+                return query.licence_tab === 'schools'
+                    ? '/admin/lizenzverwaltung?panel=assignments'
+                    : '/admin/lizenzverwaltung?panel=licences'
+            }
+
+            if (query.panel === 'roles') {
+                return '/admin/lizenzverwaltung?panel=roles'
+            }
+
+            if (query.general_panel === 'licences' && (!query.panel || query.panel === 'general')) {
+                return '/admin/lizenzverwaltung?panel=licences'
+            }
+
+            return null
+        },
         syncRouteQuery() {
+            if (this.$route.path && this.$route.path !== '/admin/settings') {
+                return
+            }
+
+            const legacyLicenceTarget = this.legacyLicenceRedirectTarget()
+            if (legacyLicenceTarget) {
+                if (this.$route.fullPath !== legacyLicenceTarget) {
+                    this.$router.replace(legacyLicenceTarget)
+                }
+                return
+            }
+
             if (this.$route.query?.tab === 'register' && this.canAccessRegisterSystem) {
                 this.$router.replace('/admin/register_system?panel=users')
                 return
@@ -562,10 +517,6 @@ export default {
 
             if (this.showsSubNavigation && this.sub_action !== this.defaultSubAction) {
                 query.panel = this.sub_action
-            }
-
-            if (this.isSuperAdminTab && this.sub_action === 'licence_models' && this.licence_models_action !== 'overview') {
-                query.licence_tab = this.licence_models_action
             }
 
             if (this.isSuperAdminTab && this.sub_action === 'general' && this.general_action !== 'module_visibility') {
@@ -745,16 +696,6 @@ export default {
     max-width: 100%;
 }
 
-.settings-licences-wrap {
-    width: 1000px;
-    max-width: 100%;
-}
-
-.settings-roles-wrap {
-    width: 1000px;
-    max-width: 100%;
-}
-
 .settings-school-switch-wrap {
     width: 1000px;
     max-width: 100%;
@@ -765,12 +706,6 @@ export default {
     max-width: 100%;
 }
 
-
-.settings-licence-subnav {
-    background: rgba(255, 255, 255, 0.06) !important;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    padding: 8px;
-}
 
 .settings-general-subnav {
     border: 1px solid rgba(99, 102, 241, 0.2);
@@ -816,17 +751,6 @@ export default {
     background: linear-gradient(135deg, #4f46e5, #6366f1) !important;
     color: #fff !important;
     box-shadow: 0 0 12px rgba(99, 102, 241, 0.45) !important;
-}
-
-.settings-licence-subnav__switcher {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.settings-licence-subnav__button {
-    text-transform: none !important;
-    letter-spacing: 0 !important;
 }
 
 .settings-groups-wrap {

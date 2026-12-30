@@ -502,6 +502,145 @@ describe('Course student profile dialog (Register mode)', () => {
         wrapper.unmount()
     })
 
+    it('shows scoped guardians with an email copy button and marks existing special information', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { clipboard: { writeText } })
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: { data: { course_id: 18, students: [{ course_student_id: 71, guardians: [
+                { name: 'Testkontakt', email: 'kontakt@example.test', phones: ['0123456'] },
+            ] }] } },
+        })
+        const { wrapper, vm, student } = setupProfile({
+            student: { has_special_information: true },
+            props: { tableIdentityDetails: { birthDetails: false, lastLogin: false } },
+        })
+        try {
+            vm.open(student, 'overview')
+            await flushPromises()
+
+            expect(wrapper.text()).not.toContain('Kursstatus')
+            expect(wrapper.text()).not.toContain('Kontostatus')
+            expect(wrapper.find('[data-testid="student-profile-birth"]').exists()).toBe(false)
+            expect(wrapper.find('[data-testid="student-profile-last-login"]').exists()).toBe(false)
+            const guardians = wrapper.get('section[aria-labelledby="student-profile-guardians-heading"]')
+            expect(guardians.text()).toContain('Testkontakt')
+            expect(guardians.text()).toContain('0123456')
+            await guardians.get('[aria-label="E-Mail-Adresse kopieren: kontakt@example.test"]').trigger('click')
+            expect(writeText).toHaveBeenCalledExactlyOnceWith('kontakt@example.test')
+            expect(wrapper.get('[prepend-icon="mdi-shield-alert-outline"]').text()).toContain('Besondere Informationen vorhanden')
+            expect(axios.get).toHaveBeenCalledExactlyOnceWith(
+                '/api/admin/teaching/courses/18/student-login-dates?table_guardians=1&course_student_id=71',
+            )
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows V4 birth, age and last login only from the scoped profile response', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: { data: { course_id: 18, students: [
+                { course_student_id: 99, birth_date: '2009-11-30', age: 17, login_at: '29.12.2026  07:11', guardians: [{ name: 'Fremdkontakt', email: '', phones: [] }] },
+                { course_student_id: 71, birth_date: '2013-07-21', age: 13, login_at: '03.12.2026  14:05', guardians: [{ name: 'Synthetikkontakt', email: '', phones: [] }] },
+            ] } },
+        })
+        const { wrapper, vm, student } = setupProfile({
+            student: { birth_date: '2014-05-12', age: 12 },
+            course: { teaching_show_student_age: false, teaching_show_student_last_login: false },
+            props: {
+                tableIdentityDetails: {
+                    birthDetails: true,
+                    lastLogin: true,
+                    byMembership: { 71: { birth_date: '2001-01-01', age: 25, login_at: '01.01.2020  00:00' } },
+                },
+            },
+        })
+        try {
+            vm.open(student, 'overview')
+            await flushPromises()
+
+            expect(axios.get).toHaveBeenCalledExactlyOnceWith(
+                '/api/admin/teaching/courses/18/student-login-dates?table_birth_details=1&table_last_login=1&table_guardians=1&course_student_id=71',
+            )
+            expect(wrapper.get('[data-testid="student-profile-birth"]').text()).toContain('21.07.2013 · 13 Jahre')
+            expect(wrapper.get('[data-testid="student-profile-last-login"]').text()).toContain('03.12.2026, 14:05')
+            expect(wrapper.text()).not.toContain('12.05.2014')
+            expect(wrapper.text()).not.toContain('01.01.2020')
+            expect(wrapper.text()).not.toContain('30.11.2009')
+            expect(wrapper.text()).not.toContain('29.12.2026')
+            expect(wrapper.get('section[aria-labelledby="student-profile-guardians-heading"]').text()).toContain('Synthetikkontakt')
+            expect(wrapper.text()).not.toContain('Fremdkontakt')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('keeps V4 identity rows empty of foreign values when the GET returns no authorized row for the membership', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: { data: { course_id: 18, students: [
+                { course_student_id: 99, birth_date: '2009-11-30', age: 17, login_at: '29.12.2026  07:11', guardians: [{ name: 'Fremdkontakt', email: '', phones: [] }] },
+            ] } },
+        })
+        const { wrapper, vm, student } = setupProfile({
+            props: { tableIdentityDetails: { birthDetails: true, lastLogin: true } },
+        })
+        try {
+            vm.open(student, 'overview')
+            await flushPromises()
+
+            expect(axios.get).toHaveBeenCalledExactlyOnceWith(
+                '/api/admin/teaching/courses/18/student-login-dates?table_birth_details=1&table_last_login=1&table_guardians=1&course_student_id=71',
+            )
+            expect(vm.isOpen).toBe(true)
+            expect(wrapper.get('[data-testid="student-profile-birth"]').text()).toContain('Keine Angabe')
+            expect(wrapper.get('[data-testid="student-profile-birth"]').text()).not.toContain('12.05.2014')
+            const lastLogin = wrapper.get('[data-testid="student-profile-last-login"]').text()
+            expect(lastLogin).not.toContain('29.12.2026')
+            expect(lastLogin).not.toContain('07:11')
+            expect(wrapper.get('section[aria-labelledby="student-profile-guardians-heading"]').text()).not.toContain('Fremdkontakt')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('ignores stale V4 identity detail responses when switching between memberships', async () => {
+        let resolveFirst: (value: unknown) => void = () => {}
+        vi.mocked(axios.get)
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }) as never)
+            .mockResolvedValueOnce({
+                data: { data: { course_id: 18, students: [{ course_student_id: 72, birth_date: '2012-09-18', age: 14, login_at: '13.11.2026  09:30', guardians: [{ name: 'Zweitkontakt', email: '', phones: [] }] }] } },
+            } as never)
+        const { wrapper, vm, student, course } = setupProfile({
+            props: { tableIdentityDetails: { birthDetails: true, lastLogin: true } },
+        })
+        const second = { ...student, id: 99, course_student_id: 72, first_name: 'Ben' }
+        course.students_info.push(second as never)
+        try {
+            vm.open(student, 'overview')
+            await wrapper.vm.$nextTick()
+            vm.open(second, 'overview')
+            await flushPromises()
+
+            resolveFirst({
+                data: { data: { course_id: 18, students: [{ course_student_id: 71, birth_date: '2014-02-10', age: 12, login_at: '01.10.2026  10:00', guardians: [{ name: 'Erstkontakt', email: '', phones: [] }] }] } },
+            })
+            await flushPromises()
+
+            expect(vi.mocked(axios.get).mock.calls.map(([url]) => url)).toEqual([
+                '/api/admin/teaching/courses/18/student-login-dates?table_birth_details=1&table_last_login=1&table_guardians=1&course_student_id=71',
+                '/api/admin/teaching/courses/18/student-login-dates?table_birth_details=1&table_last_login=1&table_guardians=1&course_student_id=72',
+            ])
+            expect(wrapper.get('[data-testid="student-profile-birth"]').text()).toContain('18.09.2012 · 14 Jahre')
+            expect(wrapper.get('[data-testid="student-profile-last-login"]').text()).toContain('13.11.2026, 09:30')
+            expect(wrapper.text()).not.toContain('10.02.2014')
+            expect(wrapper.text()).not.toContain('01.10.2026')
+            const guardians = wrapper.get('section[aria-labelledby="student-profile-guardians-heading"]').text()
+            expect(guardians).toContain('Zweitkontakt')
+            expect(guardians).not.toContain('Erstkontakt')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     it('hides birth, last login and attendance without their flags and requests no login dates', async () => {
         const { wrapper, vm, student } = setupProfile({
             student: { birth_date: '2014-05-12', age: 12 },
@@ -549,7 +688,7 @@ describe('Course student profile dialog (Register mode)', () => {
         canceled.vm.open(canceled.student, 'overview')
         await flushPromises()
         expect(canceled.wrapper.get('[data-testid="student-status-chip-canceled"]').text()).toBe('Storniert')
-        expect(canceled.wrapper.text()).toContain('Storniert seit 02.11.2026')
+        expect(canceled.wrapper.text()).not.toContain('Kursstatus')
         canceled.wrapper.unmount()
 
         vi.mocked(axios.get).mockClear()
@@ -598,13 +737,13 @@ describe('Course student profile dialog (Register mode)', () => {
         attendanceMode.wrapper.unmount()
     })
 
-    it('emits undated entry creation with the original trigger and restores focus on close', async () => {
+    it('passes the original trigger and profile tab when starting an undated entry', async () => {
         const trigger = document.createElement('button')
         document.body.appendChild(trigger)
         const { wrapper, vm, student, store } = setupProfile({ props: { allowUndatedEntry: true } })
         const save = vi.spyOn(store, 'updateStudentMetadata').mockResolvedValue(true)
         try {
-            vm.open(student, 'overview', trigger)
+            vm.open(student, 'performance', trigger)
             await flushPromises()
             const newEntryButton = wrapper.findAll('v-btn').find(button => button.text() === 'Neuer Eintrag')
             expect(newEntryButton).toBeDefined()
@@ -613,6 +752,7 @@ describe('Course student profile dialog (Register mode)', () => {
             expect(wrapper.emitted('create-undated-entry')?.[0]).toEqual([
                 expect.objectContaining({ id: 12, course_student_id: 71 }),
                 trigger,
+                'performance',
             ])
             expect(vm.isOpen).toBe(false)
             expect(save).not.toHaveBeenCalled()

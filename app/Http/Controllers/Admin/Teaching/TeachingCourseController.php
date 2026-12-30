@@ -679,12 +679,19 @@ class TeachingCourseController extends Controller
         return response()->json(new CourseResource($course), 201);
     }
 
-    public function studentLoginDates(TeachingCourse $course, TeachingCourseStudentActivity $activity, TeachingCourseService $service): JsonResponse
+    public function studentLoginDates(Request $request, TeachingCourse $course, TeachingCourseStudentActivity $activity, TeachingCourseService $service): JsonResponse
     {
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor, 403, 'Sie haben keine Berechtigung');
         Gate::authorize('view', $course);
         $identityClasses = $actor->hasAnyRole(['admin', 'teaching_admin']) ? null : $service->officialClassHeadClasses($course, $actor);
+
+        if ($request->hasAny(['table_birth_details', 'table_last_login', 'table_guardians'])) {
+            $students = $this->tableStudentIdentityDetails($request, $course, $activity, $service, $identityClasses);
+
+            return response()->json(['data' => ['course_id' => $course->id, 'students' => $students]])
+                ->header('Cache-Control', 'private, no-store');
+        }
 
         $logins = $course->teaching_show_student_last_login
             ? $course->teachingCourseStudentsWithTrashed()
@@ -705,6 +712,90 @@ class TeachingCourseController extends Controller
 
         return response()->json(['data' => ['course_id' => $course->id, 'logins' => $logins]])
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function tableStudentIdentityDetails(
+        Request $request,
+        TeachingCourse $course,
+        TeachingCourseStudentActivity $activity,
+        TeachingCourseService $service,
+        ?array $identityClasses,
+    ): array {
+        $validated = $request->validate([
+            'table_birth_details' => ['sometimes', 'boolean'],
+            'table_last_login' => ['sometimes', 'boolean'],
+            'table_guardians' => ['sometimes', 'boolean'],
+            'course_student_id' => [Rule::requiredIf($request->boolean('table_guardians')), 'integer', 'min:1'],
+        ]);
+        $showBirth = (bool) ($validated['table_birth_details'] ?? false);
+        $showLogin = (bool) ($validated['table_last_login'] ?? false);
+        $showGuardians = (bool) ($validated['table_guardians'] ?? false);
+        if (! $showBirth && ! $showLogin && ! $showGuardians) {
+            return [];
+        }
+
+        $importColumns = 'id,school_id,schoolyear_id,user_id,class,exists_date';
+        if ($showBirth) {
+            $importColumns .= ',birth_date';
+        }
+        if ($showGuardians) {
+            $importColumns .= ',mother_name,mother_email,mother_phone_1,mother_phone_2,father_name,father_email,father_phone_1,father_phone_2';
+        }
+        $userColumns = 'id,school_id,import116_id'.($showLogin ? ',login_at' : '');
+
+        $memberships = $course->teachingCourseStudentsWithTrashed()
+            ->with(["user:{$userColumns}", "user.import116:{$importColumns}", "import116:{$importColumns}", "import116.user:{$userColumns}"]);
+        if (isset($validated['course_student_id'])) {
+            $memberships->whereKey($validated['course_student_id']);
+        }
+
+        $rows = [];
+        foreach ($memberships->get(['id', 'user_id', 'import116_id']) as $student) {
+            $account = $activity->resolve($student, $course);
+            $import = $student->import116 ?? $student->user?->import116;
+            if (($student->import116_id && ! $student->import116)
+                || ($student->user_id && (int) $account?->id !== (int) $student->user_id)
+                || ($import && ((int) $import->school_id !== (int) $course->school_id
+                    || (int) $import->schoolyear_id !== (int) $course->schoolyear_id
+                    || ($import->user_id && (int) $import->user_id !== (int) $account?->id)))
+                || ! $service->mayReadRosterIdentityDetails($course, $import, $identityClasses)) {
+                continue;
+            }
+
+            $row = ['course_student_id' => $student->id];
+            if ($showBirth) {
+                $row['birth_date'] = $import?->birth_date?->format('Y-m-d');
+                $row['age'] = $import?->birth_date?->age;
+            }
+            if ($showLogin) {
+                $row['login_at'] = StudentResource::formatLoginAt($account?->login_at);
+            }
+            if ($showGuardians) {
+                $row['guardians'] = $import?->exists_date ? $this->tableStudentGuardians($import) : [];
+            }
+            $rows[] = $row;
+        }
+
+        return $rows;
+    }
+
+    /** @return list<array{name: string, email: string, phones: list<string>}> */
+    private function tableStudentGuardians(Import116 $import): array
+    {
+        $contacts = [];
+        foreach (['mother', 'father'] as $prefix) {
+            $name = trim((string) $import->getAttribute("{$prefix}_name"));
+            $email = trim((string) $import->getAttribute("{$prefix}_email"));
+            $phones = array_values(array_unique(array_filter([
+                trim((string) $import->getAttribute("{$prefix}_phone_1")),
+                trim((string) $import->getAttribute("{$prefix}_phone_2")),
+            ], static fn (string $phone): bool => $phone !== '')));
+            if ($name !== '' || $email !== '' || $phones !== []) {
+                $contacts[] = ['name' => $name, 'email' => $email, 'phones' => $phones];
+            }
+        }
+
+        return $contacts;
     }
 
     /**

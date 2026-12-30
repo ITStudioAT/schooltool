@@ -25,6 +25,7 @@ use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationContr
 use App\Http\Controllers\TeachingExplanationGuestController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Services\FeatureRolloutService;
 use App\Services\ParentStudentAccessService;
 use App\Services\TeachingStudentFiles;
 use Illuminate\Auth\AuthenticationException;
@@ -276,6 +277,9 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
 
         Route::get('/admin/spiele/{any?}', $superAdminPage)->where('any', '.*')->name('admin.games');
         Route::get('/admin/speicher/{any?}', $superAdminPage)->where('any', '.*')->name('admin.storage');
+        Route::get('/admin/lizenzverwaltung', $superAdminPage)->name('admin.licenceManagement');
+        Route::get('/admin/userlizenzen', $superAdminPage)->name('admin.userLicenceManagement');
+        Route::get('/admin/userlizenzen/altbestand', $superAdminPage)->name('admin.legacyUserLicenceManagement');
     });
 
     Route::get('/admin/groups', function (): View {
@@ -283,6 +287,12 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
 
         return view('spa::admin');
     })->middleware(['auth:sanctum', 'web-allowed:scope:super_admin_access'])->name('admin.groups');
+
+    Route::get('/admin/funktionsfreigaben', function (): View {
+        abort_unless(app(FeatureRolloutService::class)->canManage(auth()->user()), 403);
+
+        return view('spa::admin');
+    })->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access'])->name('admin.featureRollouts');
 
     Route::get('/admin/{any?}', function () {
         return view('spa::admin');

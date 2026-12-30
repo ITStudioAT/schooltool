@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.60.6
+
+- Die Lizenzverwaltung unterscheidet Schul- und Userlizenzen. Nutzerkonten können eine eigene Lizenz erhalten, auch wenn ihre Schule keine Lizenz hat. Neue Funktionen lassen sich gezielt für Pilotgruppen freigeben.
+- Im Unterricht zeigt die Terminübersicht, welche Curriculumeinheiten bereits zugeordnet sind und bei welchen Terminen eine Zuordnung fehlt.
+- Für das Anmeldetool gibt es in der lokalen Administration eine Synchronisierung mit Vorschau. Die Dokumentation zum Anmelde- und Unterrichtstool wurde erweitert.
+
 ## 3.60.5
 
 - In der neuen Unterrichtsansicht bündelt die Schülerübersicht Leistungen, Anwesenheit und Notizen. In der Kurstabelle lassen sich Leistungsbalken sowie verfügbare E-Mail-Adressen und Geburtsdaten ein- oder ausblenden.

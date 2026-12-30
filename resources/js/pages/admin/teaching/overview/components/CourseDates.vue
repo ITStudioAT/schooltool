@@ -1,9 +1,9 @@
 <template>
     <v-card v-if="selected_course" class="w-100"
-        :class="{ 'course-dates-v4': v4Layout, 'course-dates-v4--single': v4Layout && !curriculaEnabled }"
+        :class="{ 'course-dates-v4': v4Layout }"
         color="transparent" flat rounded="0" :disabled="isGridDisabled">
         <v-card
-            v-if="semesterCount === 2"
+            v-if="semesterCount === 2 && !v4Layout"
             class="mt-3 mb-3"
             color="primary"
             data-testid="course-dates-semester-selection"
@@ -36,19 +36,70 @@
             </v-card-text>
         </v-card>
 
+        <header v-if="v4Layout && action !== 'new_course_dates'" class="date-workspace-bar">
+            <h2>Unterrichtstermine</h2>
+            <div class="date-workspace-controls">
+                <v-btn-toggle
+                    v-if="semesterCount === 2"
+                    :model-value="activeSemester"
+                    data-testid="course-dates-workspace-semester"
+                    aria-label="Semester"
+                    class="date-workspace-semesters"
+                    mandatory
+                    density="compact"
+                    color="primary"
+                    variant="text"
+                    :disabled="isEditingContent || isBusyDateUi"
+                    @update:model-value="selectWorkspaceSemester">
+                    <v-btn :value="1" size="small" class="text-none">1. Semester</v-btn>
+                    <v-btn :value="2" size="small" class="text-none">2. Semester</v-btn>
+                    <v-btn :value="3" size="small" class="text-none">Beide</v-btn>
+                </v-btn-toggle>
+                <div class="date-workspace-commands">
+                    <v-btn
+                        prepend-icon="mdi-plus"
+                        color="primary"
+                        variant="flat"
+                        class="text-none"
+                        :disabled="action !== '' || isBusyDateUi"
+                        @click="newDates">
+                        Termin hinzufügen
+                    </v-btn>
+                    <v-menu v-if="totalCourseDatesCount" location="bottom end">
+                        <template #activator="{ props }">
+                            <v-btn
+                                v-bind="props"
+                                icon="mdi-dots-horizontal"
+                                variant="outlined"
+                                density="comfortable"
+                                aria-label="Weitere Terminaktionen"
+                                :disabled="action !== '' || isBusyDateUi" />
+                        </template>
+                        <v-list density="compact">
+                            <v-list-item
+                                prepend-icon="mdi-calendar-remove-outline"
+                                title="Alle Termine löschen"
+                                base-color="error"
+                                @click="deleteAllDatesDialogOpen = true" />
+                        </v-list>
+                    </v-menu>
+                </div>
+            </div>
+        </header>
+
         <!-- Termine und Curriculum (Anzeige) -->
         <div
             v-if="selected_course && action != 'new_course_dates'"
             class="course-dates-panels"
             :style="!curriculaEnabled ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined"
             :class="[
-                semesterCount === 2 ? 'mt-0' : 'mt-4',
+                v4Layout || semesterCount === 2 ? 'mt-0' : 'mt-4',
                 {
-                    'course-dates-panels--connector-visible': selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked,
+                    'course-dates-panels--connector-visible': !v4Layout && selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked,
                 },
             ]">
         <v-card variant="outlined" class="course-dates-panel">
-            <v-card-title class="text-subtitle-1 d-flex align-center ga-2 flex-wrap">
+            <v-card-title v-if="!v4Layout" class="text-subtitle-1 d-flex align-center ga-2 flex-wrap">
                 <v-icon size="18">mdi-calendar-check</v-icon>
                 Termine
                 <v-chip v-if="displayedCourseDates?.length" size="x-small" color="primary" variant="tonal">
@@ -82,35 +133,34 @@
                     :disabled="isEditingContent || isSavingContent || action === 'new_course_dates'"
                     @click="newDates" />
             </v-card-title>
-            <v-divider />
+            <v-divider v-if="!v4Layout" />
             <v-card-text class="pa-0">
+                <template v-if="!v4Layout">
                 <v-list density="compact" class="course-dates-grid">
-                    <template v-for="(courseDate, cdIdx) in displayedCourseDates" :key="courseDate.id">
+                    <template v-for="(courseDate, cdIdx) in dateDetailRows" :key="courseDate.id">
                     <v-list-item
                         :ref="highlightedDateId === courseDate.id ? 'highlightedDateItem' : undefined"
                         :disabled="(isEditingContent && editing_content_id !== courseDate.id) || isSavingContent"
-                        :class="courseDateRowClass(courseDate)"
-                        :style="courseDateHighlightStyle(courseDate, cdIdx)">
-                        <div class="d-flex flex-column ga-2 w-100 h-100 cursor-pointer" @click="selectCourseDate(courseDate)">
+                        :class="v4Layout ? 'date-workspace-detail' : courseDateRowClass(courseDate)"
+                        :data-marking="v4Layout ? courseDateRowMarkingColor(courseDate) : undefined"
+                        :style="v4Layout ? undefined : courseDateHighlightStyle(courseDate, cdIdx)">
+                        <div class="d-flex flex-column ga-2 w-100 h-100" :class="{ 'cursor-pointer': !v4Layout }" @click="!v4Layout && selectCourseDate(courseDate)">
                             <div class="course-date-header d-flex align-start ga-2 w-100">
                                 <div class="course-date-left d-flex flex-column">
                                     <div class="course-date-summary ga-2" :class="{ 'd-flex align-center flex-wrap': !v4Layout }">
                                         <div class="course-date-when">
-                                            <button
-                                                v-if="v4Layout"
-                                                class="course-date-title course-date-select"
-                                                type="button"
-                                                :disabled="isBusyDateUi"
-                                                :aria-pressed="selected_courseDate?.id === courseDate.id"
-                                                @click.stop="selectCourseDate(courseDate)">
-                                                {{ getWeekday(courseDate.date) }}, {{ formatDate(courseDate.date) }}
-                                            </button>
+                                            <h3 v-if="v4Layout" class="date-workspace-date-title" data-testid="course-dates-focused-date">
+                                                {{ formatWorkspaceDate(courseDate.date) }}
+                                            </h3>
                                             <div v-else class="course-date-title">
                                                 {{ getWeekday(courseDate.date) }}, {{ formatDate(courseDate.date) }}
                                             </div>
                                             <div v-if="courseDate.hours?.length" class="course-date-hours">
                                                 <v-chip v-for="h in courseDate.hours" :key="h" size="x-small" variant="tonal">{{ h }}. Std</v-chip>
                                             </div>
+                                            <span v-if="v4Layout && workspaceDateOutsideSemester" class="date-workspace-outside">
+                                                Außerhalb des gewählten Semesters
+                                            </span>
                                         </div>
                                         <div class="course-date-details">
                                             <div class="course-date-badges">
@@ -123,12 +173,12 @@
                                                     {{ isDateToday(courseDate) ? 'Heute' : 'Nächster' }}
                                                 </v-chip>
                                                 <v-chip
-                                                    v-if="hasStatus(courseDate, 'free') && courseDate.free_reason"
+                                                    v-if="hasStatus(courseDate, 'free') && (v4Layout || courseDate.free_reason)"
                                                     size="x-small"
                                                     color="success"
                                                     variant="outlined"
                                                     class="course-date-free-reason">
-                                                    {{ courseDate.free_reason }}
+                                                    {{ courseDate.free_reason || 'Freier Tag' }}
                                                 </v-chip>
                                             </div>
                                         </div>
@@ -136,7 +186,7 @@
                                 </div>
                                 <div class="course-date-actions d-flex align-center ga-1 flex-shrink-0" @click.stop>
                                     <v-chip
-                                        v-if="hasStatus(courseDate, 'free')"
+                                        v-if="hasStatus(courseDate, 'free') && !v4Layout"
                                         size="x-small"
                                         color="success"
                                         variant="flat"
@@ -144,29 +194,36 @@
                                         E
                                     </v-chip>
                                     <v-btn
-                                        v-else
-                                        size="x-small"
+                                        v-else-if="!hasStatus(courseDate, 'free')"
+                                        :size="v4Layout ? 'small' : 'x-small'"
+                                        :prepend-icon="v4Layout ? 'mdi-calendar-remove-outline' : undefined"
+                                        class="text-none"
                                         :color="hasStatus(courseDate, 'entfaellt') ? 'success' : 'default'"
                                         :variant="hasStatus(courseDate, 'entfaellt') ? 'flat' : 'outlined'"
-                                        :disabled="isBusyDateUi"
+                                        :disabled="isBusyDateUi || (v4Layout && isEditingContent)"
                                         :loading="isDateMutationPending('toggle-status', courseDate.id)"
                                         title="Entfällt (kursspezifisch)"
                                         aria-label="Entfällt (kursspezifisch)"
+                                        :aria-pressed="hasStatus(courseDate, 'entfaellt')"
                                         @click="toggleStatus(courseDate, 'entfaellt')">
-                                        E
+                                        {{ v4Layout ? 'Entfällt' : 'E' }}
                                     </v-btn>
                                     <v-btn
-                                        size="x-small"
+                                        :size="v4Layout ? 'small' : 'x-small'"
+                                        :prepend-icon="v4Layout ? 'mdi-clipboard-check-outline' : undefined"
+                                        class="text-none"
                                         :color="hasStatus(courseDate, 'pruefung') ? 'warning' : 'default'"
                                         :variant="hasStatus(courseDate, 'pruefung') ? 'flat' : 'outlined'"
-                                        :disabled="isBusyDateUi"
+                                        :disabled="isBusyDateUi || (v4Layout && isEditingContent)"
                                         :loading="isDateMutationPending('toggle-status', courseDate.id)"
                                         title="Prüfung markieren"
                                         aria-label="Prüfung markieren"
+                                        :aria-pressed="hasStatus(courseDate, 'pruefung')"
                                         @click="toggleStatus(courseDate, 'pruefung')">
-                                        P
+                                        {{ v4Layout ? 'Prüfung' : 'P' }}
                                     </v-btn>
                                     <v-btn
+                                        v-if="!v4Layout"
                                         icon="mdi-pencil"
                                         size="x-small"
                                         color="primary"
@@ -178,12 +235,12 @@
                                     <v-btn
                                         v-if="delete_date_id !== courseDate.id"
                                         icon="mdi-delete"
-                                        size="x-small"
+                                        :size="v4Layout ? 'small' : 'x-small'"
                                         color="warning"
                                         variant="tonal"
                                         title="Termin löschen"
                                         aria-label="Termin löschen"
-                                        :disabled="isEditingContent || isSavingContent"
+                                        :disabled="isEditingContent || isBusyDateUi"
                                         @click="delete_date_id = courseDate.id" />
                                     <v-btn
                                         v-if="delete_date_id === courseDate.id"
@@ -208,14 +265,58 @@
                                         @click="deleteDate(courseDate)" />
                                     </div>
                                 </div>
-                            <div v-if="courseDateHasContent(courseDate)" class="course-date-detail">
-                                <span class="course-date-detail__label">
-                                    <v-icon icon="mdi-text-box-outline" size="16" />
-                                    Stoff
+                            <div v-if="v4Layout || courseDateHasContent(courseDate)" class="course-date-detail">
+                                <div class="course-date-detail__heading">
+                                    <span class="course-date-detail__label">
+                                        <v-icon icon="mdi-text-box-outline" size="16" />
+                                        {{ v4Layout ? 'Unterrichtsstoff' : 'Stoff' }}
+                                    </span>
+                                    <v-btn
+                                        v-if="v4Layout && !isEditingContent"
+                                        prepend-icon="mdi-pencil-outline"
+                                        variant="text"
+                                        color="primary"
+                                        size="small"
+                                        class="text-none"
+                                        :disabled="isBusyDateUi"
+                                        @click.stop="startEditContent(courseDate)">
+                                        {{ courseDateHasContent(courseDate) ? 'Bearbeiten' : 'Stoff eintragen' }}
+                                    </v-btn>
+                                </div>
+                                <span
+                                    v-if="!v4Layout || editing_content_id !== courseDate.id"
+                                    class="course-date-inline-content text-body-2 text-medium-emphasis">
+                                    {{ courseDateHasContent(courseDate) ? courseDateInlineContent(courseDate) : 'Noch kein Stoff eingetragen.' }}
                                 </span>
-                                <span class="course-date-inline-content text-body-2 text-medium-emphasis">
-                                    {{ courseDateInlineContent(courseDate) }}
-                                </span>
+                            </div>
+                            <div v-if="editing_content_id === courseDate.id" :class="v4Layout ? 'date-workspace-editor' : 'pl-6 pr-2 pb-2'" @click.stop>
+                                <div class="d-flex flex-column ga-2">
+                                    <ItsRichTextEditor
+                                        v-model="content_drafts[courseDate.id]"
+                                        :disabled="isSavingContent"
+                                        :ref="`contentField-${courseDate.id}`" />
+                                    <div class="d-flex align-center ga-2">
+                                        <v-btn
+                                            :size="v4Layout ? 'small' : 'x-small'"
+                                            :color="v4Layout ? 'primary' : 'warning'"
+                                            :variant="v4Layout ? 'text' : 'flat'"
+                                            :icon="v4Layout ? undefined : 'mdi-close'"
+                                            aria-label="Abbrechen"
+                                            class="text-none"
+                                            :disabled="isSavingContent"
+                                            @click="cancelEditContent(courseDate)">{{ v4Layout ? 'Abbrechen' : '' }}</v-btn>
+                                        <v-btn
+                                            :size="v4Layout ? 'small' : 'x-small'"
+                                            color="success"
+                                            variant="flat"
+                                            @click="saveContent(courseDate)"
+                                            :icon="v4Layout ? undefined : 'mdi-content-save'"
+                                            aria-label="Speichern"
+                                            class="text-none"
+                                            :disabled="isSavingContent"
+                                            :loading="saving_content_id === courseDate.id">{{ v4Layout ? 'Speichern' : '' }}</v-btn>
+                                    </div>
+                                </div>
                             </div>
                             <div v-if="courseWorksForDate(courseDate).length" class="course-date-detail">
                                 <span class="course-date-detail__label">
@@ -233,6 +334,7 @@
                                         :color="work.isGroupWork ? 'success' : 'primary'"
                                         class="course-date-work-chip cursor-pointer"
                                         :title="work.title"
+                                        :disabled="v4Layout && (isEditingContent || isBusyDateUi)"
                                         @click.stop="openCourseWork(work)">
                                         <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(courseDate.date)" />
                                         {{ work.label }}
@@ -333,44 +435,607 @@
                                                     @click.stop="openAdoptedMaterialOverview(material)">
                                                     <v-icon size="13" class="mr-1">{{ attachmentIcon(attachment) }}</v-icon>
                                                     <span class="flex-grow-1">{{ attachment.name }}</span>
-                                                    <span class="text-medium-emphasis ml-1">{{ attachment.mime_type || 'Datei' }}</span>
+                                                    <span v-if="!v4Layout" class="text-medium-emphasis ml-1">{{ attachment.mime_type || 'Datei' }}</span>
                                                 </div>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                            <div v-if="editing_content_id === courseDate.id" class="pl-6 pr-2 pb-2" @click.stop>
-                                <div class="d-flex flex-column ga-2">
-                                    <ItsRichTextEditor
-                                        v-model="content_drafts[courseDate.id]"
-                                        :disabled="isSavingContent"
-                                        :ref="`contentField-${courseDate.id}`" />
-                                    <div class="d-flex align-center ga-2">
-                                        <v-btn size="x-small" color="warning" variant="flat" @click="cancelEditContent(courseDate)" icon="mdi-close" :disabled="isSavingContent" />
-                                        <v-btn
-                                            size="x-small"
-                                            color="success"
-                                            variant="flat"
-                                            @click="saveContent(courseDate)"
-                                            icon="mdi-content-save"
-                                            :disabled="isSavingContent"
-                                            :loading="saving_content_id === courseDate.id" />
-                                    </div>
-                                </div>
-                            </div>
                         </div>
                     </v-list-item>
                     </template>
-                    <v-list-item v-if="!displayedCourseDates?.length">
-                        <v-list-item-title class="text-caption text-medium-emphasis">Keine Termine vorhanden.</v-list-item-title>
+                    <v-list-item v-if="!dateDetailRows.length">
+                        <v-list-item-title class="text-caption text-medium-emphasis">
+                            Keine Termine vorhanden.
+                        </v-list-item-title>
                     </v-list-item>
                 </v-list>
+                </template>
+
+                <div v-else class="assignment-overview" data-testid="course-dates-assignment-overview">
+                    <section class="assignment-curriculum-context" aria-label="Kurs-Curriculum" data-testid="assignment-curriculum-context">
+                        <div v-if="!curriculaEnabled" class="text-body-2 text-medium-emphasis">
+                            Curricula sind für diesen Kurs deaktiviert.
+                        </div>
+                        <template v-else-if="selectedCourseCurriculumId">
+                            <div class="assignment-curriculum-context-info">
+                                <v-icon icon="mdi-book-open-variant" size="20" color="primary" aria-hidden="true" />
+                                <span class="text-body-2 text-medium-emphasis">Kurs-Curriculum</span>
+                                <strong class="assignment-curriculum-title">{{ selectedCourseCurriculumTitle }}</strong>
+                                <v-chip v-if="selectedCourseCurriculumUnitCount" size="x-small" color="primary" variant="tonal">
+                                    {{ selectedCourseCurriculumUnitCount }} {{ selectedCourseCurriculumUnitCount === 1 ? 'Einheit' : 'Einheiten' }}
+                                </v-chip>
+                            </div>
+                            <div class="d-flex align-center flex-wrap ga-1">
+                                <v-btn
+                                    variant="text"
+                                    size="small"
+                                    color="primary"
+                                    class="text-none assignment-secondary-btn"
+                                    :disabled="curriculumAssignmentLoading || curriculumAssignmentSaving || isBusyDateUi || isEditingContent"
+                                    @click="openCurriculumAssignmentDialog">
+                                    Wechseln
+                                </v-btn>
+                                <v-btn
+                                    data-testid="remove-course-curriculum"
+                                    variant="text"
+                                    size="small"
+                                    color="error"
+                                    class="text-none assignment-secondary-btn"
+                                    :disabled="curriculumRemovalSaving || isEditingContent || isBusyDateUi"
+                                    @click="openCurriculumRemovalDialog">
+                                    Entfernen
+                                </v-btn>
+                            </div>
+                        </template>
+                        <template v-else>
+                            <span class="text-body-2 text-medium-emphasis">Diesem Kurs ist kein Curriculum zugewiesen.</span>
+                            <v-btn
+                                color="primary"
+                                variant="tonal"
+                                prepend-icon="mdi-plus"
+                                class="text-none assignment-secondary-btn"
+                                :disabled="curriculumAssignmentLoading || curriculumAssignmentSaving || isBusyDateUi || isEditingContent"
+                                @click="openCurriculumAssignmentDialog">
+                                Curriculum hinzufügen
+                            </v-btn>
+                        </template>
+                    </section>
+
+                    <div class="assignment-filter-bar">
+                        <div ref="assignmentFilters" class="assignment-filters d-flex flex-wrap ga-2" role="group" aria-label="Zuordnung filtern" data-testid="course-dates-assignment-filter">
+                            <v-btn
+                                :variant="assignmentFilter === 'all' ? 'flat' : 'outlined'"
+                                :color="assignmentFilter === 'all' ? 'primary' : 'default'"
+                                size="small"
+                                class="text-none assignment-filter-btn"
+                                :aria-pressed="assignmentFilter === 'all' ? 'true' : 'false'"
+                                data-testid="assignment-filter-all"
+                                @click="assignmentFilter = 'all'">
+                                Alle <span class="assignment-filter-count">{{ assignmentFilterCounts.all }}</span>
+                            </v-btn>
+                            <v-btn
+                                :variant="assignmentFilter === 'unassigned' ? 'flat' : 'outlined'"
+                                :color="assignmentFilter === 'unassigned' ? 'primary' : 'default'"
+                                size="small"
+                                class="text-none assignment-filter-btn"
+                                :aria-pressed="assignmentFilter === 'unassigned' ? 'true' : 'false'"
+                                data-testid="assignment-filter-unassigned"
+                                @click="assignmentFilter = 'unassigned'">
+                                Ohne Zuordnung <span class="assignment-filter-count">{{ assignmentFilterCounts.unassigned }}</span>
+                            </v-btn>
+                            <v-btn
+                                :variant="assignmentFilter === 'assigned' ? 'flat' : 'outlined'"
+                                :color="assignmentFilter === 'assigned' ? 'primary' : 'default'"
+                                size="small"
+                                class="text-none assignment-filter-btn"
+                                :aria-pressed="assignmentFilter === 'assigned' ? 'true' : 'false'"
+                                data-testid="assignment-filter-assigned"
+                                @click="assignmentFilter = 'assigned'">
+                                Mit Zuordnung <span class="assignment-filter-count">{{ assignmentFilterCounts.assigned }}</span>
+                            </v-btn>
+                        </div>
+                        <p class="assignment-filter-note text-caption text-medium-emphasis">
+                            Freie und entfallene Termine zählen nicht zu den offenen Zuordnungen.
+                        </p>
+                    </div>
+
+                    <p v-if="workspacePlanningStatus && !unitPickerOpen" class="assignment-overview-status text-body-2" role="status" aria-live="polite">
+                        {{ workspacePlanningStatus }}
+                    </p>
+
+                    <div class="assignment-table-wrap">
+                        <table class="assignment-table" data-testid="course-dates-assignment-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="assignment-col-date">Termin</th>
+                                    <th scope="col" class="assignment-col-units">Curriculum-Zuordnung</th>
+                                    <th scope="col" class="assignment-col-actions">Aktion</th>
+                                </tr>
+                            </thead>
+                            <tbody v-for="row in filteredAssignmentOverviewRows" :key="`overview-body-${row.courseDate.id}`">
+                                <tr
+                                    class="assignment-row"
+                                    :class="{ 'assignment-row--highlighted': row.isHighlighted, 'assignment-row--open': assignmentDetailDateId === row.courseDate.id }"
+                                    :aria-current="row.isHighlighted ? 'true' : undefined"
+                                    :data-date-id="row.courseDate.id"
+                                    :data-testid="`assignment-row-${row.courseDate.id}`">
+                                    <td class="assignment-cell assignment-cell--date">
+                                        <div class="assignment-date-title">{{ getWeekday(row.courseDate.date) }}, {{ formatDate(row.courseDate.date) }}</div>
+                                        <div v-if="row.courseDate.hours?.length" class="assignment-date-hours text-caption text-medium-emphasis">
+                                            {{ row.courseDate.hours.join(', ') }}. Std
+                                        </div>
+                                        <div class="assignment-date-badges d-flex flex-wrap ga-1 mt-1">
+                                            <v-chip
+                                                v-if="highlightedDateId === row.courseDate.id"
+                                                size="x-small"
+                                                :color="isDateToday(row.courseDate) ? 'success' : 'primary'"
+                                                variant="tonal"
+                                                class="font-weight-bold">
+                                                {{ isDateToday(row.courseDate) ? 'Heute' : 'Nächster' }}
+                                            </v-chip>
+                                            <v-chip
+                                                v-if="row.statusKind === 'free'"
+                                                size="x-small"
+                                                color="success"
+                                                variant="tonal"
+                                                class="course-date-free-reason">
+                                                {{ row.courseDate.free_reason || 'Freier Tag' }}
+                                            </v-chip>
+                                            <v-chip
+                                                v-if="row.statusKind === 'cancelled'"
+                                                size="x-small"
+                                                color="warning"
+                                                variant="tonal">
+                                                Entfällt
+                                            </v-chip>
+                                            <v-chip
+                                                v-if="hasStatus(row.courseDate, 'pruefung')"
+                                                size="x-small"
+                                                color="warning"
+                                                variant="outlined">
+                                                Prüfung
+                                            </v-chip>
+                                            <v-chip v-if="row.isOutsideSemester" size="x-small" color="primary" variant="outlined">
+                                                Außerhalb des Zeitraums
+                                            </v-chip>
+                                        </div>
+                                    </td>
+                                    <td class="assignment-cell assignment-cell--units">
+                                        <ul v-if="row.linkedUnits.length" class="assignment-unit-list">
+                                            <li v-for="item in row.linkedUnits" :key="item.key" class="assignment-unit-item">
+                                                <v-icon icon="mdi-link-variant" size="15" color="success" class="assignment-unit-icon" aria-hidden="true" />
+                                                <span class="assignment-unit-name">{{ item.title }}</span>
+                                                <span class="assignment-unit-topic text-caption text-medium-emphasis">{{ item.topicTitle }}</span>
+                                            </li>
+                                        </ul>
+                                        <div v-else class="assignment-unassigned-text" :class="`assignment-unassigned-text--${row.statusKind}`">
+                                            <template v-if="row.statusKind === 'free'">
+                                                Freier Tag<template v-if="row.courseDate.free_reason"> · {{ row.courseDate.free_reason }}</template>
+                                            </template>
+                                            <template v-else-if="row.statusKind === 'cancelled'">
+                                                Entfällt · kein regulärer Unterricht
+                                            </template>
+                                            <template v-else>Noch nicht zugeordnet</template>
+                                        </div>
+                                    </td>
+                                    <td class="assignment-cell assignment-cell--actions">
+                                        <div class="assignment-row-actions d-flex flex-wrap align-center ga-2">
+                                            <v-btn
+                                                color="primary"
+                                                variant="flat"
+                                                size="small"
+                                                class="text-none assignment-primary-btn"
+                                                min-height="44"
+                                                :data-testid="`assign-units-${row.courseDate.id}`"
+                                                :disabled="isAssignmentPrimaryDisabled(row.courseDate)"
+                                                @click.stop="openUnitPicker(row.courseDate, $event)">
+                                                {{ row.primaryActionLabel }}
+                                            </v-btn>
+                                            <v-btn
+                                                variant="outlined"
+                                                size="small"
+                                                class="text-none assignment-detail-btn"
+                                                min-height="44"
+                                                :aria-expanded="assignmentDetailDateId === row.courseDate.id ? 'true' : 'false'"
+                                                :aria-controls="`assignment-detail-${row.courseDate.id}`"
+                                                :data-testid="`assignment-details-${row.courseDate.id}`"
+                                                :disabled="isEditingContent && editing_content_id !== row.courseDate.id"
+                                                @click.stop="toggleAssignmentDetails(row.courseDate)">
+                                                Termindetails
+                                            </v-btn>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr
+                                    v-if="assignmentDetailDateId === row.courseDate.id || editing_content_id === row.courseDate.id"
+                                    :id="`assignment-detail-${row.courseDate.id}`"
+                                    class="assignment-detail-row"
+                                    :data-testid="`assignment-detail-${row.courseDate.id}`">
+                                    <td colspan="3" class="assignment-detail-cell">
+                                        <div class="assignment-detail-top">
+                                            <h3 class="text-subtitle-1 font-weight-bold">Termindetails · {{ formatDate(row.courseDate.date) }}</h3>
+                                            <v-btn
+                                                size="small"
+                                                variant="text"
+                                                class="text-none assignment-secondary-btn"
+                                                :disabled="editing_content_id === row.courseDate.id"
+                                                @click.stop="closeAssignmentDetails(row.courseDate)">
+                                                Schließen
+                                            </v-btn>
+                                        </div>
+
+                                        <div class="assignment-detail-actions d-flex flex-wrap ga-2 mb-3">
+                                            <v-btn
+                                                v-if="row.statusKind !== 'free'"
+                                                size="small"
+                                                prepend-icon="mdi-calendar-remove-outline"
+                                                class="text-none assignment-secondary-btn"
+                                                :color="hasStatus(row.courseDate, 'entfaellt') ? 'success' : 'default'"
+                                                :variant="hasStatus(row.courseDate, 'entfaellt') ? 'flat' : 'outlined'"
+                                                :disabled="isBusyDateUi || isEditingContent"
+                                                :loading="isDateMutationPending('toggle-status', row.courseDate.id)"
+                                                aria-label="Entfällt (kursspezifisch)"
+                                                :aria-pressed="hasStatus(row.courseDate, 'entfaellt')"
+                                                @click="toggleStatus(row.courseDate, 'entfaellt')">
+                                                Entfällt
+                                            </v-btn>
+                                            <v-btn
+                                                size="small"
+                                                prepend-icon="mdi-clipboard-check-outline"
+                                                class="text-none assignment-secondary-btn"
+                                                :color="hasStatus(row.courseDate, 'pruefung') ? 'warning' : 'default'"
+                                                :variant="hasStatus(row.courseDate, 'pruefung') ? 'flat' : 'outlined'"
+                                                :disabled="isBusyDateUi || isEditingContent"
+                                                :loading="isDateMutationPending('toggle-status', row.courseDate.id)"
+                                                aria-label="Prüfung markieren"
+                                                :aria-pressed="hasStatus(row.courseDate, 'pruefung')"
+                                                @click="toggleStatus(row.courseDate, 'pruefung')">
+                                                Prüfung
+                                            </v-btn>
+                                            <v-btn
+                                                v-if="delete_date_id !== row.courseDate.id"
+                                                icon="mdi-delete"
+                                                size="small"
+                                                color="warning"
+                                                variant="tonal"
+                                                title="Termin löschen"
+                                                aria-label="Termin löschen"
+                                                :disabled="isEditingContent || isBusyDateUi"
+                                                @click="delete_date_id = row.courseDate.id" />
+                                            <template v-if="delete_date_id === row.courseDate.id">
+                                                <v-btn
+                                                    size="small"
+                                                    variant="tonal"
+                                                    color="success"
+                                                    class="text-none assignment-secondary-btn"
+                                                    :disabled="isEditingContent || isSavingContent"
+                                                    @click="delete_date_id = null">
+                                                    Löschen abbrechen
+                                                </v-btn>
+                                                <v-btn
+                                                    size="small"
+                                                    color="error"
+                                                    variant="flat"
+                                                    class="text-none assignment-secondary-btn"
+                                                    :disabled="isBusyDateUi"
+                                                    :loading="isDateMutationPending('delete-date', row.courseDate.id)"
+                                                    @click="deleteDate(row.courseDate)">
+                                                    Endgültig löschen
+                                                </v-btn>
+                                            </template>
+                                        </div>
+
+                                        <div class="assignment-detail-doku">
+                                            <div class="assignment-detail-section-head">
+                                                <h4 class="text-body-1 font-weight-bold">Unterrichtsdokumentation</h4>
+                                                <v-btn
+                                                    v-if="editing_content_id !== row.courseDate.id"
+                                                    prepend-icon="mdi-pencil-outline"
+                                                    variant="text"
+                                                    color="primary"
+                                                    size="small"
+                                                    class="text-none assignment-secondary-btn"
+                                                    :disabled="isBusyDateUi || isEditingContent"
+                                                    @click.stop="startWorkspaceContentEdit(row.courseDate)">
+                                                    {{ courseDateHasContent(row.courseDate) ? 'Bearbeiten' : 'Stoff eintragen' }}
+                                                </v-btn>
+                                            </div>
+                                            <p v-if="editing_content_id !== row.courseDate.id" class="course-date-inline-content text-body-2 text-medium-emphasis">
+                                                {{ courseDateHasContent(row.courseDate) ? courseDateInlineContent(row.courseDate) : 'Noch kein Stoff eingetragen.' }}
+                                            </p>
+                                            <div v-if="editing_content_id === row.courseDate.id" class="date-workspace-editor" @click.stop>
+                                                <div class="d-flex flex-column ga-2">
+                                                    <ItsRichTextEditor
+                                                        v-model="content_drafts[row.courseDate.id]"
+                                                        :disabled="isSavingContent"
+                                                        :ref="`contentField-${row.courseDate.id}`" />
+                                                    <div class="d-flex align-center ga-2">
+                                                        <v-btn
+                                                            size="small"
+                                                            color="primary"
+                                                            variant="text"
+                                                            aria-label="Abbrechen"
+                                                            class="text-none assignment-secondary-btn"
+                                                            :disabled="isSavingContent"
+                                                            @click="cancelEditContent(row.courseDate)">Abbrechen</v-btn>
+                                                        <v-btn
+                                                            size="small"
+                                                            color="success"
+                                                            variant="flat"
+                                                            @click="saveContent(row.courseDate)"
+                                                            aria-label="Speichern"
+                                                            class="text-none assignment-secondary-btn"
+                                                            :disabled="isSavingContent"
+                                                            :loading="saving_content_id === row.courseDate.id">Speichern</v-btn>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div v-if="courseDateAdoptedMaterials(row.courseDate).length" class="assignment-detail-materials">
+                                            <h4 class="text-body-2 font-weight-bold mb-2">
+                                                <v-icon icon="mdi-paperclip" size="16" class="mr-1" aria-hidden="true" />Materialien und Dateien
+                                            </h4>
+                                            <div class="course-date-curriculum-stack">
+                                                <div
+                                                    v-for="group in courseDateAdoptedMaterialGroups(row.courseDate)"
+                                                    :key="`${row.courseDate.id}-detail-group-${group.key}`"
+                                                    class="course-date-curriculum-stack__adopted-group">
+                                                    <div class="course-date-curriculum-stack__adopted-title d-flex align-center flex-wrap ga-1">
+                                                        <v-icon size="14" color="success" class="mr-1">mdi-link-variant</v-icon>
+                                                        <span class="flex-grow-1">{{ group.title }}</span>
+                                                        <template v-if="group.duplicateSingleMaterial">
+                                                            <v-btn v-if="group.materials[0].attachments?.length" size="small" variant="text" prepend-icon="mdi-paperclip" class="text-none assignment-secondary-btn" :title="adoptedAttachmentVisibilityTitle(group.materials[0])" @click.stop="openAdoptedMaterialOverview(group.materials[0])">Dateien</v-btn>
+                                                            <v-chip v-if="group.materials[0].type" size="x-small" variant="tonal" color="primary">{{ group.materials[0].type }}</v-chip>
+                                                            <v-btn icon="mdi-link-off" size="small" variant="text" color="error" title="Verknüpfung mit diesem Termin lösen" :disabled="isCurriculumUnlinkDisabled || adoptSaving" :loading="deletingAdoptedId === group.materials[0].id" @click.stop="deleteAdoptedMaterialGroup(group.materials[0])" />
+                                                        </template>
+                                                    </div>
+                                                    <div
+                                                        v-for="material in group.materials"
+                                                        v-show="!group.duplicateSingleMaterial"
+                                                        :key="`${row.courseDate.id}-detail-material-${material.id}`"
+                                                        class="course-date-curriculum-stack__adopted-material">
+                                                        <div class="d-flex align-center flex-wrap ga-1">
+                                                            <template v-if="material.attachments && material.attachments.length">
+                                                                <v-btn size="small" variant="text" prepend-icon="mdi-paperclip" class="text-none assignment-secondary-btn" :title="adoptedAttachmentVisibilityTitle(material)" @click.stop="openAdoptedMaterialOverview(material)">Dateien</v-btn>
+                                                                <v-icon size="14" aria-hidden="true" :color="adoptedAttachmentVisibilityColor(material)">{{ adoptedAttachmentVisibilityIcon(material) }}</v-icon>
+                                                            </template>
+                                                            <span class="flex-grow-1">{{ material.title }}</span>
+                                                            <v-chip v-if="material.type" size="x-small" variant="tonal" color="primary">{{ material.type }}</v-chip>
+                                                            <v-btn icon="mdi-link-off" size="small" variant="text" color="error" title="Verknüpfung mit diesem Termin lösen" :disabled="isCurriculumUnlinkDisabled || adoptSaving" :loading="deletingAdoptedId === material.id" @click.stop="deleteAdoptedMaterialGroup(material)" />
+                                                        </div>
+                                                        <div v-if="material.attachments && material.attachments.length" class="course-date-curriculum-stack__adopted-attachments">
+                                                            <div
+                                                                v-for="attachment in material.attachments"
+                                                                :key="`${row.courseDate.id}-detail-attachment-${material.id}-${attachment.id}`"
+                                                                class="course-date-curriculum-stack__adopted-attachment d-flex align-center"
+                                                                @click.stop="openAdoptedMaterialOverview(material)">
+                                                                <v-icon size="13" class="mr-1">{{ attachmentIcon(attachment) }}</v-icon>
+                                                                <span class="flex-grow-1">{{ attachment.name }}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div v-if="courseWorksForDate(row.courseDate).length" class="assignment-detail-extras">
+                                            <span class="text-caption font-weight-bold text-medium-emphasis">Arbeiten</span>
+                                            <div class="d-flex flex-wrap ga-1">
+                                                <v-chip
+                                                    v-for="work in courseWorksForDate(row.courseDate)"
+                                                    :key="work.key"
+                                                    tag="button"
+                                                    type="button"
+                                                    size="small"
+                                                    variant="tonal"
+                                                    :color="work.isGroupWork ? 'success' : 'primary'"
+                                                    class="course-date-work-chip cursor-pointer"
+                                                    :title="work.title"
+                                                    :disabled="isEditingContent || isBusyDateUi"
+                                                    @click.stop="openCourseWork(work)">
+                                                    <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(row.courseDate.date)" />
+                                                    {{ work.label }}
+                                                </v-chip>
+                                            </div>
+                                        </div>
+                                        <div v-if="courseGamesForDate(row.courseDate).length" class="assignment-detail-extras">
+                                            <span class="text-caption font-weight-bold text-medium-emphasis">Spiele</span>
+                                            <div class="d-flex flex-wrap ga-1">
+                                                <v-chip
+                                                    v-for="gameTitle in courseGamesForDate(row.courseDate)"
+                                                    :key="gameTitle"
+                                                    size="small"
+                                                    color="secondary"
+                                                    variant="tonal">
+                                                    {{ gameTitle }}
+                                                </v-chip>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                            <tbody v-if="!filteredAssignmentOverviewRows.length">
+                                <tr class="assignment-empty-row">
+                                    <td colspan="3" class="assignment-empty-cell text-body-2 text-medium-emphasis">
+                                        <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+                                            <span>{{ assignmentEmptyMessage }}</span>
+                                            <v-btn
+                                                v-if="assignmentFilter !== 'all' && dateDetailRows.length"
+                                                size="small"
+                                                variant="text"
+                                                color="primary"
+                                                class="text-none assignment-secondary-btn"
+                                                @click="assignmentFilter = 'all'">
+                                                Alle Termine anzeigen
+                                            </v-btn>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <v-dialog
+                        v-model="unitPickerOpen"
+                        max-width="780"
+                        scrollable
+                        :persistent="isUnitPickerBusy"
+                        aria-labelledby="unit-picker-title"
+                        data-testid="course-dates-unit-picker-dialog"
+                        @after-leave="restoreUnitPickerFocus">
+                        <v-card v-if="unitPickerOpen" class="unit-picker-card" data-testid="course-dates-unit-picker">
+                            <div class="unit-picker-header">
+                                <div class="unit-picker-header-text">
+                                    <h3 id="unit-picker-title" class="unit-picker-title">Einheit zuordnen</h3>
+                                    <div v-if="pickerCourseDate" class="unit-picker-date font-weight-medium">
+                                        {{ formatWorkspaceDate(pickerCourseDate.date) }}<span v-if="pickerCourseDate.hours?.length"> · {{ pickerCourseDate.hours.join(', ') }}. Std</span>
+                                    </div>
+                                    <div v-if="selectedCourseCurriculumTitle" class="text-caption text-medium-emphasis">
+                                        {{ selectedCourseCurriculumTitle }}
+                                    </div>
+                                </div>
+                                <v-btn
+                                    icon="mdi-close"
+                                    variant="text"
+                                    size="44"
+                                    aria-label="Picker schließen"
+                                    :disabled="isUnitPickerBusy"
+                                    @click="closeUnitPicker" />
+                            </div>
+                            <v-divider />
+                            <div class="unit-picker-body">
+                                <section class="unit-picker-current" aria-label="Aktuelle Zuordnungen">
+                                    <h4 class="text-subtitle-2 font-weight-medium mb-2">Aktuell zugeordnet an diesem Termin</h4>
+                                    <ul v-if="pickerLinkedUnits.length" class="unit-picker-linked-list">
+                                        <li v-for="item in pickerLinkedUnits" :key="`picker-linked-${item.key}`" class="unit-picker-linked-item">
+                                            <div class="unit-picker-unit-text">
+                                                <strong>{{ item.title }}</strong>
+                                                <span class="text-caption text-medium-emphasis">{{ item.topicTitle }}</span>
+                                            </div>
+                                            <v-btn
+                                                size="small"
+                                                variant="text"
+                                                color="error"
+                                                class="text-none unit-picker-action-btn"
+                                                :loading="unlinkingCurriculumAssignmentKey === curriculumUnitAssignmentKey(item.unit, item.assignment)"
+                                                :disabled="isCurriculumUnlinkDisabled"
+                                                @click.stop="unlinkUnitFromPicker(item.topic, item.unit, item.assignment)">
+                                                Lösen
+                                            </v-btn>
+                                        </li>
+                                    </ul>
+                                    <p v-else class="text-body-2 text-medium-emphasis mb-0">Noch keine Einheit zugeordnet.</p>
+                                </section>
+
+                                <v-alert
+                                    v-if="workspacePlanningStatus"
+                                    :type="unitPickerFeedbackType"
+                                    variant="tonal"
+                                    density="compact"
+                                    class="unit-picker-feedback my-4"
+                                    role="status">
+                                    {{ workspacePlanningStatus }}
+                                </v-alert>
+
+                                <v-progress-linear v-if="curriculumContentLoading" color="primary" indeterminate class="my-3" />
+
+                                <template v-if="selectedCourseCurriculumId && selectedCourseCurriculumUnitCount">
+                                    <v-text-field
+                                        v-model="curriculumUnitSearch"
+                                        type="search"
+                                        label="Thema oder Einheit suchen"
+                                        prepend-inner-icon="mdi-magnify"
+                                        variant="outlined"
+                                        density="compact"
+                                        clearable
+                                        hide-details="auto"
+                                        aria-label="Curriculum-Einheit suchen"
+                                        class="unit-picker-search mb-2" />
+                                    <ul v-if="workspaceVisibleCurriculumUnits.length" class="unit-picker-unit-list">
+                                        <li v-for="unitRow in workspaceVisibleCurriculumUnits" :key="`picker-unit-${unitRow.key}`" class="unit-picker-unit-row">
+                                            <div class="unit-picker-unit-text">
+                                                <strong>{{ unitRow.title }}</strong>
+                                                <span class="text-caption text-medium-emphasis">{{ unitRow.topicTitle }}</span>
+                                            </div>
+                                            <div class="unit-picker-unit-actions d-flex align-center ga-2">
+                                                <template v-if="curriculumUnitAssignmentForDate(unitRow.unit, pickerCourseDate)">
+                                                    <span class="unit-picker-linked-status text-body-2">
+                                                        <v-icon icon="mdi-check-circle" size="16" color="success" class="mr-1" aria-hidden="true" />Verknüpft
+                                                    </span>
+                                                    <v-btn
+                                                        size="small"
+                                                        variant="text"
+                                                        color="error"
+                                                        class="text-none unit-picker-action-btn"
+                                                        :loading="unlinkingCurriculumAssignmentKey === curriculumUnitAssignmentKey(unitRow.unit, curriculumUnitAssignmentForDate(unitRow.unit, pickerCourseDate))"
+                                                        :disabled="isCurriculumUnlinkDisabled"
+                                                        @click.stop="unlinkUnitFromPicker(unitRow.topic, unitRow.unit, curriculumUnitAssignmentForDate(unitRow.unit, pickerCourseDate))">
+                                                        Lösen
+                                                    </v-btn>
+                                                </template>
+                                                <v-btn
+                                                    v-else
+                                                    color="primary"
+                                                    variant="tonal"
+                                                    size="small"
+                                                    class="text-none unit-picker-action-btn"
+                                                    data-testid="picker-connect-unit"
+                                                    :aria-label="`${unitRow.title} mit ${formatDate(pickerCourseDate?.date)} verknüpfen`"
+                                                    :loading="isCurriculumUnitLinkPending(pickerCourseDate, unitRow.key)"
+                                                    :disabled="isCurriculumUnitLinkDisabled(pickerCourseDate)"
+                                                    @click.stop="linkCurriculumUnitToDate(pickerCourseDate, unitRow.key)">
+                                                    Verknüpfen
+                                                </v-btn>
+                                            </div>
+                                        </li>
+                                    </ul>
+                                    <div v-else class="d-flex align-center flex-wrap ga-3 py-3 text-body-2 text-medium-emphasis">
+                                        <span>Keine passenden Einheiten für diese Suche.</span>
+                                        <v-btn size="small" variant="text" class="text-none unit-picker-action-btn" @click="curriculumUnitSearch = ''">Suche zurücksetzen</v-btn>
+                                    </div>
+                                    <v-btn
+                                        v-if="!curriculumUnitSearch?.trim() && (workspaceShowAllUnits || workspaceVisibleCurriculumUnits.length < workspaceFilteredCurriculumUnits.length)"
+                                        variant="text"
+                                        color="primary"
+                                        size="small"
+                                        class="text-none unit-picker-action-btn mt-1"
+                                        :aria-expanded="workspaceShowAllUnits"
+                                        @click="workspaceShowAllUnits = !workspaceShowAllUnits">
+                                        {{ workspaceShowAllUnits ? 'Weniger Einheiten anzeigen' : `Alle ${workspaceFilteredCurriculumUnits.length} Einheiten anzeigen` }}
+                                    </v-btn>
+                                </template>
+                                <div v-else-if="!selectedCourseCurriculumId" class="py-3 text-body-2 text-medium-emphasis">
+                                    Diesem Kurs ist kein Curriculum zugewiesen. Bitte zuerst oben ein Curriculum hinzufügen.
+                                </div>
+                                <div v-else-if="!curriculumContentLoading" class="py-3 text-body-2 text-medium-emphasis">
+                                    Dieses Curriculum enthält keine Inhalte.
+                                </div>
+                            </div>
+                            <v-divider />
+                            <div class="unit-picker-footer">
+                                <span class="text-caption text-medium-emphasis">Die Zuordnung wird sofort gespeichert.</span>
+                                <v-btn
+                                    color="primary"
+                                    variant="flat"
+                                    class="text-none unit-picker-action-btn"
+                                    min-height="44"
+                                    data-testid="unit-picker-close"
+                                    :disabled="isUnitPickerBusy"
+                                    @click="closeUnitPicker">
+                                    Zurück zur Übersicht
+                                </v-btn>
+                            </div>
+                        </v-card>
+                    </v-dialog>
+                </div>
             </v-card-text>
         </v-card>
 
         <div
-            v-if="curriculaEnabled && selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked"
+            v-if="!v4Layout && curriculaEnabled && selected_courseDate && selectedCurriculumItem && !isSelectedCurriculumItemLinked"
             class="course-date-curriculum-connector"
             @click="clearDateAndCurriculumSelection">
             <div
@@ -393,7 +1058,7 @@
         </div>
 
         <v-card
-            v-if="curriculaEnabled"
+            v-if="!v4Layout && curriculaEnabled"
             variant="outlined"
             class="course-curriculum-panel"
             data-testid="course-dates-curriculum-card">
@@ -402,7 +1067,7 @@
                 Curriculum
                 <v-spacer />
                 <v-btn
-                    v-if="selectedCourseCurriculumId"
+                    v-if="selectedCourseCurriculumId && !v4Layout"
                     data-testid="remove-course-curriculum"
                     prepend-icon="mdi-link-variant-off"
                     color="error"
@@ -415,6 +1080,25 @@
                     @click="openCurriculumRemovalDialog">
                     Entfernen
                 </v-btn>
+                <v-menu v-if="selectedCourseCurriculumId && v4Layout" location="bottom end">
+                    <template #activator="{ props }">
+                        <v-btn
+                            v-bind="props"
+                            variant="text"
+                            icon="mdi-dots-horizontal"
+                            density="comfortable"
+                            aria-label="Curriculum-Aktionen"
+                            :disabled="curriculumRemovalSaving || isEditingContent || isBusyDateUi" />
+                    </template>
+                    <v-list density="compact">
+                        <v-list-item
+                            data-testid="remove-course-curriculum"
+                            prepend-icon="mdi-link-variant-off"
+                            title="Curriculum-Zuweisung entfernen"
+                            base-color="error"
+                            @click="openCurriculumRemovalDialog" />
+                    </v-list>
+                </v-menu>
             </v-card-title>
             <v-divider />
             <v-card-text
@@ -427,6 +1111,7 @@
                     color="primary"
                     variant="tonal"
                     prepend-icon="mdi-plus"
+                    :disabled="v4Layout && (isEditingContent || isBusyDateUi)"
                     @click="openCurriculumAssignmentDialog">
                     Curriculum hinzufügen
                 </v-btn>
@@ -442,6 +1127,26 @@
                         {{ selectedCourseCurriculumUnitCount }}
                     </v-chip>
                 </div>
+                <div v-if="v4Layout && workspaceDate && selectedCurriculumItem" class="date-workspace-link">
+                    <v-icon icon="mdi-link-variant" size="20" aria-hidden="true" />
+                    <div class="date-workspace-link__context">
+                        <strong>{{ selectedCurriculumItem.label }}</strong>
+                        <span>{{ formatDate(workspaceDate.date) }}</span>
+                    </div>
+                    <span v-if="isSelectedCurriculumItemLinked" class="date-workspace-link__status">Verknüpft</span>
+                    <v-btn
+                        v-else
+                        data-testid="connect-date-curriculum-item"
+                        color="primary"
+                        variant="flat"
+                        size="small"
+                        class="text-none"
+                        :loading="connectingCurriculumItem"
+                        :disabled="isEditingContent || isBusyDateUi || connectingCurriculumItem"
+                        @click.stop="linkSelectedDateAndCurriculumItem">
+                        Verknüpfen
+                    </v-btn>
+                </div>
                 <v-progress-linear
                     v-if="curriculumContentLoading"
                     color="primary"
@@ -449,6 +1154,7 @@
                 <v-list
                     v-else-if="selectedCourseCurriculumTopics.length"
                     class="bg-transparent py-0"
+                    :class="{ 'date-workspace-units': v4Layout }"
                     density="compact">
                     <template v-for="(topic, topicIndex) in selectedCourseCurriculumTopics" :key="topic.key">
                         <v-list-item
@@ -465,6 +1171,7 @@
                             }"
                             :prepend-icon="curriculumUnitPrependIcon(unit)"
                             :aria-pressed="selectedCurriculumItemKey === unit.selectionKey"
+                            :disabled="v4Layout && (isEditingContent || isBusyDateUi)"
                             link
                             @click="selectCurriculumItem(unit.selectionKey)">
                             <v-list-item-title>
@@ -493,7 +1200,7 @@
                                         title="Curriculum-Verknüpfung zu diesem Termin lösen"
                                         aria-label="Curriculum-Verknüpfung zu diesem Termin lösen"
                                         :loading="unlinkingCurriculumAssignmentKey === curriculumUnitAssignmentKey(unit, assignment)"
-                                        :disabled="Boolean(deletingAdoptedId) || Boolean(unlinkingCurriculumAssignmentKey)"
+                                        :disabled="Boolean(deletingAdoptedId) || Boolean(unlinkingCurriculumAssignmentKey) || (v4Layout && (isEditingContent || isBusyDateUi))"
                                         @click.stop="unlinkCurriculumUnitFromDate(topic, unit, assignment)" />
                                 </div>
                             </div>
@@ -813,9 +1520,50 @@ import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import axios from 'axios'
 
 const tableMarkingColors = new Set(['blue', 'green', 'orange', 'purple', 'red'])
+
+function notifyCourseDates(message, type = 'success', status = undefined) {
+    try {
+        useNotificationStore().notify({ status, message, type, timeout: 3500 })
+    } catch {
+        // Notification store is unavailable in isolated unit contexts.
+    }
+}
+
+function courseDatePlanningStatusKind(courseDate) {
+    const statuses = Array.isArray(courseDate?.status) ? courseDate.status : []
+    if (statuses.includes('free')) return 'free'
+    if (statuses.includes('entfaellt')) return 'cancelled'
+    return 'regular'
+}
+
+function curriculumUnitsForDate(topics, courseDate) {
+    if (!courseDate?.id || !Array.isArray(topics)) return []
+
+    const linkedUnits = []
+    for (const topic of topics) {
+        for (const unit of topic?.units || []) {
+            const assignments = Array.isArray(unit.assignedCourseDates) ? unit.assignedCourseDates : []
+            const assignment = assignments.find((item) => Number(item.courseDateId) === Number(courseDate.id))
+            if (!assignment) continue
+
+            linkedUnits.push({
+                key: unit.selectionKey,
+                title: unit.title,
+                topicTitle: topic.title,
+                label: `${topic.title}: ${unit.title}`,
+                topic,
+                unit,
+                assignment,
+            })
+        }
+    }
+
+    return linkedUnits
+}
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 
 export default {
@@ -878,6 +1626,16 @@ export default {
             selectedCurriculumDetailLoadingId: null,
             selectedCurriculumItemKey: null,
             connectingCurriculumItem: false,
+            curriculumUnitSearch: '',
+            workspaceShowAllUnits: false,
+            linkingCurriculumUnitKey: null,
+            workspaceDokuOpen: false,
+            workspacePlanningStatus: '',
+            unitPickerFeedbackType: 'success',
+            assignmentFilter: 'all',
+            assignmentDetailDateId: null,
+            unitPickerOpen: false,
+            unitPickerCourseDateId: null,
             show_contents: true,
             collapsed_content_ids: [],
             expanded_content_ids: [],
@@ -1060,11 +1818,12 @@ export default {
             return null
         },
         isSelectedCurriculumItemLinked() {
-            if (!this.selected_courseDate?.id || !this.selectedCurriculumItem) {
+            const courseDate = this.v4Layout ? this.workspaceDate : this.selected_courseDate
+            if (!courseDate?.id || !this.selectedCurriculumItem) {
                 return false
             }
 
-            return this.isCurriculumEntryFullyAdopted(this.selected_courseDate, this.selectedCurriculumItem)
+            return this.isCurriculumEntryFullyAdopted(courseDate, this.selectedCurriculumItem)
         },
         curriculumAssignmentOptions() {
             const curricula = Array.isArray(this.curriculumStore?.curricula) ? this.curriculumStore.curricula : []
@@ -1118,6 +1877,152 @@ export default {
         },
         displayedCourseDatesCount() {
             return this.displayedCourseDates.length
+        },
+        workspaceSelectedDate() {
+            const selectedId = this.selected_courseDate?.id
+            return this.selected_course?.course_dates?.find((courseDate) => courseDate.id === selectedId) || null
+        },
+        workspaceDateOutsideSemester() {
+            const selectedDate = this.workspaceSelectedDate
+            if (!selectedDate || this.displayedCourseDates.some((courseDate) => courseDate.id === selectedDate.id)) {
+                return null
+            }
+
+            return selectedDate
+        },
+        workspaceDateOptions() {
+            const sortedDates = [...this.displayedCourseDates]
+                .sort((first, second) => String(first.date).localeCompare(String(second.date)))
+            return this.workspaceDateOutsideSemester ? [this.workspaceDateOutsideSemester, ...sortedDates] : sortedDates
+        },
+        workspaceDate() {
+            if (!this.v4Layout) return null
+
+            return this.workspaceSelectedDate || this.highlightedCourseDate || this.workspaceDateOptions.at(-1) || null
+        },
+        dateDetailRows() {
+            if (!this.v4Layout) return this.displayedCourseDates
+
+            return [...this.workspaceDateOptions]
+                .sort((first, second) => String(first.date || '').localeCompare(String(second.date || '')))
+        },
+        assignmentOverviewRows() {
+            const routeDateId = Number(this.$route?.query?.date) || null
+            const selectedId = this.selected_courseDate?.id || null
+            const highlightedId = routeDateId || selectedId
+
+            return (this.dateDetailRows || []).map((courseDate) => {
+                const statusKind = courseDatePlanningStatusKind(courseDate)
+                const linkedUnits = curriculumUnitsForDate(this.selectedCourseCurriculumTopics, courseDate)
+
+                return {
+                    courseDate,
+                    linkedUnits,
+                    statusKind,
+                    hasAssignments: linkedUnits.length > 0,
+                    isOpenUnassigned: statusKind === 'regular' && linkedUnits.length === 0,
+                    primaryActionLabel: linkedUnits.length ? 'Einheit hinzufügen' : 'Zuordnen',
+                    isOutsideSemester: courseDate.id === this.workspaceDateOutsideSemester?.id,
+                    isHighlighted: Boolean(highlightedId) && courseDate.id === highlightedId,
+                }
+            })
+        },
+        assignmentFilterCounts() {
+            const rows = this.assignmentOverviewRows || []
+            return {
+                all: rows.length,
+                unassigned: rows.filter((row) => row.isOpenUnassigned).length,
+                assigned: rows.filter((row) => row.hasAssignments).length,
+            }
+        },
+        filteredAssignmentOverviewRows() {
+            const rows = this.assignmentOverviewRows || []
+            if (this.assignmentFilter === 'unassigned') return rows.filter((row) => row.isOpenUnassigned)
+            if (this.assignmentFilter === 'assigned') return rows.filter((row) => row.hasAssignments)
+            return rows
+        },
+        assignmentEmptyMessage() {
+            if (!this.dateDetailRows?.length) {
+                return this.totalCourseDatesCount ? 'Keine Termine im gewählten Zeitraum.' : 'Keine Termine vorhanden.'
+            }
+            if (this.assignmentFilter === 'unassigned') return 'Keine offenen Termine ohne Zuordnung.'
+            if (this.assignmentFilter === 'assigned') return 'Keine Termine mit Zuordnung in diesem Zeitraum.'
+            return 'Keine Termine für diesen Filter.'
+        },
+        pickerCourseDate() {
+            if (!this.unitPickerCourseDateId) return null
+            return (this.selected_course?.course_dates || [])
+                .find((courseDate) => Number(courseDate?.id) === Number(this.unitPickerCourseDateId)) || null
+        },
+        pickerLinkedUnits() {
+            return curriculumUnitsForDate(this.selectedCourseCurriculumTopics, this.pickerCourseDate)
+        },
+        isUnitPickerBusy() {
+            return Boolean(
+                this.linkingCurriculumUnitKey
+                || this.adoptSaving
+                || this.unlinkingCurriculumAssignmentKey
+                || this.deletingAdoptedId
+            )
+        },
+        workspaceFilteredCurriculumUnits() {
+            const query = String(this.curriculumUnitSearch || '').trim().toLowerCase()
+            const currentDate = this.workspaceDate
+            const rows = []
+
+            for (const topic of this.selectedCourseCurriculumTopics || []) {
+                for (const unit of topic.units || []) {
+                    const topicTitle = String(topic.title || '')
+                    const unitTitle = String(unit.title || '')
+                    if (
+                        query
+                        && !topicTitle.toLowerCase().includes(query)
+                        && !unitTitle.toLowerCase().includes(query)
+                    ) {
+                        continue
+                    }
+
+                    const assignments = Array.isArray(unit.assignedCourseDates) ? unit.assignedCourseDates : []
+                    const currentAssignment = currentDate?.id
+                        ? assignments.find((assignment) => Number(assignment.courseDateId) === Number(currentDate.id)) || null
+                        : null
+
+                    rows.push({
+                        key: unit.selectionKey,
+                        title: unitTitle,
+                        topicTitle,
+                        isExam: Boolean(unit.isExam),
+                        topic,
+                        unit,
+                        currentAssignment,
+                        otherAssignments: currentAssignment
+                            ? assignments.filter((assignment) => assignment.courseDateId !== currentAssignment.courseDateId)
+                            : assignments,
+                    })
+                }
+            }
+
+            return rows
+        },
+        workspaceVisibleCurriculumUnits() {
+            const rows = this.workspaceFilteredCurriculumUnits
+            const linked = rows.filter((row) => row.currentAssignment)
+            const remaining = rows.filter((row) => !row.currentAssignment)
+            const ordered = [...linked, ...remaining]
+
+            if (this.workspaceShowAllUnits || this.curriculumUnitSearch?.trim()) return ordered
+
+            return ordered.slice(0, Math.max(6, linked.length))
+        },
+        isCurriculumUnlinkDisabled() {
+            return Boolean(
+                this.deletingAdoptedId
+                || this.unlinkingCurriculumAssignmentKey
+                || this.adoptSaving
+                || this.linkingCurriculumUnitKey
+                || this.isEditingContent
+                || this.isBusyDateUi
+            )
         },
         totalCourseDatesCount() {
             return this.selected_course?.course_dates?.length || 0
@@ -1186,6 +2091,17 @@ export default {
         show_dates(visible) {
             if (visible) this.scrollToHighlightedDate()
         },
+        workspaceDate(date, previousDate) {
+            if (!this.v4Layout || date?.id === previousDate?.id) return
+
+            this.delete_date_id = null
+            this.workspaceDokuOpen = false
+            this.curriculumUnitSearch = ''
+            this.workspaceShowAllUnits = false
+            this.workspacePlanningStatus = ''
+            this.unitPickerFeedbackType = 'success'
+            if (!this.unitPickerOpen) this.assignmentDetailDateId = null
+        },
         selected_course: {
             immediate: true,
             async handler(course) {
@@ -1236,6 +2152,8 @@ export default {
         scheduledWorkIconColor,
         scrollToHighlightedDate() {
             this.$nextTick(() => {
+                if (this.v4Layout) return
+
                 setTimeout(() => {
                     const ref = this.$refs.highlightedDateItem
                     const el = this.scrollElementFromRef(ref)
@@ -1436,6 +2354,19 @@ export default {
             if (isNaN(d.getTime())) return ''
             return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
         },
+        formatWorkspaceDate(date) {
+            if (!date) return 'Termin ohne Datum'
+
+            const parsedDate = parseLocalDate(date)
+            if (Number.isNaN(parsedDate.getTime())) return 'Termin ohne Datum'
+
+            return parsedDate.toLocaleDateString('de-AT', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+            })
+        },
         formatCurriculumUnitAssignedDates(dates) {
             if (!Array.isArray(dates)) return ''
 
@@ -1451,8 +2382,15 @@ export default {
             return `${unit?.selectionKey || 'unit'}:${assignment?.courseDateId || 'date'}`
         },
         async unlinkCurriculumUnitFromDate(topic, unit, assignment) {
-            if (this.deletingAdoptedId || this.unlinkingCurriculumAssignmentKey || !assignment?.courseDateId) {
-                return
+            if (
+                this.deletingAdoptedId
+                || this.unlinkingCurriculumAssignmentKey
+                || this.adoptSaving
+                || this.linkingCurriculumUnitKey
+                || this.isBusyDateUi
+                || !assignment?.courseDateId
+            ) {
+                return false
             }
 
             const courseDate = (Array.isArray(this.selected_course?.course_dates)
@@ -1463,15 +2401,15 @@ export default {
             const adoptedMaterials = this.courseDateAdoptedMaterials(courseDate)
                 .filter((material) => material?.title === curriculumItemTitle)
 
-            if (!adoptedMaterials.length) return
+            if (!adoptedMaterials.length) return false
 
             const assignmentKey = this.curriculumUnitAssignmentKey(unit, assignment)
             this.unlinkingCurriculumAssignmentKey = assignmentKey
             try {
-                await this.deleteAdoptedMaterialGroup({
+                return Boolean(await this.deleteAdoptedMaterialGroup({
                     id: assignmentKey,
                     items: adoptedMaterials,
-                })
+                }))
             } finally {
                 this.unlinkingCurriculumAssignmentKey = null
             }
@@ -1480,7 +2418,7 @@ export default {
             return unit?.isExam ? 'mdi-clipboard-text-outline' : 'mdi-circle-small'
         },
         isCurriculumAssignmentForSelectedCourseDate(assignment) {
-            const selectedDate = this.selected_courseDate?.date
+            const selectedDate = (this.v4Layout ? this.workspaceDate : this.selected_courseDate)?.date
 
             return Boolean(selectedDate)
                 && String(assignment?.date) === String(selectedDate)
@@ -1649,6 +2587,8 @@ export default {
             }
         },
         openCourseWork(workAssignment) {
+            if (this.v4Layout && (this.isEditingContent || this.isBusyDateUi)) return
+
             const work = (this.courseWorks || []).find((courseWork) => String(courseWork.id) === String(workAssignment?.id))
             if (!work) return
 
@@ -1662,6 +2602,7 @@ export default {
                 work: String(work.id),
                 return_panel: 'dates',
             }
+            if (this.v4Layout && this.workspaceDate?.id) query.date = String(this.workspaceDate.id)
             this.$router.replace({ query }).catch(() => {})
         },
         async openCurriculumAssignmentDialog() {
@@ -1850,9 +2791,11 @@ export default {
             return {}
         },
         selectCourseDate(courseDate) {
-            if (this.isBusyDateUi) return
+            if (this.isBusyDateUi || (this.v4Layout && (this.isEditingContent || this.linkingCurriculumUnitKey))) return
             if (!courseDate) return
             if (this.selected_courseDate?.id === courseDate.id) {
+                if (this.v4Layout) return
+
                 this.selected_courseDate = null
                 const query = { ...this.$route.query }
                 delete query.date
@@ -1862,6 +2805,14 @@ export default {
             this.selected_courseDate = courseDate
             const query = { ...this.$route.query, date: String(courseDate.id) }
             this.$router.replace({ query }).catch(() => {})
+        },
+        selectWorkspaceSemester(semester) {
+            if (this.isEditingContent || this.isBusyDateUi || this.linkingCurriculumUnitKey || semester === this.activeSemester) return
+
+            if (this.unitPickerOpen) this.closeUnitPicker()
+            this.assignmentDetailDateId = null
+            this.activeSemester = semester
+            if (this.workspaceDateOutsideSemester) this.clearDateAndCurriculumSelection()
         },
         selectCurriculumItem(selectionKey) {
             this.selectedCurriculumItemKey = this.selectedCurriculumItemKey === selectionKey
@@ -1876,22 +2827,200 @@ export default {
             delete query.date
             this.$router.replace({ query }).catch(() => {})
         },
+        isAssignmentPrimaryDisabled(courseDate) {
+            return !this.selectedCourseCurriculumId || this.isCurriculumUnitLinkDisabled(courseDate)
+        },
+        openUnitPicker(courseDate, event = null) {
+            if (!courseDate?.id || this.isBusyDateUi || this.isEditingContent || this.linkingCurriculumUnitKey) return
+
+            this._unitPickerTriggerEl = event?.currentTarget || null
+            this.unitPickerCourseDateId = courseDate.id
+            this.unitPickerOpen = true
+            this.curriculumUnitSearch = ''
+            this.workspaceShowAllUnits = false
+            this.workspacePlanningStatus = ''
+            this.unitPickerFeedbackType = 'success'
+            this.assignmentDetailDateId = null
+            this.selectCourseDate(courseDate)
+        },
+        closeUnitPicker() {
+            if (this.isUnitPickerBusy) return
+
+            this.unitPickerOpen = false
+        },
+        restoreUnitPickerFocus() {
+            this.unitPickerCourseDateId = null
+            this.curriculumUnitSearch = ''
+            const trigger = this._unitPickerTriggerEl
+            this._unitPickerTriggerEl = null
+            if (trigger?.isConnected && !trigger.disabled) {
+                trigger.focus()
+            } else {
+                this.$refs.assignmentFilters?.querySelector('[aria-pressed="true"]')?.focus()
+            }
+        },
+        toggleAssignmentDetails(courseDate) {
+            if (!courseDate?.id) return
+            if (this.assignmentDetailDateId === courseDate.id) {
+                this.closeAssignmentDetails(courseDate)
+                return
+            }
+            if (this.isEditingContent && this.editing_content_id !== courseDate.id) return
+
+            this.assignmentDetailDateId = courseDate.id
+            this.selectCourseDate(courseDate)
+        },
+        closeAssignmentDetails(courseDate) {
+            if (this.editing_content_id === courseDate?.id) return
+            if (this.assignmentDetailDateId === courseDate?.id) this.assignmentDetailDateId = null
+        },
+        curriculumUnitAssignmentForDate(unit, courseDate) {
+            if (!unit || !courseDate?.id || !Array.isArray(unit.assignedCourseDates)) return null
+            return unit.assignedCourseDates.find((item) => Number(item.courseDateId) === Number(courseDate.id)) || null
+        },
+        async unlinkUnitFromPicker(topic, unit, assignment) {
+            if (this.isCurriculumUnlinkDisabled || !assignment?.courseDateId) return false
+
+            this.workspacePlanningStatus = ''
+            const unlinked = await this.unlinkCurriculumUnitFromDate(topic, unit, assignment)
+            this.unitPickerFeedbackType = unlinked ? 'success' : 'error'
+            this.workspacePlanningStatus = unlinked
+                ? `${unit?.title || 'Die Einheit'} wurde von diesem Termin gelöst.`
+                : 'Die Verknüpfung konnte nicht gelöst werden.'
+            return unlinked
+        },
+        isWorkspaceDokuOpen(courseDate) {
+            if (!courseDate?.id) return false
+            return Boolean(this.workspaceDokuOpen) || this.editing_content_id === courseDate.id
+        },
+        toggleWorkspaceDoku(courseDate) {
+            if (!courseDate?.id || this.editing_content_id === courseDate.id) return
+            this.workspaceDokuOpen = !this.workspaceDokuOpen
+        },
+        startWorkspaceContentEdit(courseDate) {
+            if (!courseDate?.id || this.isBusyDateUi) return
+            if (this.isEditingContent && this.editing_content_id !== courseDate.id) return
+
+            this.workspaceDokuOpen = true
+            this.startEditContent(courseDate)
+        },
+        curriculumAdoptEntryForUnit(unitSelectionKey) {
+            if (!unitSelectionKey) return null
+
+            const topics = Array.isArray(this.selectedCourseCurriculumForContent?.topics)
+                ? this.selectedCourseCurriculumForContent.topics
+                : []
+
+            for (const [topicIndex, topic] of topics.entries()) {
+                const topicTitle = topic?.title ? String(topic.title) : `Thema ${topicIndex + 1}`
+                const titledUnits = (Array.isArray(topic?.units) ? topic.units : [])
+                    .filter((unit) => unit?.title)
+                const topicMaterials = Array.isArray(topic?.materials) ? topic.materials : []
+
+                for (const [unitIndex, unit] of titledUnits.entries()) {
+                    const selectionKey = `unit:${topic?.id || topicIndex}:${unit.id || unitIndex}`
+                    if (selectionKey !== unitSelectionKey) continue
+
+                    const unitMaterials = Array.isArray(unit?.materials) ? unit.materials : []
+                    const materials = [...topicMaterials, ...unitMaterials].filter((material, materialIndex, all) => (
+                        material?.id && all.findIndex((candidate) => candidate?.id === material.id) === materialIndex
+                    ))
+
+                    return {
+                        label: `${topicTitle}: ${String(unit.title)}`,
+                        materials,
+                    }
+                }
+            }
+
+            return null
+        },
+        isCurriculumUnitLinkPending(courseDate, unitSelectionKey) {
+            return this.linkingCurriculumUnitKey === `${courseDate?.id}:${unitSelectionKey}`
+        },
+        isCurriculumUnitLinkDisabled(courseDate) {
+            return Boolean(
+                !this.curriculaEnabled
+                || !courseDate?.id
+                || this.linkingCurriculumUnitKey
+                || this.connectingCurriculumItem
+                || this.adoptSaving
+                || this.deletingAdoptedId
+                || this.unlinkingCurriculumAssignmentKey
+                || this.isEditingContent
+                || this.isBusyDateUi
+            )
+        },
+        async linkCurriculumUnitToDate(courseDate, unitSelectionKey) {
+            if (this.isCurriculumUnitLinkDisabled(courseDate) || !unitSelectionKey) return false
+
+            const courseDates = Array.isArray(this.selected_course?.course_dates) ? this.selected_course.course_dates : []
+            const targetDate = courseDates.find((candidate) => Number(candidate?.id) === Number(courseDate.id))
+            if (!targetDate) return false
+
+            const entry = this.curriculumAdoptEntryForUnit(unitSelectionKey)
+            if (!entry?.label) return false
+
+            const alreadyLinked = this.courseDateAdoptedMaterials(targetDate)
+                .some((material) => material?.title === entry.label)
+            if (alreadyLinked) return false
+
+            this.linkingCurriculumUnitKey = `${targetDate.id}:${unitSelectionKey}`
+            this.workspacePlanningStatus = ''
+            this.unitPickerFeedbackType = 'success'
+            try {
+                await this.openAdoptDialog(targetDate, entry)
+                const adopted = await this.confirmAdopt()
+                if (adopted === false) {
+                    this.unitPickerFeedbackType = 'error'
+                    this.workspacePlanningStatus = `Verknüpfung von „${entry.label}“ konnte nicht gespeichert werden.`
+                    return false
+                }
+
+                this.syncSelectedCourseDateFromCourse()
+                this.workspacePlanningStatus = `${entry.label} wurde mit ${this.formatDate(targetDate.date)} verknüpft.`
+                notifyCourseDates(this.workspacePlanningStatus, 'success')
+                return true
+            } catch (error) {
+                if (this.adoptDialogOpen) this.closeAdoptDialog()
+                this.unitPickerFeedbackType = 'error'
+                this.workspacePlanningStatus = `Verknüpfung von „${entry.label}“ konnte nicht gespeichert werden.`
+                notifyCourseDates(
+                    error?.response?.data?.message || this.workspacePlanningStatus,
+                    'error',
+                    error?.response?.status,
+                )
+                return false
+            } finally {
+                this.linkingCurriculumUnitKey = null
+            }
+        },
         async linkSelectedDateAndCurriculumItem() {
+            const courseDate = this.v4Layout ? this.workspaceDate : this.selected_courseDate
             if (
                 this.connectingCurriculumItem
-                || !this.selected_courseDate?.id
+                || this.linkingCurriculumUnitKey
+                || !courseDate?.id
                 || !this.selectedCurriculumItem
                 || this.isSelectedCurriculumItemLinked
+                || (this.v4Layout && (this.isEditingContent || this.isBusyDateUi))
             ) {
                 return
             }
 
             this.connectingCurriculumItem = true
             try {
-                await this.openAdoptDialog(this.selected_courseDate, this.selectedCurriculumItem)
-                await this.confirmAdopt()
-
-                this.syncSelectedCourseDateFromCourse()
+                await this.openAdoptDialog(courseDate, this.selectedCurriculumItem)
+                const adopted = await this.confirmAdopt()
+                if (adopted !== false) {
+                    this.syncSelectedCourseDateFromCourse()
+                }
+            } catch (error) {
+                notifyCourseDates(
+                    error?.response?.data?.message || 'Die Verknüpfung konnte nicht gespeichert werden.',
+                    'error',
+                    error?.response?.status,
+                )
             } finally {
                 this.connectingCurriculumItem = false
             }
@@ -1963,6 +3092,7 @@ export default {
         startEditContent(courseDate) {
             if (this.isSavingContent) return
             if (this.action && this.action !== 'edit_course_date_content') return
+            if (this.v4Layout) this.delete_date_id = null
             this.action = 'edit_course_date_content'
             this.editing_content_id = courseDate.id
             this.content_drafts = {
@@ -2038,24 +3168,29 @@ export default {
             }
         },
         async deleteAdoptedMaterial(adopted) {
-            if (!adopted?.id || this.deletingAdoptedId) return
+            if (!adopted?.id || this.deletingAdoptedId) return false
             this.deletingAdoptedId = adopted.id
             try {
                 await axios.delete(`/api/admin/teaching/course_date_materials/${adopted.id}`)
                 await this.courseStore.index()
                 this.syncSelectedCourseDateFromCourse()
-            } catch {
-                // handled by axios interceptor
+                return true
+            } catch (error) {
+                notifyCourseDates(
+                    error?.response?.data?.message || 'Die Verknüpfung konnte nicht gelöst werden.',
+                    'error',
+                    error?.response?.status,
+                )
+                return false
             } finally {
                 this.deletingAdoptedId = null
             }
         },
         async deleteAdoptedMaterialGroup(materialGroup) {
             const adoptedMaterials = Array.isArray(materialGroup?.items) ? materialGroup.items : [materialGroup].filter(Boolean)
-            if (!adoptedMaterials.length || this.deletingAdoptedId) return
+            if (!adoptedMaterials.length || this.deletingAdoptedId) return false
             if (adoptedMaterials.length === 1) {
-                await this.deleteAdoptedMaterial(adoptedMaterials[0])
-                return
+                return await this.deleteAdoptedMaterial(adoptedMaterials[0])
             }
 
             this.deletingAdoptedId = materialGroup.id
@@ -2067,8 +3202,14 @@ export default {
                 }
                 await this.courseStore.index()
                 this.syncSelectedCourseDateFromCourse()
-            } catch {
-                // handled by axios interceptor
+                return true
+            } catch (error) {
+                notifyCourseDates(
+                    error?.response?.data?.message || 'Die Verknüpfung konnte nicht gelöst werden.',
+                    'error',
+                    error?.response?.status,
+                )
+                return false
             } finally {
                 this.deletingAdoptedId = null
             }
@@ -2305,7 +3446,7 @@ export default {
             const courseDate = this.adoptDialogCourseDate
             const entry = this.adoptDialogEntry
             const text = this.adoptDialogText.trim()
-            if (!courseDate?.id || !text) return
+            if (this.adoptSaving || !courseDate?.id || !text) return false
 
             this.adoptSaving = true
             try {
@@ -2327,8 +3468,15 @@ export default {
                 })
                 await this.courseStore.index()
                 this.closeAdoptDialog()
-            } catch {
-                // error is handled by axios interceptor
+                return true
+            } catch (error) {
+                notifyCourseDates(
+                    error?.response?.data?.message || 'Die Verknüpfung konnte nicht gespeichert werden.',
+                    'error',
+                    error?.response?.status,
+                )
+                this.closeAdoptDialog()
+                return false
             } finally {
                 this.adoptSaving = false
             }
@@ -2657,104 +3805,11 @@ export default {
     flex: 0 0 auto;
 }
 
-.course-dates-v4 {
-    max-width: 100rem;
-}
-
-.course-dates-v4--single {
-    max-width: 75rem;
-}
-
 .course-date-when,
 .course-date-hours,
 .course-date-details,
 .course-date-badges {
     display: contents;
-}
-
-.course-dates-v4 .course-dates-panel {
-    container: course-dates / inline-size;
-}
-
-.course-dates-v4 .course-date-summary {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    width: 100%;
-}
-
-.course-dates-v4 .course-date-when,
-.course-dates-v4 .course-date-details {
-    display: grid;
-    min-width: 0;
-    gap: 5px;
-}
-
-.course-dates-v4 .course-date-hours,
-.course-dates-v4 .course-date-badges {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.course-dates-v4 .course-date-badges:empty {
-    display: none;
-}
-
-.course-date-select {
-    justify-self: start;
-    text-align: left;
-    min-height: 28px;
-    font-variant-numeric: tabular-nums;
-}
-
-.course-date-select:focus-visible {
-    outline: 2px solid rgb(var(--v-theme-primary));
-    outline-offset: 3px;
-    border-radius: 2px;
-}
-
-.course-dates-v4 .course-date-free-reason {
-    max-width: 100%;
-    height: auto;
-    min-height: 22px;
-}
-
-.course-dates-v4 .course-date-free-reason :deep(.v-chip__content) {
-    white-space: normal;
-    overflow-wrap: anywhere;
-}
-
-.course-dates-v4 .course-date-inline-content {
-    display: -webkit-box;
-    max-width: 74ch;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-}
-
-.course-dates-v4 .course-date-row--selected .course-date-inline-content {
-    display: block;
-}
-
-.course-dates-v4 .course-date-actions {
-    flex-wrap: wrap;
-}
-
-@container course-dates (max-width: 46rem) {
-    .course-date-header {
-        flex-direction: column;
-    }
-
-    .course-date-left {
-        width: 100%;
-    }
-
-    .course-dates-v4 .course-date-actions {
-        max-width: 100%;
-        margin-left: 0;
-    }
 }
 
 .course-date-curriculum-chip {
@@ -3111,5 +4166,460 @@ export default {
 .material-overview-attachment {
     border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
     border-radius: 8px;
+}
+
+.course-dates-v4 {
+    --date-workspace-line: rgba(var(--v-theme-on-surface), 0.13);
+    --date-workspace-muted: rgba(var(--v-theme-on-surface), 0.72);
+    --date-workspace-tint: rgba(var(--v-theme-primary), 0.055);
+    --date-workspace-selection: rgba(var(--v-theme-primary), 0.13);
+    container: date-workspace / inline-size;
+}
+
+.date-workspace-bar,
+.date-workspace-controls,
+.date-workspace-commands {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.date-workspace-bar {
+    justify-content: space-between;
+    padding-block: 4px 16px;
+}
+
+.date-workspace-bar h2 {
+    font-size: clamp(1.35rem, 3cqi, 1.8rem);
+    font-weight: 720;
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+}
+
+.date-workspace-semesters {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--date-workspace-line);
+    border-radius: 8px;
+}
+
+.date-workspace-semesters :deep(.v-btn) {
+    min-height: 34px;
+    padding-inline: 10px;
+    letter-spacing: normal;
+}
+
+.date-workspace-semesters :deep(.v-btn--active) {
+    font-weight: 700;
+    background: var(--date-workspace-selection);
+}
+
+.course-dates-v4 .course-dates-panels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+}
+
+.course-dates-v4 .course-dates-panel {
+    min-width: 0;
+    border: 1px solid var(--date-workspace-line);
+    border-radius: 12px;
+    background: rgb(var(--v-theme-surface));
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.assignment-overview {
+    min-width: 0;
+}
+
+.assignment-overview :deep(.v-btn:focus-visible) {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.assignment-curriculum-context {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 14px 18px;
+    background: var(--date-workspace-tint);
+    border-bottom: 1px solid var(--date-workspace-line);
+}
+
+.assignment-curriculum-context-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.assignment-curriculum-title {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+
+.assignment-filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--date-workspace-line);
+}
+
+.assignment-filter-note {
+    margin: 0;
+}
+
+.assignment-filter-btn {
+    min-height: 44px;
+}
+
+.assignment-filter-count {
+    margin-left: 4px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.assignment-overview-status {
+    margin: 0;
+    padding: 10px 18px;
+    background: var(--date-workspace-tint);
+    overflow-wrap: anywhere;
+}
+
+.assignment-table-wrap {
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.assignment-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.assignment-table thead th {
+    padding: 12px 16px;
+    text-align: left;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: rgb(var(--v-theme-on-surface));
+    border-bottom: 1px solid var(--date-workspace-line);
+    background: rgb(var(--v-theme-surface));
+}
+
+.assignment-col-date {
+    width: 22%;
+}
+
+.assignment-col-actions {
+    width: 22%;
+}
+
+.assignment-cell {
+    padding: 14px 16px;
+    vertical-align: top;
+    border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+    overflow-wrap: anywhere;
+}
+
+.assignment-row--highlighted > .assignment-cell {
+    background: rgba(var(--v-theme-primary), 0.075);
+}
+
+.assignment-row--open > .assignment-cell {
+    border-bottom-color: transparent;
+}
+
+.assignment-date-title {
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.assignment-date-badges {
+    max-width: 100%;
+}
+
+.assignment-unit-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.assignment-unit-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px;
+    row-gap: 1px;
+    align-items: center;
+    min-width: 0;
+}
+
+.assignment-unit-icon {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: start;
+    margin-top: 3px;
+}
+
+.assignment-unit-name {
+    grid-column: 2;
+    font-weight: 600;
+    font-size: 0.92rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.assignment-unit-topic {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+}
+
+.assignment-unassigned-text {
+    font-size: 0.9rem;
+    color: var(--date-workspace-muted);
+}
+
+.assignment-unassigned-text--regular {
+    color: rgb(var(--v-theme-on-surface));
+    font-weight: 500;
+}
+
+.assignment-row-actions :deep(.v-btn) {
+    min-height: 44px;
+    letter-spacing: normal;
+}
+
+.assignment-detail-cell {
+    padding: 4px 16px 20px;
+    background: rgba(var(--v-theme-primary), 0.025);
+    border-bottom: 1px solid var(--date-workspace-line);
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+    overflow-wrap: anywhere;
+}
+
+.assignment-detail-top,
+.assignment-detail-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.assignment-detail-top {
+    margin-bottom: 12px;
+}
+
+.assignment-detail-doku {
+    padding-top: 12px;
+    border-top: 1px solid var(--date-workspace-line);
+}
+
+.assignment-detail-materials {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--date-workspace-line);
+}
+
+.assignment-detail-materials .course-date-curriculum-stack__adopted-group {
+    font-size: 0.84rem;
+    line-height: 1.45;
+}
+
+.assignment-detail-extras {
+    display: grid;
+    gap: 5px;
+    margin-top: 14px;
+}
+
+.assignment-empty-cell {
+    padding: 24px 18px !important;
+}
+
+.assignment-secondary-btn {
+    min-height: 44px;
+}
+
+.date-workspace-editor {
+    padding: 4px 0 2px;
+}
+
+.unit-picker-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+}
+
+.unit-picker-header-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.unit-picker-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 750;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+}
+
+.unit-picker-date {
+    margin-top: 5px;
+    font-size: 0.96rem;
+}
+
+.unit-picker-body {
+    padding: 16px 20px;
+}
+
+.unit-picker-current {
+    padding: 12px 14px;
+    border: 1px solid var(--date-workspace-line);
+    border-radius: 8px;
+    background: var(--date-workspace-tint);
+}
+
+.unit-picker-linked-list,
+.unit-picker-unit-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.unit-picker-linked-list {
+    display: grid;
+    gap: 6px;
+}
+
+.unit-picker-linked-item,
+.unit-picker-unit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    min-width: 0;
+}
+
+.unit-picker-linked-item {
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgb(var(--v-theme-surface));
+    border: 1px solid var(--date-workspace-line);
+}
+
+.unit-picker-unit-row {
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.unit-picker-unit-row:last-child {
+    border-bottom: 0;
+}
+
+.unit-picker-unit-text {
+    display: grid;
+    gap: 1px;
+    flex: 1 1 13rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.unit-picker-unit-text strong {
+    line-height: 1.35;
+}
+
+.unit-picker-linked-status {
+    display: inline-flex;
+    align-items: center;
+}
+
+.unit-picker-action-btn {
+    min-height: 44px;
+    letter-spacing: normal;
+}
+
+.unit-picker-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 12px 20px 16px;
+}
+
+.unit-picker-footer :deep(.v-btn),
+.unit-picker-header :deep(.v-btn) {
+    min-height: 44px;
+}
+
+@container date-workspace (max-width: 47rem) {
+    .assignment-table-wrap {
+        overflow-x: visible;
+    }
+
+    .assignment-table,
+    .assignment-table tbody,
+    .assignment-table tr,
+    .assignment-table td {
+        display: block;
+        width: 100%;
+    }
+
+    .assignment-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .assignment-table tbody {
+        padding: 14px;
+        border-bottom: 1px solid var(--date-workspace-line);
+    }
+
+    .assignment-row > .assignment-cell {
+        padding: 0;
+        border-bottom: 0;
+        background: transparent;
+    }
+
+    .assignment-row--highlighted {
+        margin: -14px;
+        padding: 14px;
+        background: rgba(var(--v-theme-primary), 0.075);
+    }
+
+    .assignment-row > .assignment-cell + .assignment-cell {
+        margin-top: 10px;
+    }
+
+    .assignment-detail-row > .assignment-detail-cell {
+        margin-top: 14px;
+        padding: 14px 12px 16px;
+        border: 1px solid var(--date-workspace-line);
+        border-radius: 8px;
+        background: rgba(var(--v-theme-primary), 0.025);
+    }
+
+    .assignment-empty-row > .assignment-empty-cell {
+        padding: 12px 0 16px !important;
+        border-bottom: 0;
+    }
 }
 </style>

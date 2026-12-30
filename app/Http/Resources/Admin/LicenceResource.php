@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Admin;
 
+use App\Models\Licence;
 use App\Services\LicenceService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -29,7 +30,33 @@ class LicenceResource extends JsonResource
             'licence_model' => $licenceModel,
             'licence_schema_version' => $this->licence_schema_version,
             'is_selectable' => $this->is_selectable ? true : false,
+            'licence_type' => $this->resource->configuredLicenceType(),
+            'licence_type_display' => $this->whenHas('school_assignments_exists', fn (): ?string => $this->displayedLicenceType($licenceModel)),
+            'licence_type_locked' => $this->whenHas('school_assignments_exists', fn (): bool => $this->school_assignments_exists
+                || ($this->school_user_licences_exists ?? false)
+                || ($this->direct_user_grants_exists ?? false)),
+            'is_in_use' => $this->whenHas('school_assignments_exists', fn (): bool => $this->school_assignments_exists || ($this->direct_user_licences_exists ?? false)),
         ];
+    }
+
+    private function displayedLicenceType(array $licenceModel): ?string
+    {
+        $type = $this->resource->configuredLicenceType();
+        if ($type !== null) {
+            return $type;
+        }
+
+        $hasSchoolAssignment = $this->school_assignments_exists && ($licenceModel['school_licence_enabled'] ?? true);
+        $hasUserAssignment = ($this->direct_user_grants_exists ?? false)
+            || ($this->school_user_licences_exists ?? false)
+            || ($this->school_assignments_exists && (($licenceModel['user_licence_enabled'] ?? false) || ($licenceModel['admin_licence_enabled'] ?? false)));
+
+        return match (true) {
+            $hasSchoolAssignment && $hasUserAssignment => 'mixed',
+            $hasSchoolAssignment => Licence::TYPE_SCHOOL,
+            $hasUserAssignment => Licence::TYPE_USER,
+            default => null,
+        };
     }
 
     protected function normalizedPricePerYear(): int|string|null

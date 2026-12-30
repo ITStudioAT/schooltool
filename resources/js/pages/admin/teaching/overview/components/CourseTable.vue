@@ -117,13 +117,16 @@
                                             <v-icon icon="mdi-email-outline" size="16" aria-hidden="true" />
                                         </button>
                                         <button type="button" class="course-table-student-toggle" aria-label="Geburtsdatum und Alter"
-                                            :title="selected_course.teaching_show_student_age
-                                                ? 'Geburtsdatum und Alter ein- oder ausblenden'
-                                                : 'Geburtsdatum und Alter sind in den Kurseinstellungen ausgeblendet'"
-                                            :aria-pressed="studentColumnDisplay.birthDetails && Boolean(selected_course.teaching_show_student_age)"
-                                            :disabled="!selected_course.teaching_show_student_age"
+                                            title="Geburtsdatum und Alter ein- oder ausblenden"
+                                            :aria-pressed="studentColumnDisplay.birthDetails"
                                             @click="toggleStudentColumnDisplay('birthDetails')">
                                             <v-icon icon="mdi-cake-variant-outline" size="16" aria-hidden="true" />
+                                        </button>
+                                        <button type="button" class="course-table-student-toggle" aria-label="Letzte Anmeldung"
+                                            title="Letzte Anmeldung ein- oder ausblenden"
+                                            :aria-pressed="studentColumnDisplay.lastLogin"
+                                            @click="toggleStudentColumnDisplay('lastLogin')">
+                                            <v-icon icon="mdi-login-variant" size="16" aria-hidden="true" />
                                         </button>
                                     </div>
                                     <div class="course-table-header-label">
@@ -631,8 +634,10 @@
                                             !
                                         </span>
                                         <span
-                                            v-if="tableView === 'attendance' && studentPresencePercentage(student) !== null"
-                                            class="course-table-presence-percentage">
+                                            v-if="attendanceVisible && studentPresencePercentage(student) !== null"
+                                            class="course-table-presence-percentage"
+                                            title="Anwesenheit im gewählten Zeitraum">
+                                            <v-icon icon="mdi-account-check" size="13" aria-hidden="true" />
                                             {{ studentPresencePercentage(student) }} %
                                         </span>
                                     </div>
@@ -666,9 +671,11 @@
                                         class="course-table-student-extra" :title="student.email">
                                         {{ student.email }}
                                     </div>
-                                    <div v-if="v4Layout && studentColumnDisplay.birthDetails && selected_course.teaching_show_student_age && student.birth_date"
-                                        class="course-table-student-extra">
-                                        {{ formatDateShort(student.birth_date, { year: 'numeric' }) }}<template v-if="student.age != null"> · {{ student.age }} Jahre</template>
+                                    <div v-if="studentTableBirthDetailsText(student)" class="course-table-student-extra">
+                                        {{ studentTableBirthDetailsText(student) }}
+                                    </div>
+                                    <div v-if="studentTableLastLoginText(student)" class="course-table-student-extra">
+                                        {{ studentTableLastLoginText(student) }}
                                     </div>
                                     <label v-if="entryTransfer?.earlyWarning && isEntryTransferTarget(student, null)"
                                         class="course-table-warning-target" @click.stop>
@@ -2883,7 +2890,7 @@
 
                             <div class="d-flex justify-end ga-2">
                                 <v-btn variant="text" :disabled="entrySaving"
-                                    @click="entryCreationStudent || entryDialog.undatedCreation ? closeEntryDialog() : cancelNewCellEntry()">Abbrechen</v-btn>
+                                    @click="abortCellEntryCreation">Abbrechen</v-btn>
                                 <v-btn
                                     color="success"
                                     variant="flat"
@@ -2963,6 +2970,7 @@
             </v-card>
         </v-dialog>
         <CourseStudentNotes ref="studentNotes" :course="selected_course"
+            :table-identity-details="{ birthDetails: v4Layout, lastLogin: v4Layout }"
             :allow-undated-entry="v4Layout && tableView === 'entries' && !entryTransfer"
             profile-mode
             :active-semester="activeSemester"
@@ -2993,6 +3001,7 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { courseOverviewPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
+import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { sokratesPdf, sokratesPdfStatus } from '@/routes/teaching/course-student-entries'
 import { setCurriculumFileVisibility as curriculumFileVisibility } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, viennaDateTime, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
@@ -3051,7 +3060,7 @@ const courseDateViews = [
     { view: 'attendance', label: 'Anwesenheiten', icon: 'mdi-account-check' },
 ]
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
-const defaultStudentColumnDisplay = { progress: true, email: false, birthDetails: false }
+const defaultStudentColumnDisplay = { progress: true, email: false, birthDetails: false, lastLogin: false }
 const CurriculumPdfPreview = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'))
 const courseContentAllowedTags = new Set([
     'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'hr', 'i', 'li', 'ol', 'p', 'pre',
@@ -3184,6 +3193,8 @@ export default {
         return {
             assignmentGradingReport: null,
             studentColumnDisplay: { ...defaultStudentColumnDisplay },
+            studentTableIdentityResult: null,
+            studentTableIdentityRequestId: 0,
             profileEvaluations: [],
             profileEvaluationsCourseId: null,
             profileGradingReport: null,
@@ -3258,6 +3269,7 @@ export default {
                 student: null,
             },
             entryDialogFocus: null,
+            entryProfileReturn: null,
             entryForm: {
                 description: '',
                 doneDate: null,
@@ -3401,6 +3413,8 @@ export default {
         document.removeEventListener('visibilitychange', this.refreshDeadlineClock)
         this.entryTransferDisposed = true
         this.profilePerformanceRequestId++
+        this.studentTableIdentityRequestId++
+        this.studentTableIdentityResult = null
         this.profilePerformanceJob = null
         this.closeCurriculumFilePreview()
     },
@@ -3410,6 +3424,26 @@ export default {
             immediate: true,
             handler(key) {
                 this.restoreStudentColumnDisplay(key)
+            },
+        },
+        studentTableIdentityRequestKey: {
+            immediate: true,
+            handler() {
+                this.studentTableIdentityRequestId++
+                this.studentTableIdentityResult = null
+                if (!this.v4Layout || !this.selected_course?.id) return
+                const birthDetails = Boolean(this.studentColumnDisplay.birthDetails)
+                const lastLogin = Boolean(this.studentColumnDisplay.lastLogin)
+                if (!birthDetails && !lastLogin) return
+
+                void this.loadStudentTableIdentityDetails({
+                    requestId: this.studentTableIdentityRequestId,
+                    key: this.studentTableIdentityRequestKey,
+                    courseId: this.selected_course.id,
+                    userId: this.config?.user?.id ?? null,
+                    birthDetails,
+                    lastLogin,
+                })
             },
         },
         assignmentGradingInputs: {
@@ -3505,6 +3539,28 @@ export default {
         studentColumnDisplayStorageKey() {
             const userId = this.config?.user?.id
             return userId ? `teaching:student-column-display:${userId}` : null
+        },
+        studentTableIdentityRequestKey() {
+            const courseId = this.selected_course?.id ?? ''
+            const userId = this.config?.user?.id ?? ''
+            const birthDetails = this.studentColumnDisplay.birthDetails ? 1 : 0
+            const lastLogin = this.studentColumnDisplay.lastLogin ? 1 : 0
+
+            return `${courseId}:${userId}:${this.v4Layout ? 1 : 0}:${birthDetails}:${lastLogin}`
+        },
+        studentTableIdentityByMembership() {
+            const result = this.studentTableIdentityResult
+            if (!this.v4Layout || !result) return {}
+
+            const courseId = String(this.selected_course?.id ?? '')
+            const userId = String(this.config?.user?.id ?? '')
+            if (result.courseId !== courseId || result.userId !== userId
+                || result.birthDetails !== Boolean(this.studentColumnDisplay.birthDetails)
+                || result.lastLogin !== Boolean(this.studentColumnDisplay.lastLogin)) {
+                return {}
+            }
+
+            return result.rows
         },
         courseTableDataLoading() {
             return Boolean(this.courseTableDataRequestPromise && this.selected_course?.id
@@ -5093,12 +5149,13 @@ export default {
                 this.openStandaloneCellEntry({ entry: currentMatch.entry, source: currentMatch.source })
             })
         },
-        openUndatedEntryCreation(student, trigger) {
+        openUndatedEntryCreation(student, trigger, profileSection = 'overview') {
             if (!this.v4Layout || this.tableView !== 'entries' || this.entryTransfer
                 || !this.registeredStudentUserId(student) || this.isStudentCanceled(student)) return
 
             this.openEntryDialog(student, null, trigger)
             this.entryDialog.undatedCreation = true
+            this.entryDialog.profileSection = profileSection
             this.startNewCellEntry()
         },
         matchesEntryDialogStudent(entry) {
@@ -5142,6 +5199,24 @@ export default {
             this.openEntryDialog({ ...student, user_id: this.warningStudentUserId(student) }, null, trigger, true)
             this.entryCreationDate = applicationDate()
         },
+        abortCellEntryCreation() {
+            if (this.entrySaving || this.courseWorkEntrySavingUid) return
+
+            if (this.entryDialog.undatedCreation) {
+                this.entryProfileReturn = {
+                    courseId: this.selected_course?.id,
+                    viewerId: this.config?.user?.id,
+                    studentId: this.entryDialog.student?.id,
+                    section: this.entryDialog.profileSection,
+                    trigger: this.entryDialogFocus?.trigger,
+                }
+                this.closeEntryDialog()
+            } else if (this.entryCreationStudent) {
+                this.closeEntryDialog()
+            } else {
+                this.cancelNewCellEntry()
+            }
+        },
         closeEntryDialog() {
             if (this.entrySaving || this.courseWorkEntrySavingUid) return
 
@@ -5156,6 +5231,16 @@ export default {
         },
         restoreEntryDialogFocus() {
             if (this.entryCreationStudent) this.$emit('entry-creation-closed')
+            const profile = this.entryProfileReturn
+            this.entryProfileReturn = null
+            if (profile?.courseId && profile.courseId === this.selected_course?.id && profile.viewerId === this.config?.user?.id) {
+                const student = this.selected_course.students_info?.find((item) => item.id === profile.studentId)
+                if (student && this.$refs.studentNotes) {
+                    this.entryDialogFocus = null
+                    this.$refs.studentNotes.open(student, profile.section, profile.trigger)
+                    return
+                }
+            }
             if (!this.entryDialogFocus) return
 
             const { trigger, fallback } = this.entryDialogFocus
@@ -8473,6 +8558,54 @@ export default {
                 // The selection still applies to the current table.
             }
         },
+        async loadStudentTableIdentityDetails(request) {
+            const { requestId, key, courseId, userId, birthDetails, lastLogin } = request
+            try {
+                const response = await axios.get(studentLoginDates.url(courseId, {
+                    query: { table_birth_details: birthDetails ? 1 : 0, table_last_login: lastLogin ? 1 : 0 },
+                }))
+                if (requestId !== this.studentTableIdentityRequestId || key !== this.studentTableIdentityRequestKey
+                    || !this.v4Layout) return
+
+                const data = response?.data?.data
+                if (String(data?.course_id) !== String(courseId) || !Array.isArray(data?.students)) return
+
+                const rows = {}
+                for (const row of data.students) {
+                    if (!row || row.course_student_id === null || row.course_student_id === undefined) continue
+                    rows[String(row.course_student_id)] = row
+                }
+                this.studentTableIdentityResult = {
+                    courseId: String(courseId),
+                    userId: userId === null || userId === undefined ? '' : String(userId),
+                    birthDetails,
+                    lastLogin,
+                    rows,
+                }
+            } catch {
+                // Failed or unauthorized requests leave sensitive details hidden without placeholders.
+            }
+        },
+        studentTableBirthDetailsText(student) {
+            if (!this.v4Layout || !this.studentColumnDisplay.birthDetails) return ''
+            const membershipId = student?.course_student_id
+            if (membershipId === null || membershipId === undefined) return ''
+            const row = this.studentTableIdentityByMembership[String(membershipId)]
+            if (!row?.birth_date) return ''
+
+            const birthDate = this.formatDateShort(row.birth_date, { year: 'numeric' })
+            if (!birthDate) return ''
+
+            return row.age !== null && row.age !== undefined ? `${birthDate} · ${row.age} Jahre` : birthDate
+        },
+        studentTableLastLoginText(student) {
+            if (!this.v4Layout || !this.studentColumnDisplay.lastLogin) return ''
+            const membershipId = student?.course_student_id
+            if (membershipId === null || membershipId === undefined) return ''
+            const loginAt = this.studentTableIdentityByMembership[String(membershipId)]?.login_at
+
+            return typeof loginAt === 'string' && loginAt.trim() ? `Letzte Anmeldung: ${loginAt}` : ''
+        },
         studentComment(student) {
             const comment = String(student?.comment || '').trim()
             if (!comment) return ''
@@ -9004,22 +9137,32 @@ export default {
     place-items: center;
     width: 32px;
     height: 32px;
-    border: 1px solid currentColor;
+    border: 1px solid #7e9aaa;
     border-radius: 5px;
-    color: inherit;
+    background: #244f60;
+    color: #e1edf4;
 }
 
-.course-table-student-toggle:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.14);
+.course-table-student-toggle[aria-pressed='false']:hover:not(:disabled) {
+    background: #2f6378;
+    border-color: #b8d6e4;
+    color: #ffffff;
 }
 
 .course-table-student-toggle[aria-pressed='true'] {
-    background: #f1f6f7;
-    color: #173d4b;
+    background: #c9e8ff;
+    border-color: #c9e8ff;
+    color: #12394b;
+}
+
+.course-table-student-toggle[aria-pressed='true']:hover:not(:disabled) {
+    background: #e0f3ff;
+    border-color: #ffffff;
+    color: #0c2d3c;
 }
 
 .course-table-student-toggle:focus-visible {
-    outline: 2px solid currentColor;
+    outline: 2px solid #c9e8ff;
     outline-offset: 2px;
 }
 
@@ -10860,12 +11003,16 @@ export default {
 }
 
 .course-table-presence-percentage {
+    align-items: center;
     color: #166534;
+    display: inline-flex;
     flex-shrink: 0;
-    font-size: 0.76rem;
-    font-weight: 750;
+    font-size: 0.7rem;
+    font-weight: 400;
+    gap: 3px;
     margin-left: 12px;
     text-align: right;
+    white-space: nowrap;
 }
 
 .course-table-student-subline {
@@ -11419,6 +11566,8 @@ button.course-table-curriculum-file-name:disabled {
 
 .course-table-entry-cell--free-reason {
     overflow: hidden;
+    /* Keep the label and hover band below the sticky student cells. */
+    isolation: isolate;
     position: relative;
     text-align: center;
     vertical-align: top;

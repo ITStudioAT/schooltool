@@ -21,6 +21,7 @@ import { VTooltip } from 'vuetify/components/VTooltip'
 import { VList, VListItem } from 'vuetify/components/VList'
 import axios from 'axios'
 import CourseTable from '@/pages/admin/teaching/overview/components/CourseTable.vue'
+import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import CourseStudentPerformance from '@/pages/admin/teaching/overview/components/CourseStudentPerformance.vue'
 import WorkExerciseExport from '@/pages/admin/teaching/overview/components/WorkExerciseExport.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -1262,9 +1263,13 @@ describe('CourseTable manual work completion', () => {
     })
 
     it('toggles the performance bar and allowed contact or birth details in the V4 student column', async () => {
+        const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => String(url).includes('student-login-dates')
+            ? { data: { data: { course_id: 18, students: [{ course_student_id: 501, birth_date: '2010-03-15', age: 16 }] } } }
+            : { data: { data: {} } }) as never
         const { wrapper, courses } = mountCompletionTable(false, false, false, false, { CourseStudentPerformance: true })
         const student = {
-            id: 901, user_id: 12, last_name: 'Beispiel', email: 'person@example.test', birth_date: '2010-03-15', age: 16,
+            id: 901, user_id: 12, course_student_id: 501, last_name: 'Beispiel', email: 'person@example.test',
+            birth_date: '1999-01-01', age: 27,
         }
         courses.selected_course.students_info = [
             student,
@@ -1281,7 +1286,8 @@ describe('CourseTable manual work completion', () => {
             const row = () => wrapper.get('th[data-course-student-id="901"]')
             const extraDetails = () => row().findAll('.course-table-student-extra').map(line => line.text())
             const birth = toggle('Geburtsdatum und Alter')
-            expect(birth.attributes('disabled')).toBeDefined()
+            expect(birth.attributes('disabled')).toBeUndefined()
+            expect(birth.attributes('aria-pressed')).toBe('false')
             expect(extraDetails()).toEqual([])
             expect(progress()).toHaveLength(2)
 
@@ -1296,15 +1302,278 @@ describe('CourseTable manual work completion', () => {
             await toggle('E-Mail-Adressen').trigger('click')
             expect(extraDetails()).toEqual([])
 
-            courses.selected_course.teaching_show_student_age = true
-            await flushPromises()
-            await birth.trigger('click')
-            expect(extraDetails()).toEqual(['15.03.2010 · 16 Jahre'])
+            // Course flags must not block the table toggle or pull birth_date from the generic store.
             courses.selected_course.teaching_show_student_age = false
             await flushPromises()
-            expect(extraDetails()).toEqual([])
+            await birth.trigger('click')
+            await flushPromises()
+            expect(birth.attributes('aria-pressed')).toBe('true')
+            expect(extraDetails()).toEqual(['15.03.2010 · 16 Jahre'])
+            courses.selected_course.teaching_show_student_age = true
+            await flushPromises()
+            expect(birth.attributes('aria-pressed')).toBe('true')
+            expect(extraDetails()).toEqual(['15.03.2010 · 16 Jahre'])
+            await birth.trigger('click')
             expect(birth.attributes('aria-pressed')).toBe('false')
-        } finally { wrapper.unmount() }
+            expect(extraDetails()).toEqual([])
+        } finally { wrapper.unmount(); get.mockRestore() }
+    })
+
+    it('toggles last login independently of course flags, maps by course_student_id and persists booleans only', async () => {
+        const storageKey = 'teaching:student-column-display:4242'
+        localStorage.removeItem(storageKey)
+        const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => String(url).includes('student-login-dates')
+            ? {
+                data: {
+                    data: {
+                        course_id: 18,
+                        students: [
+                            { course_student_id: 71, birth_date: '2011-05-06', age: 15, login_at: '14.10.2026, 07:45 Uhr' },
+                            { course_student_id: 501, birth_date: '2000-01-01', age: 26, login_at: 'WRONG-ROW-ID' },
+                            { course_student_id: 601, birth_date: '1999-09-09', age: 27, login_at: 'WRONG-USER-ID' },
+                        ],
+                    },
+                },
+            }
+            : { data: { data: {} } }) as never
+        const { wrapper, courses } = mountCompletionTable(false, false, false, false, {
+            CourseStudentPerformance: true,
+            CourseStudentNotes: { name: 'CourseStudentNotes', props: ['tableIdentityDetails', 'course'], template: '<div />', methods: { open() {} } },
+        })
+        courses.selected_course.teaching_show_student_age = false
+        courses.selected_course.teaching_show_student_last_login = false
+        courses.selected_course.students_info = [{
+            id: 501, user_id: 601, course_student_id: 71, last_name: 'Beispiel',
+            birth_date: '1980-02-02', age: 46, login_at: 'STORE-LOGIN',
+        }] as never
+        useAdminStore().config = { user: { id: 4242 }, selected_schoolyear: { id: 3 } } as never
+
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            const loginCalls = () => get.mock.calls.filter(([url]) => String(url).includes('student-login-dates'))
+            const toggle = (label: string) => wrapper.get(`thead button[aria-label="${label}"]`)
+            const row = () => wrapper.get('th[data-course-student-id="501"]')
+            const extraDetails = () => row().findAll('.course-table-student-extra').map(line => line.text())
+            const notesDetails = () => wrapper.getComponent({ name: 'CourseStudentNotes' }).props('tableIdentityDetails') as any
+
+            const birth = toggle('Geburtsdatum und Alter')
+            const lastLogin = toggle('Letzte Anmeldung')
+            expect(birth.attributes('disabled')).toBeUndefined()
+            expect(lastLogin.element.tagName).toBe('BUTTON')
+            expect(lastLogin.attributes('aria-pressed')).toBe('false')
+            expect(lastLogin.attributes('title')).toBeTruthy()
+            expect(loginCalls()).toHaveLength(0)
+
+            await lastLogin.trigger('click')
+            await flushPromises()
+            expect(lastLogin.attributes('aria-pressed')).toBe('true')
+            expect(birth.attributes('aria-pressed')).toBe('false')
+            expect(loginCalls().at(-1)?.[0]).toBe(studentLoginDates.url(18, {
+                query: { table_birth_details: 0, table_last_login: 1 },
+            }))
+            expect(extraDetails()).toEqual(['Letzte Anmeldung: 14.10.2026, 07:45 Uhr'])
+            expect(wrapper.text()).not.toContain('STORE-LOGIN')
+            expect(notesDetails()).toEqual({ birthDetails: true, lastLogin: true })
+
+            await birth.trigger('click')
+            await flushPromises()
+            expect(loginCalls().at(-1)?.[0]).toBe(studentLoginDates.url(18, {
+                query: { table_birth_details: 1, table_last_login: 1 },
+            }))
+            expect(extraDetails()).toEqual(['06.05.2011 · 15 Jahre', 'Letzte Anmeldung: 14.10.2026, 07:45 Uhr'])
+            expect(extraDetails().join(' ')).not.toContain('WRONG-')
+            expect(notesDetails()).not.toHaveProperty('byMembership')
+
+            const savedRaw = localStorage.getItem(storageKey)!
+            const saved = JSON.parse(savedRaw)
+            expect(saved).toEqual({ progress: true, email: false, birthDetails: true, lastLogin: true })
+            expect(Object.values(saved).every(value => typeof value === 'boolean')).toBe(true)
+            expect(savedRaw).not.toContain('2011-05-06')
+            expect(savedRaw).not.toContain('07:45')
+        } finally {
+            wrapper.unmount()
+            get.mockRestore()
+            localStorage.removeItem(storageKey)
+        }
+    })
+
+    it('restores only boolean toggles per account and requests nothing outside V4 or when all sensitive toggles are off', async () => {
+        const storageKey = 'teaching:student-column-display:4243'
+        localStorage.setItem(storageKey, JSON.stringify({
+            progress: false, email: true, birthDetails: 'yes', lastLogin: true, extra: 'nicht-uebernehmen',
+        }))
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: { course_id: 18, students: [] } } } as never)
+        const { wrapper, courses } = mountCompletionTable(false, false, false, false, { CourseStudentPerformance: true })
+        courses.selected_course.students_info = [{ id: 501, user_id: 601, course_student_id: 71, last_name: 'Beispiel' }] as never
+        useAdminStore().config = { user: { id: 4243 }, selected_schoolyear: { id: 3 } } as never
+
+        try {
+            await flushPromises()
+            const loginCalls = () => get.mock.calls.filter(([url]) => String(url).includes('student-login-dates'))
+            expect(loginCalls()).toHaveLength(0)
+            expect(wrapper.find('thead button[aria-label="Letzte Anmeldung"]').exists()).toBe(false)
+            expect((wrapper.vm as any).studentColumnDisplay).toEqual({
+                progress: false, email: true, birthDetails: false, lastLogin: true,
+            })
+
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            expect(loginCalls()).toHaveLength(1)
+            expect(loginCalls()[0][0]).toBe(studentLoginDates.url(18, {
+                query: { table_birth_details: 0, table_last_login: 1 },
+            }))
+
+            await wrapper.get('thead button[aria-label="Letzte Anmeldung"]').trigger('click')
+            await flushPromises()
+            expect(loginCalls()).toHaveLength(1)
+            expect((wrapper.vm as any).studentColumnDisplay.lastLogin).toBe(false)
+            expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({
+                progress: false, email: true, birthDetails: false, lastLogin: false,
+            })
+        } finally {
+            wrapper.unmount()
+            get.mockRestore()
+            localStorage.removeItem(storageKey)
+        }
+    })
+
+    it('returns to the same student and profile tab after cancelling a new entry', async () => {
+        const open = vi.fn()
+        const { wrapper, courses } = mountCompletionTable(true, true, false, false, {
+            CourseStudentNotes: {
+                name: 'CourseStudentNotes',
+                emits: ['create-undated-entry'],
+                template: '<div />',
+                methods: { open },
+            },
+        })
+        const student = { id: 501, user_id: 601, course_student_id: 71, last_name: 'Beispiel' }
+        courses.uses_entry_areas_for_grading_schema = true
+        courses.selected_course.students_info = [student] as never
+
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+            const cell = wrapper.get('th[data-course-student-id="501"]')
+            wrapper.getComponent({ name: 'CourseStudentNotes' }).vm.$emit('create-undated-entry', student, cell.element, 'performance')
+            await flushPromises()
+
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            const cancel = form.findAll('button').find((button) => button.text() === 'Abbrechen')
+            expect(cancel).toBeDefined()
+            await cancel!.trigger('click')
+            expect(open).not.toHaveBeenCalled()
+            const table = wrapper.vm as any
+            table.restoreEntryDialogFocus()
+
+            expect(open).toHaveBeenCalledExactlyOnceWith(student, 'performance', cell.element)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('clears stale identity rows immediately and ignores late, mismatched or failed responses', async () => {
+        type Deferred = { url: string, resolve: (value: unknown) => void, reject: (reason: unknown) => void }
+        const pending: Deferred[] = []
+        const get = vi.spyOn(axios, 'get').mockImplementation((url) => {
+            if (String(url).includes('student-login-dates')) {
+                return new Promise((resolve, reject) => pending.push({ url: String(url), resolve, reject }))
+            }
+            return Promise.resolve({ data: { data: {} } })
+        }) as never
+        const { wrapper, courses } = mountCompletionTable(false, false, false, false, {
+            CourseStudentNotes: { name: 'CourseStudentNotes', props: ['tableIdentityDetails', 'course'], template: '<div />', methods: { open() {} } },
+        })
+        courses.selected_course.students_info = [{ id: 501, user_id: 601, course_student_id: 71, last_name: 'Beispiel' }] as never
+        useAdminStore().config = { user: { id: 4250 }, selected_schoolyear: { id: 3 } } as never
+        const response = (birthDate: string, courseId = 18) => ({
+            data: { data: { course_id: courseId, students: [{ course_student_id: 71, birth_date: birthDate, age: 16, login_at: '15.10.2026, 09:00' }] } },
+        })
+        const extraDetails = () => wrapper.get('th[data-course-student-id="501"]').findAll('.course-table-student-extra').map(line => line.text())
+        const notesDetails = () => wrapper.getComponent({ name: 'CourseStudentNotes' }).props('tableIdentityDetails') as any
+        const toggle = (label: string) => wrapper.get(`thead button[aria-label="${label}"]`)
+        let disposed = false
+
+        try {
+            await wrapper.setProps({ v4Layout: true })
+            await flushPromises()
+
+            expect(notesDetails()).toEqual({ birthDetails: true, lastLogin: true })
+
+            // Off and on again: the first request becomes stale before the second resolves.
+            await toggle('Geburtsdatum und Alter').trigger('click')
+            await toggle('Geburtsdatum und Alter').trigger('click')
+            await toggle('Geburtsdatum und Alter').trigger('click')
+            await flushPromises()
+            expect(pending).toHaveLength(2)
+            pending[1].resolve(response('2010-03-15'))
+            await flushPromises()
+            expect(extraDetails()).toEqual(['15.03.2010 · 16 Jahre'])
+
+            pending[0].resolve(response('1990-01-01'))
+            await flushPromises()
+            expect(extraDetails()).toEqual(['15.03.2010 · 16 Jahre'])
+
+            // Changing requested fields removes old results before the next response arrives.
+            await toggle('Letzte Anmeldung').trigger('click')
+            await flushPromises()
+            expect(pending).toHaveLength(3)
+            expect(extraDetails()).toEqual([])
+            expect(notesDetails()).toEqual({ birthDetails: true, lastLogin: true })
+
+            // Disabling one field invalidates the combined response and ignores it when it arrives late.
+            await toggle('Letzte Anmeldung').trigger('click')
+            await flushPromises()
+            expect(pending).toHaveLength(4)
+            pending[2].resolve(response('2010-03-15'))
+            await flushPromises()
+            expect(extraDetails()).toEqual([])
+            pending[3].resolve(response('2012-04-20'))
+            await flushPromises()
+            expect(extraDetails()).toEqual(['20.04.2012 · 16 Jahre'])
+
+            // Course switch clears rows immediately and rejects mismatched course payloads.
+            courses.selected_course = { ...courses.selected_course, id: 19 } as never
+            await flushPromises()
+            expect(extraDetails()).toEqual([])
+            expect(notesDetails()).toEqual({ birthDetails: true, lastLogin: true })
+            const course19Call = pending.find(call => call.url.includes('/courses/19/'))!
+            course19Call.resolve(response('2013-07-08', 18))
+            await flushPromises()
+            expect(extraDetails()).toEqual([])
+
+            // Account switch clears rows and toggles reset to that account's defaults.
+            useAdminStore().config = { user: { id: 4251 }, selected_schoolyear: { id: 3 } } as never
+            await flushPromises()
+            expect(extraDetails()).toEqual([])
+            expect(notesDetails()).toEqual({ birthDetails: true, lastLogin: true })
+
+            // Unauthorized response renders no placeholder.
+            await toggle('Letzte Anmeldung').trigger('click')
+            await flushPromises()
+            const unauthorized = pending.at(-1)!
+            expect(unauthorized).toBeDefined()
+            unauthorized.reject({ response: { status: 403 } })
+            await flushPromises()
+            expect(extraDetails()).toEqual([])
+
+            // Unmount with an in-flight request ignores the late resolution.
+            const beforeUnmountCount = pending.length
+            await toggle('Geburtsdatum und Alter').trigger('click')
+            await flushPromises()
+            expect(pending.length).toBe(beforeUnmountCount + 1)
+            const afterUnmount = pending[beforeUnmountCount]
+            wrapper.unmount()
+            disposed = true
+            afterUnmount.resolve(response('2014-08-09', 19))
+            await flushPromises()
+        } finally {
+            if (!disposed) wrapper.unmount()
+            get.mockRestore()
+            localStorage.removeItem('teaching:student-column-display:4250')
+            localStorage.removeItem('teaching:student-column-display:4251')
+        }
     })
 
     describe('horizontal mouse navigation', () => {
@@ -3324,7 +3593,7 @@ describe('CourseTable hourly cancellation dialog', () => {
         } finally { wrapper.unmount() }
     })
 
-    it('shows the compact date and attendance for the selected course roster in both views', async () => {
+    it('shows the compact date and rounded attendance per student in both views', async () => {
         const { wrapper, courses } = mountCancellationTable()
         courses.selected_course = {
             id: 18,
@@ -3346,6 +3615,10 @@ describe('CourseTable hourly cancellation dialog', () => {
             await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T22:00:00Z') })
             await flushPromises()
             const dateHeaders = () => wrapper.findAll('.course-table-title-row th[data-course-date-key]')
+            const studentHeader = wrapper.get('th[data-course-student-id="10"]')
+            const studentPercentage = () => studentHeader.find('[title="Anwesenheit im gewählten Zeitraum"]')
+            expect(studentPercentage().text()).toBe('33 %')
+
             const trigger = dateHeaders()[0].get('button[aria-label="Unterrichtsentfall bearbeiten"]')
             expect(trigger.get('.course-table-date-title').text()).toBe('Di, 15.9.')
             expect(trigger.get('.course-table-date-hours').text()).toBe('10. Stunde')
@@ -3361,10 +3634,12 @@ describe('CourseTable hourly cancellation dialog', () => {
             expect(referenceCell.find('.course-table-date-completed').exists()).toBe(false)
 
             await wrapper.setProps({ view: 'entries' })
+            expect(studentPercentage().text()).toBe('33 %')
             expect(dateHeaders()[0].get('.course-table-date-attendance-summary [aria-hidden="true"]').text()).toBe('13/14')
 
             useAdminStore().config = { user: { teaching_show_attendance: false } } as never
             await flushPromises()
+            expect(studentPercentage().exists()).toBe(false)
             expect(wrapper.findAll('.course-table-date-attendance-summary')).toHaveLength(0)
         } finally {
             wrapper.unmount()
