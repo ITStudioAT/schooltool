@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Licence;
+use App\Models\LicenceModule;
 use App\Models\PersonalTeachingBackup;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -158,17 +159,29 @@ function confirmImpersonationMfaForTests(User $actor): void
  */
 function grantSchoolToolLicenceForTests(School $school, string $licenceName): void
 {
-    $licence = Licence::query()->firstOrCreate(
-        ['name' => $licenceName],
-        [
-            'long_name' => $licenceName,
-            'is_selectable' => true,
-        ],
-    );
+    $licence = moduleLicenceForTests($licenceName);
 
     $school->licences()->syncWithoutDetaching([
         $licence->id => ['valid_until' => now()->addYear()->toDateString()],
     ]);
+}
+
+function moduleLicenceForTests(string $moduleKey, array $attributes = []): Licence
+{
+    $binding = LicenceModule::query()->find($moduleKey);
+    if ($binding) {
+        return $binding->licence;
+    }
+
+    $licence = Licence::query()->create([
+        'name' => $moduleKey,
+        'long_name' => $moduleKey,
+        'is_selectable' => true,
+        ...$attributes,
+    ]);
+    $licence->moduleBinding()->create(['module_key' => $moduleKey]);
+
+    return $licence;
 }
 
 /*

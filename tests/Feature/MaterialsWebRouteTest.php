@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -34,7 +33,7 @@ it('serves the current material administration and rejects the retired URLs', fu
     ]);
     $user->assignRole('materials_admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Materialientool', [
         'name' => 'Materialientool',
         'long_name' => 'Materialientool',
         'is_selectable' => true,

@@ -1,6 +1,6 @@
 <template>
     <nav class="licence-area-nav mb-3" aria-label="Lizenzart">
-        <RouterLink to="/admin/lizenzverwaltung" class="licence-area-nav__link">
+        <RouterLink to="/admin/lizenzverwaltung?panel=school-licences" class="licence-area-nav__link">
             Schullizenzen
         </RouterLink>
         <RouterLink to="/admin/userlizenzen" class="licence-area-nav__link">

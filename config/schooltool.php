@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.60.6',
+    'version' => '3.60.7',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -202,6 +202,7 @@ return [
 
     'licences' => [
         [
+            'tool_key' => 'Anmeldetool',
             'name' => 'Anmeldetool',
             'long_name' => 'Tool zum Verwalten von Anmeldungen',
             'price_per_year' => 200,
@@ -213,6 +214,7 @@ return [
             'user_role_names' => null,
         ],
         [
+            'tool_key' => 'Lehrertool',
             'name' => 'Lehrertool',
             'long_name' => 'Tool zum Verwalten von Unterricht',
             'price_per_year' => 200,
@@ -224,6 +226,7 @@ return [
             'user_role_names' => null,
         ],
         [
+            'tool_key' => 'Materialientool',
             'name' => 'Materialientool',
             'long_name' => 'Tool zum Verwalten von Unterrichtsmaterialien',
             'price_per_year' => 200,
@@ -235,6 +238,7 @@ return [
             'user_role_names' => null,
         ],
         [
+            'tool_key' => 'ABA',
             'name' => 'ABA',
             'long_name' => 'Tool zum Auswerten von Abschlussarbeiten',
             'price_per_year' => 200,
@@ -246,6 +250,7 @@ return [
             'user_role_names' => null,
         ],
         [
+            'tool_key' => 'Restaurant',
             'name' => 'Restaurant',
             'long_name' => 'Tool zum Verwalten des Restaurants',
             'price_per_year' => 200,
@@ -257,6 +262,7 @@ return [
             'user_role_names' => null,
         ],
         [
+            'tool_key' => 'StudentsTimetables',
             'name' => 'StudentsTimetables',
             'long_name' => 'SEPP – Stundenplanerstellungs- und -planungsprogramm',
             'price_per_year' => 200,

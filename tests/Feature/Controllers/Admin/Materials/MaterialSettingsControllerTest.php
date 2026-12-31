@@ -96,8 +96,7 @@ beforeEach(function () {
         ]);
     });
 
-    $materialsLicence = Licence::firstOrCreate(
-        ['name' => 'Materialientool'],
+    $materialsLicence = moduleLicenceForTests('Materialientool',
         ['long_name' => 'Materialientool']
     );
 

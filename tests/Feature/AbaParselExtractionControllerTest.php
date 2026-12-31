@@ -3,7 +3,6 @@
 use App\Models\Aba;
 use App\Models\AbaAnalysisRun;
 use App\Models\AbaAttachment;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
@@ -25,8 +24,7 @@ beforeEach(function () {
 
     Role::firstOrCreate(['name' => 'aba_teacher', 'guard_name' => 'web']);
 
-    $licence = Licence::firstOrCreate(
-        ['name' => 'ABA'],
+    $licence = moduleLicenceForTests('ABA',
         [
             'long_name' => 'ABA',
             'is_selectable' => true,

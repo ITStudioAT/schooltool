@@ -6,6 +6,8 @@ class AccessScopeService
 {
     public const SCOPE_PREFIX = 'scope:';
 
+    public const ABA_MODULE_ROLES = ['aba_teacher', 'admin', 'super_admin'];
+
     /**
      * @var array<string, array<int, string>>
      */
@@ -14,7 +16,7 @@ class AccessScopeService
         'super_admin_access' => ['super_admin'],
         'admin_or_super_admin_access' => ['admin', 'super_admin'],
         'tutoring_dashboard_access' => ['tutoring_admin', 'admin', 'super_admin'],
-        'aba_teacher_access' => ['aba_teacher'],
+        'aba_module_access' => self::ABA_MODULE_ROLES,
         'admin_user_profile_access' => ['user', 'super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         'teaching_upload_access' => ['admin', 'teaching_admin'],
         'school_tool_access' => ['super_admin', 'admin', 'register_admin', 'teacher'],

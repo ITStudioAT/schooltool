@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\TeachingCourseStudentEntryNotification;
 use App\Models\User;
 use App\Services\ParentStudentAccessService;
+use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\URL;
@@ -90,13 +91,15 @@ class TeachingCourseStudentEntryNotificationConfirmationController extends Contr
         }
 
         if ($notification->recipient_type === 'parents') {
-            return $this->parents->matchesVerifiedRecipient($student, $address, (int) $course->school_id, (int) $course->schoolyear_id)
+            return app(SchoolToolModuleStatusService::class)->rolloutDecision('teaching', null) !== false
+                && $this->parents->matchesVerifiedRecipient($student, $address, (int) $course->school_id, (int) $course->schoolyear_id)
                 ? ['user_id' => null, 'label' => $notification->recipient_label]
                 : null;
         }
 
         $user = $request->user();
         if (! $user instanceof User || $user->isExplicitlyInactive() || (int) $user->school_id !== (int) $course->school_id
+            || app(SchoolToolModuleStatusService::class)->rolloutDecision('teaching', $user) === false
             || ! $user->hasCurrentMailboxProof() || mb_strtolower(trim((string) $user->email)) !== $address) {
             return null;
         }

@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -461,7 +460,7 @@ beforeEach(function () {
     $this->year->forceFill(['from' => '2026-09-01', 'until' => '2027-08-31', 'sem_2_start' => '2027-02-01'])->save();
     $this->teacher = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id]);
     $this->teacher->assignRole('teacher');
-    $licence = Licence::firstOrCreate(['name' => 'Lehrertool'], ['long_name' => 'Lehrertool', 'is_selectable' => true]);
+    $licence = moduleLicenceForTests('Lehrertool', ['long_name' => 'Lehrertool', 'is_selectable' => true]);
     $this->school->licences()->attach($licence->id, ['valid_until' => now()->addYear()->toDateString()]);
     SchoolTool::factory()->create(['school_id' => $this->school->id, 'active_schoolyear_id' => $this->year->id, 'teaching_visible_admin' => true]);
     $this->area = TeachingEntryArea::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'user_id' => $this->teacher->id, 'semester_count' => 2, 'semester_1_weight' => 25, 'semester_2_weight' => 75]);

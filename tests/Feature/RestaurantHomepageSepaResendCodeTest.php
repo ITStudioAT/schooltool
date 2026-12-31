@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\RestaurantSepaMandate;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -42,7 +41,7 @@ beforeEach(function () {
         'is_active' => true,
     ]);
 
-    $restaurantLicence = Licence::create(['name' => 'Restaurant']);
+    $restaurantLicence = moduleLicenceForTests('Restaurant');
     $this->school->licences()->attach($restaurantLicence->id, [
         'valid_until' => now()->addYear()->toDateString(),
     ]);

@@ -16,6 +16,7 @@ use App\Services\AdminService;
 use App\Services\LicenceService;
 use App\Services\ModulePasswordChange;
 use App\Services\SchoolHourService;
+use App\Services\SchoolToolModuleStatusService;
 use App\Services\StudentsTimetables\RobotTimetableBackendSetupService;
 use App\Services\StudentsTimetables\SeppUsage;
 use App\Services\StudentsTimetables\StudentTimetableCalculationSettingsService;
@@ -75,7 +76,7 @@ class StudentsTimetablesStudentController extends Controller
             app(Timebox::class)->call(function () use ($service, $email, $schoolId, $schoolyearId): void {
                 $import = $service->importStudentForSchoolyear($email, $schoolId, $schoolyearId);
                 $candidate = $import ? $service->loginCandidateForImport116($import, $email) : null;
-                if ($candidate) {
+                if ($candidate && $this->seppRolloutAllows($candidate)) {
                     try {
                         app(AdminService::class)->sendEmailCode(
                             $candidate, AdminEmailCodePurpose::TimetableStudentLogin, $email, 'Ihr Login-Code für SEPP', session()->getId(), portalMail: true,
@@ -110,7 +111,7 @@ class StudentsTimetablesStudentController extends Controller
         unset($data['login_code']);
         $verified = $this->verifyLoginCandidate($service, $validated, fn (User $candidate): bool => app(AdminEmailCodes::class)->verify(
             $candidate, AdminEmailCodePurpose::TimetableStudentLogin, $validated['email'], $validated['login_code'], session()->getId(),
-        ));
+        ) && $this->seppRolloutAllows($candidate));
         if ($verified === null) {
             $data['status'] = 'code_not_valid';
 
@@ -144,7 +145,8 @@ class StudentsTimetablesStudentController extends Controller
         $verified = $this->verifyLoginCandidate(
             $service,
             $validated,
-            fn (User $candidate): bool => $service->passwordIsValid($candidate, $validated['password']),
+            fn (User $candidate): bool => $service->passwordIsValid($candidate, $validated['password'])
+                && $this->seppRolloutAllows($candidate),
         );
         if ($verified === null) {
             $data['status'] = 'password_not_valid';
@@ -160,6 +162,11 @@ class StudentsTimetablesStudentController extends Controller
         $data['status'] = 'login_ok';
 
         return response()->json($data)->header('Cache-Control', 'no-store');
+    }
+
+    private function seppRolloutAllows(User $user): bool
+    {
+        return app(SchoolToolModuleStatusService::class)->rolloutDecision('students_timetables', $user) !== false;
     }
 
     public function user()

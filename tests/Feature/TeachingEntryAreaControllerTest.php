@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -824,7 +823,7 @@ beforeEach(function () {
         'active_schoolyear_id' => $this->schoolyear->id,
         'teaching_visible_admin' => true,
     ]);
-    $licence = Licence::firstOrCreate(['name' => 'Lehrertool'], ['long_name' => 'Lehrertool', 'is_selectable' => true]);
+    $licence = moduleLicenceForTests('Lehrertool', ['long_name' => 'Lehrertool', 'is_selectable' => true]);
     $this->school->licences()->attach($licence->id, ['valid_until' => now()->addYear()->toDateString()]);
     $this->teacher = User::factory()->create([
         'school_id' => $this->school->id,

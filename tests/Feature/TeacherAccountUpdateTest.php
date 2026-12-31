@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -212,7 +211,7 @@ function createTeacherRosterUpdateManager(string $roleName = 'studentstimetables
         'students_timetables_user_comming_soon' => false,
     ]);
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('StudentsTimetables', [
         'name' => 'StudentsTimetables',
         'long_name' => 'Tool zum Verwalten von Schülerstundenplänen',
         'price_per_year' => 200,

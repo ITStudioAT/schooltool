@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Licence;
+use App\Models\LicenceModule;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\User;
@@ -17,16 +18,22 @@ class SchoolToolModuleStatusService
 
     public const COMMING_SOON = 'comming_soon';
 
-    /**
-     * @var array<int, string>
-     */
-    private const MODULE_KEYS = [
-        'register',
-        'teaching',
-        'materials',
-        'restaurant',
-        'aba',
-        'students_timetables',
+    private const MODULE_LABELS = [
+        'register' => 'Anmeldetool',
+        'teaching' => 'Unterricht',
+        'materials' => 'Materialien',
+        'restaurant' => 'Restaurant',
+        'aba' => 'ABA',
+        'students_timetables' => 'SEPP',
+    ];
+
+    private const VERSION_FOUR_FEATURES = [
+        'elections' => ['label' => 'Klassensprecherwahl', 'default' => true],
+        'matura' => ['label' => 'Matura (00-Manager)', 'default' => true],
+        'homepage' => ['label' => 'Homepage – neues Design', 'default' => true],
+        'tutoring_dashboard' => ['label' => 'Nachhilfe-Tool', 'default' => false],
+        'admin_design' => ['label' => 'Adminbereich – Kachelnavigation', 'default' => false],
+        'sepp' => ['label' => 'SEPP – Kachel im V4-Dashboard', 'default' => true],
     ];
 
     /**
@@ -64,15 +71,39 @@ class SchoolToolModuleStatusService
     public function versionFourFeatures(): array
     {
         $stored = $this->globalSchoolTool()?->version_four_features ?? [];
+        $features = [];
 
-        return [
-            'elections' => (bool) ($stored['elections'] ?? true),
-            'matura' => (bool) ($stored['matura'] ?? true),
-            'homepage' => (bool) ($stored['homepage'] ?? true),
-            'tutoring_dashboard' => (bool) ($stored['tutoring_dashboard'] ?? false),
-            'admin_design' => (bool) ($stored['admin_design'] ?? false),
-            'sepp' => (bool) ($stored['sepp'] ?? true),
-        ];
+        foreach (self::VERSION_FOUR_FEATURES as $key => $feature) {
+            $features[$key] = (bool) ($stored[$key] ?? $feature['default']);
+        }
+
+        return $features;
+    }
+
+    /** @return array<string, string> */
+    public static function featureLabels(): array
+    {
+        return self::MODULE_LABELS + array_map(fn (array $feature): string => $feature['label'], self::VERSION_FOUR_FEATURES);
+    }
+
+    public function versionFourFeatureEnabled(string $feature, ?User $user, ?School $school = null): bool
+    {
+        return $this->rolloutDecision($feature, $user, $school) ?? ($this->versionFourFeatures()[$feature] ?? false);
+    }
+
+    public function rolloutDecision(string $feature, ?User $user, ?School $school = null, ?string $audience = null): ?bool
+    {
+        return app(FeatureRolloutService::class)->allows($feature, $user, $this->globalSchoolTool(), $school?->id, $audience);
+    }
+
+    public function hasAdminRollout(string $feature): bool
+    {
+        return app(FeatureRolloutService::class)->hasAudienceOverride($feature, $this->globalSchoolTool(), 'admin');
+    }
+
+    public function isPilotRollout(string $feature): bool
+    {
+        return app(FeatureRolloutService::class)->isPilot($feature, $this->globalSchoolTool());
     }
 
     public function versionFourVisible(): bool
@@ -95,16 +126,16 @@ class SchoolToolModuleStatusService
     {
         $roles = app(AccessScopeService::class)->roleNamesForScope('tutoring_dashboard_access');
 
-        return $user?->is_active && $user->hasAnyRole($roles) && $this->versionFourFeatures()['tutoring_dashboard'];
+        return $user?->is_active && $user->hasAnyRole($roles)
+            && ($this->rolloutDecision('tutoring_dashboard', $user, audience: 'admin') ?? $this->versionFourFeatures()['tutoring_dashboard'])
+            && app(LicenceService::class)->isLicenceValid($user->selectedSchool, LicenceModule::PEER_TUTORING);
     }
 
     public function canAccessVersionFourFeature(?User $user, string $feature): bool
     {
-        if ($feature === 'elections') {
-            $decision = app(FeatureRolloutService::class)->allows($feature, $user, $this->globalSchoolTool());
-            if ($decision !== null) {
-                return $decision;
-            }
+        $decision = $this->rolloutDecision($feature, $user);
+        if ($decision !== null) {
+            return $decision;
         }
 
         $features = $this->versionFourFeatures();
@@ -135,7 +166,7 @@ class SchoolToolModuleStatusService
 
         $defaults = [];
 
-        foreach (self::MODULE_KEYS as $moduleKey) {
+        foreach (array_keys(self::MODULE_LABELS) as $moduleKey) {
             $isActive = self::moduleEnabledByDefault($moduleKey);
 
             $defaults[$this->adminVisibleField($moduleKey)] = $isActive;
@@ -159,7 +190,7 @@ class SchoolToolModuleStatusService
     {
         $fields = [];
 
-        foreach (self::MODULE_KEYS as $moduleKey) {
+        foreach (array_keys(self::MODULE_LABELS) as $moduleKey) {
             $fields[] = $this->adminVisibleField($moduleKey);
             $fields[] = $this->userVisibleField($moduleKey);
             $fields[] = $this->userTestModeField($moduleKey);
@@ -198,47 +229,53 @@ class SchoolToolModuleStatusService
      */
     public function configurableModuleRows(): array
     {
-        return Licence::query()
-            ->select(['id', 'name', 'long_name'])
-            ->orderByRaw('COALESCE(long_name, name)')
-            ->get()
-            ->map(fn (Licence $licence): ?array => $this->mapLicenceToModuleRow($licence))
+        return app(LicenceService::class)->licencesByModule()
+            ->sortBy(fn (Licence $licence): string => (string) ($licence->long_name ?? $licence->name))
+            ->map(fn (Licence $licence, string $toolKey): ?array => $this->mapLicenceToModuleRow($licence, $toolKey))
             ->filter()
             ->values()
             ->all();
     }
 
-    public function adminVisibleForModule(string $moduleKey, ?School $school = null): bool
+    public function adminVisibleForModule(string $moduleKey, ?School $school = null, ?User $user = null): bool
     {
         $attributes = $this->moduleAttributes($moduleKey, $school);
 
-        return (bool) $attributes[$this->adminVisibleField($moduleKey)];
+        return (bool) $attributes[$this->adminVisibleField($moduleKey)]
+            && $this->rolloutDecision($moduleKey, $user, $school, 'admin') !== false;
     }
 
-    public function userVisibleForModule(string $moduleKey, ?School $school = null): bool
+    /** @return array{admin: bool, public: ?bool}|null Null indicates a feature without module visibility settings. */
+    public function moduleBaseAccess(string $feature): ?array
     {
-        $attributes = $this->moduleAttributes($moduleKey, $school);
+        if (! isset(self::MODULE_LABELS[$feature])) {
+            return null;
+        }
 
-        return (bool) $attributes[$this->userVisibleField($moduleKey)];
+        $attributes = $this->moduleAttributes($feature);
+
+        return [
+            'admin' => $attributes[$this->adminVisibleField($feature)],
+            'public' => $this->hasUserView($feature) ? $this->allowsUserAccess($this->statusFromAttributes($feature, $attributes)) : null,
+        ];
     }
 
-    public function userStatusForModule(string $moduleKey, ?School $school = null): string
+    public function userVisibleForModule(string $moduleKey, ?School $school = null, ?User $user = null, bool $pilotLogin = false): bool
     {
         $attributes = $this->moduleAttributes($moduleKey, $school);
 
-        if ((bool) $attributes[$this->userVisibleField($moduleKey)]) {
-            return self::ACTIVE;
+        return (bool) $attributes[$this->userVisibleField($moduleKey)]
+            && ($this->rolloutDecision($moduleKey, $user, $school, 'public') !== false || ($pilotLogin && $this->isPilotRollout($moduleKey)));
+    }
+
+    public function userStatusForModule(string $moduleKey, ?School $school = null, ?User $user = null, bool $pilotLogin = false): string
+    {
+        if ($this->rolloutDecision($moduleKey, $user, $school, 'public') === false
+            && ! ($pilotLogin && $this->isPilotRollout($moduleKey))) {
+            return self::INACTIVE;
         }
 
-        if ((bool) $attributes[$this->userTestModeField($moduleKey)]) {
-            return self::TEST_MODUS;
-        }
-
-        if ((bool) $attributes[$this->userComingSoonField($moduleKey)]) {
-            return self::COMMING_SOON;
-        }
-
-        return self::INACTIVE;
+        return $this->statusFromAttributes($moduleKey, $this->moduleAttributes($moduleKey, $school));
     }
 
     public function statusForModule(string $moduleKey, ?School $school = null): string
@@ -271,14 +308,14 @@ class SchoolToolModuleStatusService
         return $this->isUserVisible($status);
     }
 
-    public function moduleKeyForLicence(string $licenceName): ?string
+    public function moduleKeyForTool(string $toolKey): ?string
     {
-        return match ($licenceName) {
+        return match ($toolKey) {
             'Anmeldetool' => 'register',
             'Lehrertool' => 'teaching',
             'Materialientool' => 'materials',
             'Restaurant' => 'restaurant',
-            'ABA', 'Auswerten von ABAs' => 'aba',
+            'ABA' => 'aba',
             'StudentsTimetables' => 'students_timetables',
             default => null,
         };
@@ -298,10 +335,9 @@ class SchoolToolModuleStatusService
      *     userComingSoonField:string
      * }|null
      */
-    private function mapLicenceToModuleRow(Licence $licence): ?array
+    private function mapLicenceToModuleRow(Licence $licence, string $toolKey): ?array
     {
-        $moduleKey = $this->moduleKeyForLicence((string) ($licence->name ?? ''))
-            ?? $this->moduleKeyForLicence((string) ($licence->long_name ?? ''));
+        $moduleKey = $this->moduleKeyForTool($toolKey);
         if ($moduleKey === null) {
             return null;
         }
@@ -323,7 +359,7 @@ class SchoolToolModuleStatusService
             'meta' => $meta,
             'licence_id' => (int) $licence->id,
             'licence_name' => $licenceName,
-            'hasUserView' => ! in_array($moduleKey, ['aba', 'materials'], true),
+            'hasUserView' => $this->hasUserView($moduleKey),
             'adminVisibleField' => $adminVisibleField,
             'userVisibleField' => $userVisibleField,
             'userTestModeField' => $userTestModeField,
@@ -331,12 +367,17 @@ class SchoolToolModuleStatusService
         ];
     }
 
+    private function hasUserView(string $moduleKey): bool
+    {
+        return ! in_array($moduleKey, ['aba', 'materials'], true);
+    }
+
     /**
      * @return array<string, bool>
      */
     private function moduleAttributes(string $moduleKey, ?School $school = null): array
     {
-        if (! in_array($moduleKey, self::MODULE_KEYS, true)) {
+        if (! isset(self::MODULE_LABELS[$moduleKey])) {
             throw new \InvalidArgumentException(sprintf('Unknown module key [%s].', $moduleKey));
         }
 
@@ -387,7 +428,7 @@ class SchoolToolModuleStatusService
         $attributes = [];
         $recordAttributes = $schoolTool->getAttributes();
 
-        foreach (self::MODULE_KEYS as $moduleKey) {
+        foreach (array_keys(self::MODULE_LABELS) as $moduleKey) {
             $legacyStatusField = sprintf('%s_status', $moduleKey);
             $adminVisibleField = $this->adminVisibleField($moduleKey);
             $userVisibleField = $this->userVisibleField($moduleKey);
@@ -457,7 +498,7 @@ class SchoolToolModuleStatusService
      */
     private function appendLegacyStatusFields(array $attributes): array
     {
-        foreach (self::MODULE_KEYS as $moduleKey) {
+        foreach (array_keys(self::MODULE_LABELS) as $moduleKey) {
             $attributes[sprintf('%s_status', $moduleKey)] = $this->statusFromAttributes($moduleKey, $attributes);
         }
 

@@ -18,6 +18,7 @@ class LicenceResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'long_name' => $this->long_name,
+            'tool_key' => $this->resource->moduleBinding?->module_key,
         ];
     }
 }

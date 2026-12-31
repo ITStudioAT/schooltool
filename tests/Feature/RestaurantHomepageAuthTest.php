@@ -2,7 +2,6 @@
 
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -61,7 +60,7 @@ beforeEach(function () {
         'is_active' => true,
     ]);
 
-    $this->restaurantLicence = Licence::create(['name' => 'Restaurant']);
+    $this->restaurantLicence = moduleLicenceForTests('Restaurant');
     $this->school->licences()->attach($this->restaurantLicence->id, [
         'valid_until' => now()->addYear()->toDateString(),
     ]);

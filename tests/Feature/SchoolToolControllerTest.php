@@ -11,7 +11,6 @@
  */
 
 use App\Http\Middleware\ToolLicensed;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -61,16 +60,10 @@ beforeEach(function () {
         ['name' => 'Materialientool', 'long_name' => 'Materialientool'],
         ['name' => 'Restaurant', 'long_name' => 'Restaurant'],
     ] as $licenceData) {
-        Licence::firstOrCreate(
-            ['name' => $licenceData['name']],
-            ['long_name' => $licenceData['long_name'], 'is_selectable' => true]
-        );
+        moduleLicenceForTests($licenceData['name'], $licenceData);
     }
 
-    $this->teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
-        ['long_name' => 'Lehrertool', 'is_selectable' => true]
-    );
+    $this->teachingLicence = moduleLicenceForTests('Lehrertool');
     $this->school->licences()->attach($this->teachingLicence->id, [
         'valid_until' => now()->addYear()->toDateString(),
     ]);
@@ -115,6 +108,7 @@ beforeEach(function () {
     $this->admin = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => true,
     ]);
     $this->admin->assignRole('admin');
 
@@ -274,7 +268,7 @@ describe('saveModuleStatuses', function () {
     test('a super admin can toggle the app-wide SEPP tile without changing classic navigation or access', function (): void {
         $loadUrl = '/api/admin/school_tools/load_config';
         $saveUrl = '/api/admin/school_tools/save_module_statuses';
-        $licence = Licence::firstOrCreate(['name' => 'StudentsTimetables'], ['long_name' => 'SEPP']);
+        $licence = moduleLicenceForTests('StudentsTimetables', ['long_name' => 'SEPP']);
         $this->school->licences()->attach($licence->id, ['valid_until' => now()->addYear()->toDateString()]);
         $this->schoolTool->update([
             'students_timetables_visible_admin' => true,
@@ -898,7 +892,7 @@ test('the app-wide admin switch blocks module access despite conflicting school 
 ]);
 
 test('module settings expose which modules have an implemented user view', function (): void {
-    Licence::create(['name' => 'StudentsTimetables', 'long_name' => 'SEPP']);
+    moduleLicenceForTests('StudentsTimetables', ['name' => 'StudentsTimetables', 'long_name' => 'SEPP']);
 
     $response = $this->actingAs($this->admin)->getJson('/api/admin/school_tools/load_config')->assertOk();
 

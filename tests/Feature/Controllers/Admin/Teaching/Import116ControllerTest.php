@@ -14,7 +14,6 @@ use App\Http\Controllers\Admin\Teaching\Import116Controller;
 use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
-use App\Models\Licence;
 use App\Models\MaturaSession;
 use App\Models\RestaurantMenuPlan;
 use App\Models\RestaurantMenuPlanBooking;
@@ -55,8 +54,7 @@ beforeEach(function () {
     ]);
     enableSchoolToolModuleForTests($this->school, 'teaching');
 
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($teachingLicence->id, [
@@ -113,8 +111,7 @@ beforeEach(function () {
 
 test('marks an authorized Import 116 source download private and non-storable', function () {
     enableSchoolToolModuleForTests($this->school, 'students_timetables');
-    $licence = Licence::firstOrCreate(
-        ['name' => 'StudentsTimetables'],
+    $licence = moduleLicenceForTests('StudentsTimetables',
         ['long_name' => 'Tool zum Verwalten von Schülerstundenplänen', 'is_selectable' => true],
     );
     $this->school->licences()->syncWithoutDetaching([

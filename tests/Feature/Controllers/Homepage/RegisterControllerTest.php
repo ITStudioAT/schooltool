@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
@@ -48,7 +47,7 @@ beforeEach(function () {
     $this->schoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
 
     // Create Anmeldetool licence
-    $this->licence = Licence::create(['name' => 'Anmeldetool']);
+    $this->licence = moduleLicenceForTests('Anmeldetool');
     $this->school->licences()->attach($this->licence->id);
 
     // Create active register

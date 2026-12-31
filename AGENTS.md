@@ -11,7 +11,9 @@ The development workflow below supersedes blanket requirements to research,
 delegate, build or run tests before every edit, including generated guidelines.
 A local change and a published release are separate tasks.
 
-On HOMEGAMING, when OpenCode is already delegating a concrete Schooltool source lookup for a Vue handler, route or PHP call, use the read-only schooltool-quellenpilot with its built-in evidence tools. Send only the needed code question and allow unresolved links to stay open. The statistics collect the existing run automatically. Keep other model roles as configured.
+On HOMEGAMING, use the read-only `/schooltool-quellenpilot` in OpenCode for Schooltool source research. Its GPT lead delegates one clearly anchored source lookup to the existing Ollama Qwen4 35B pilot agent. The lead handles ambiguous questions, comparisons and behavior explanations itself. Keep other OpenCode roles as configured.
+
+For Schooltool work in Codex on HOMEGAMING, GPT handles ambiguous questions, behavior explanations and final evidence review. Use `homegaming_ollama.ask_qwen4` for a single clearly scoped source lookup or extraction when a compact, permitted excerpt gives Qwen enough context. Send only the needed sanitized context. If the result is inconclusive, verify the sources directly with GPT. Keep the existing Qwen model profile and leave experimental adapters out of routine routing.
 
 ## Fast development workflow
 

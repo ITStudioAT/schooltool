@@ -440,7 +440,7 @@ export default {
 
             if (query.panel === 'licence_models') {
                 return query.licence_tab === 'schools'
-                    ? '/admin/lizenzverwaltung?panel=assignments'
+                    ? '/admin/lizenzverwaltung?panel=school-licences'
                     : '/admin/lizenzverwaltung?panel=licences'
             }
 

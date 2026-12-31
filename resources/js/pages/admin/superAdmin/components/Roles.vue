@@ -1,128 +1,104 @@
 <template>
     <v-col cols="12" xl="11">
-        <section class="crud-shell admin-card ai-glass-panel" :class="{ 'is-disabled': action != '' }">
-            <div class="admin-card-head crud-head mb-4">
-                <div>
-                    <div class="admin-card-eyebrow">Verwaltung</div>
+        <section class="crud-shell admin-card roles-overview" :class="{ 'is-disabled': action != '' }">
+            <header class="roles-overview__header">
+                <div class="roles-overview__heading">
                     <h2 class="admin-card-title crud-title">Rollen</h2>
+                    <span class="roles-overview__count">{{ totalRolesCount }} gesamt</span>
                 </div>
 
-                <div class="admin-kpi-grid crud-kpis">
-                    <div class="kpi-card ai-glass-panel">
-                        <div class="kpi-label">Gesamt</div>
-                        <div class="kpi-value">{{ totalRolesCount }}</div>
-                    </div>
+                <v-btn
+                    color="primary"
+                    variant="flat"
+                    rounded="lg"
+                    prepend-icon="mdi-plus"
+                    min-height="44"
+                    aria-label="Rolle hinzufügen"
+                    class="text-none"
+                    @click="createRole">
+                    Hinzufügen
+                </v-btn>
+            </header>
+
+            <div class="roles-overview__toolbar">
+                <div class="roles-overview__search">
+                    <SearchField :store="roleStore" selected_field="selected_roles" />
+                </div>
+
+                <div class="roles-overview__actions">
+                    <v-btn color="primary" variant="tonal" rounded="lg" min-height="44" class="text-none" @click="selectAll">
+                        Alle auswählen ({{ Math.max(0, roles.length - selected_roles.length) }})
+                    </v-btn>
+                    <v-btn color="primary" variant="text" rounded="lg" min-height="44" class="text-none" @click="unselectAll">
+                        Alle abwählen ({{ selected_roles.length }})
+                    </v-btn>
+                </div>
+
+                <div v-if="selected_roles.length > 0" class="roles-overview__actions">
+                    <v-btn
+                        v-if="selected_roles.length === 1"
+                        color="primary"
+                        variant="tonal"
+                        rounded="lg"
+                        prepend-icon="mdi-pencil"
+                        min-height="44"
+                        class="text-none"
+                        @click="editRole(selected_roles[0])">
+                        Ändern
+                    </v-btn>
+                    <v-btn
+                        color="warning"
+                        variant="tonal"
+                        rounded="lg"
+                        prepend-icon="mdi-delete"
+                        min-height="44"
+                        class="text-none"
+                        @click="deleteRole">
+                        Löschen
+                    </v-btn>
                 </div>
             </div>
 
-            <div class="crud-content-grid">
-                <section class="admin-card ai-glass-panel crud-main-card pa-3">
-                    <div class="d-grid ga-3 mb-3">
-                        <div class="empty-state crud-search-panel">
-                            <SearchField :store="roleStore" selected_field="selected_roles" />
-                        </div>
-
-                        <div class="d-flex flex-wrap ga-2" :disabled="action != ''">
-                            <v-btn color="primary" variant="tonal" rounded="lg" class="text-caption" @click="selectAll">
-                                Alle auswählen [{{ Math.max(0, roles.length - selected_roles.length) }}]
-                            </v-btn>
-                            <v-btn color="primary" variant="text" rounded="lg" class="text-caption" @click="unselectAll">
-                                Alle abwählen [{{ selected_roles.length }}]
-                            </v-btn>
-                        </div>
-                    </div>
-
-                    <div class="empty-state pa-2" v-if="roles.length === 0">Keine Rollen gefunden.</div>
-                    <div class="empty-state pa-2" v-else>
-                        <v-list
-                            dense
-                            variant="flat"
-                            class="crud-list"
-                            select-strategy="leaf"
-                            v-model:selected="selected_roles"
-                            color="success-lighten-2">
-                            <v-list-item
-                                v-for="item in roles"
-                                :key="item.id"
-                                :value="item.id"
-                                class="crud-list-item"
-                                :class="{ 'is-selected': isSelectedRole(item.id) }">
-                                <template #title>
-                                    <div class="person-row crud-item-row">
-                                        <div class="d-flex align-start justify-space-between ga-3 w-100" style="min-width: 0">
-                                            <div class="person-body" style="min-width: 0">
-                                                <div class="person-name">{{ item.name }}</div>
-                                                <div v-if="item.is_admin" class="kpi-sub mt-1">
-                                                    Darf <code>/admin</code> öffnen
-                                                </div>
-                                            </div>
-                                            <div class="d-flex align-center" @click.stop>
-                                                <span class="mr-2 text-caption">{{ item.is_admin ? 'Dashboard' : 'Kein Dashboard' }}</span>
-                                                <v-switch
-                                                    :model-value="!!item.is_admin"
-                                                    color="success"
-                                                    density="compact"
-                                                    hide-details
-                                                    inset
-                                                    @update:modelValue="toggleRoleAdminAccess(item, $event)" />
-                                            </div>
-                                        </div>
-                                    </div>
-                                </template>
-                            </v-list-item>
-                        </v-list>
-                    </div>
-
-                    <div class="empty-state crud-pagination mt-3 pa-3">
-                        <Pagination :meta="meta" :store="roleStore" selected_field="selected_roles" />
-                    </div>
-                </section>
-
-                <aside class="crud-side-stack">
-                    <section class="admin-card ai-glass-panel">
-                        <div class="admin-card-head mb-2">
-                            <div>
-                                <div class="admin-card-eyebrow">Aktionen</div>
-                                <h3 class="admin-card-title">Rollen verwalten</h3>
+            <div v-if="roles.length === 0" class="roles-overview__empty">Keine Rollen gefunden.</div>
+            <v-list
+                v-else
+                v-model:selected="selected_roles"
+                aria-label="Rollenliste"
+                select-strategy="leaf"
+                variant="flat"
+                color="success-lighten-2"
+                class="crud-list roles-overview__list">
+                <v-list-item
+                    v-for="item in roles"
+                    :key="item.id"
+                    :value="item.id"
+                    class="roles-overview__item"
+                    :class="{ 'is-selected': isSelectedRole(item.id) }">
+                    <template #title>
+                        <div class="roles-overview__row">
+                            <span class="roles-overview__name">{{ item.name }}</span>
+                            <span v-if="item.is_admin" class="roles-overview__status" @click.stop>
+                                Darf <code>/admin</code> öffnen
+                            </span>
+                            <span v-else class="roles-overview__status" @click.stop>Kein Dashboard</span>
+                            <div class="roles-overview__dashboard" @click.stop>
+                                <v-switch
+                                    :model-value="!!item.is_admin"
+                                    :aria-label="`Dashboard-Zugriff: ${item.name}`"
+                                    color="success"
+                                    density="compact"
+                                    hide-details
+                                    inset
+                                    @update:modelValue="toggleRoleAdminAccess(item, $event)" />
                             </div>
                         </div>
-                        <div class="kpi-sub" style="margin-top: -2px">Verfügbare Schritte für die aktuelle Auswahl.</div>
+                    </template>
+                </v-list-item>
+            </v-list>
 
-                        <div class="crud-actions-primary">
-                            <v-btn block color="primary" variant="flat" rounded="lg" prepend-icon="mdi-plus" @click="createRole">
-                                Hinzufügen
-                            </v-btn>
-                        </div>
-
-                        <template v-if="selected_roles.length >= 1">
-                            <v-divider class="crud-actions-divider" />
-                            <div class="crud-actions-secondary">
-                                <v-btn
-                                    v-if="selected_roles.length == 1"
-                                    block
-                                    color="primary"
-                                    variant="tonal"
-                                    rounded="lg"
-                                    prepend-icon="mdi-pencil"
-                                    @click="editRole(selected_roles[0])">
-                                    Ändern
-                                </v-btn>
-
-                                <v-btn
-                                    block
-                                    color="warning"
-                                    variant="tonal"
-                                    rounded="lg"
-                                    class="crud-action-btn-offset"
-                                    prepend-icon="mdi-delete"
-                                    @click="deleteRole">
-                                    Löschen
-                                </v-btn>
-                            </div>
-                        </template>
-                    </section>
-                </aside>
-            </div>
+            <footer class="crud-pagination roles-overview__pagination">
+                <Pagination :meta="meta" :store="roleStore" selected_field="selected_roles" />
+            </footer>
         </section>
     </v-col>
 
@@ -320,3 +296,146 @@ export default {
 
 <style scoped src="../../../../../css/admin-index-page.css"></style>
 <style scoped src="../../../../../css/admin-crud-panel.css"></style>
+
+<style scoped>
+.roles-overview {
+    --roles-border: var(--admin-page-border, #dfe5ec);
+    --roles-muted: var(--admin-page-muted, #49586a);
+    padding: 12px 16px;
+}
+
+.roles-overview__header,
+.roles-overview__heading,
+.roles-overview__toolbar,
+.roles-overview__actions,
+.roles-overview__pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.roles-overview__header,
+.roles-overview__pagination {
+    justify-content: space-between;
+}
+
+.roles-overview__heading {
+    column-gap: 12px;
+}
+
+.roles-overview__count {
+    padding: 2px 8px;
+    border: 1px solid var(--roles-border);
+    border-radius: 6px;
+    color: var(--roles-muted);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.roles-overview__toolbar {
+    padding-block: 8px;
+}
+
+.roles-overview__header :deep(.v-btn),
+.roles-overview__actions :deep(.v-btn) {
+    padding-inline: 10px;
+    letter-spacing: normal;
+}
+
+.roles-overview__search {
+    flex: 1 1 16rem;
+    min-width: 0;
+    max-width: 26rem;
+}
+
+.roles-overview__search :deep(.v-input:not(.v-input--error) .v-input__details) {
+    display: none;
+}
+
+.roles-overview__list,
+.roles-overview__empty,
+.roles-overview__pagination {
+    border-top: 1px solid var(--roles-border);
+}
+
+.roles-overview__list {
+    padding: 0;
+}
+
+.roles-overview__item {
+    padding: 2px 8px;
+}
+
+.roles-overview__item + .roles-overview__item {
+    border-top: 1px solid var(--roles-border);
+}
+
+.roles-overview__item.is-selected {
+    background: rgba(var(--v-theme-primary), 0.09);
+}
+
+.roles-overview__item:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
+}
+
+.roles-overview__item :deep(.v-list-item-title) {
+    white-space: normal;
+}
+
+.roles-overview__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.roles-overview__name {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.roles-overview__dashboard :deep(.v-selection-control),
+.roles-overview__dashboard :deep(.v-selection-control__input) {
+    min-height: 44px;
+}
+
+.roles-overview__status {
+    max-inline-size: 8rem;
+    color: var(--roles-muted);
+    font-size: 0.75rem;
+    line-height: 1.25;
+    text-align: end;
+}
+
+.roles-overview__empty {
+    padding: 16px 8px;
+    color: var(--roles-muted);
+}
+
+.roles-overview__pagination {
+    padding-block-start: 8px;
+}
+
+.roles-overview__pagination :deep(> div) {
+    gap: 8px;
+}
+
+.roles-overview__pagination :deep(.v-btn) {
+    margin: 0 !important;
+    min-width: 44px;
+    min-height: 44px;
+}
+
+@media (max-width: 640px) {
+    .roles-overview {
+        padding-inline: 10px;
+    }
+
+    .roles-overview__status {
+        max-inline-size: 6rem;
+    }
+}
+</style>

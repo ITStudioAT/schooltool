@@ -2,7 +2,6 @@
 
 use App\Http\Middleware\ToolLicensed;
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\RestaurantEatingTime;
 use App\Models\RestaurantMenu;
 use App\Models\RestaurantMenuPlan;
@@ -465,7 +464,7 @@ it('denies meal orders by a signed-in account without restaurant booking rights'
         'restaurant_menu_id' => RestaurantMenu::factory()->forSchool($school)->create()->id,
     ]);
     SchoolTool::factory()->create(['school_id' => $school->id, 'restaurant_visible_user' => true]);
-    $licence = Licence::firstOrCreate(['name' => 'Restaurant']);
+    $licence = moduleLicenceForTests('Restaurant');
     $school->licences()->attach($licence->id, ['valid_until' => now()->addYear()]);
 
     $booking = [
@@ -499,7 +498,7 @@ it('checks the restaurant licence of the booking account school', function () {
     ]);
     SchoolTool::factory()->create(['school_id' => $school->id, 'restaurant_visible_user' => true]);
     SchoolTool::factory()->create(['school_id' => $otherSchool->id, 'restaurant_visible_user' => true]);
-    $licence = Licence::firstOrCreate(['name' => 'Restaurant']);
+    $licence = moduleLicenceForTests('Restaurant');
     $otherSchool->licences()->attach($licence->id, ['valid_until' => now()->addYear()]);
 
     $this->actingAs($user, 'sanctum')->postJson('/api/homepage/restaurant/bookings', [

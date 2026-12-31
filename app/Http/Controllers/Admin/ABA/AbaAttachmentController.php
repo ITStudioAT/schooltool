@@ -18,7 +18,7 @@ class AbaAttachmentController extends Controller
         Aba $aba,
         AbaAttachmentService $service
     ): JsonResponse {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -40,7 +40,7 @@ class AbaAttachmentController extends Controller
 
     public function destroy(Aba $aba, AbaAttachment $attachment, AbaAttachmentService $service): Response
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

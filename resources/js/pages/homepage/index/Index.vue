@@ -681,8 +681,8 @@ export default {
         hasRestaurantHomepageAccess() {
             return this.moduleAllowsAccess(this.restaurantModuleStatus)
         },
-        schoolLicenceNames() {
-            return (this.config?.schoolLicences || []).map((l) => l.name)
+        licensedToolKeys() {
+            return (this.config?.schoolLicences || []).map((licence) => licence.tool_key)
         },
         loginToolLabel() {
             const labels = {
@@ -703,16 +703,16 @@ export default {
             return icons[this.selected_tool] || 'mdi-tools'
         },
         canShowRegister() {
-            return this.isModuleVisible(this.registerModuleStatus) && this.schoolLicenceNames.includes('Anmeldetool')
+            return this.isModuleVisible(this.registerModuleStatus) && this.licensedToolKeys.includes('Anmeldetool')
         },
         canShowTeaching() {
-            return this.isModuleVisible(this.teachingModuleStatus) && this.schoolLicenceNames.includes('Lehrertool')
+            return this.isModuleVisible(this.teachingModuleStatus) && this.licensedToolKeys.includes('Lehrertool')
         },
         canShowStudentsTimetables() {
-            return this.isModuleVisible(this.studentsTimetablesModuleStatus) && this.schoolLicenceNames.includes('StudentsTimetables')
+            return this.isModuleVisible(this.studentsTimetablesModuleStatus) && this.licensedToolKeys.includes('StudentsTimetables')
         },
         canShowRestaurant() {
-            return this.isModuleVisible(this.restaurantModuleStatus) && this.schoolLicenceNames.includes('Restaurant')
+            return this.isModuleVisible(this.restaurantModuleStatus) && this.licensedToolKeys.includes('Restaurant')
         },
         isRegisterDisabled() {
             return this.registerStatus !== 'active' || !this.moduleAllowsAccess(this.registerModuleStatus)
@@ -1090,7 +1090,7 @@ export default {
         moveTo(licence, school) {
             console.log('moveTo')
             let path = '/homepage/'
-            switch (licence.name) {
+            switch (licence.tool_key) {
                 case 'Anmeldetool':
                     path += 'register'
                     break

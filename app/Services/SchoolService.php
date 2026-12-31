@@ -35,10 +35,15 @@ class SchoolService
             }
             // Merken falls upload_file gesetzt ist
             $path = $data['upload_file'] ?? null;
-            unset($data['upload_file']);
+            $initialLicence = $data['initial_licence'] ?? null;
+            unset($data['upload_file'], $data['initial_licence']);
 
             // Schule anlegen
             $school = School::create($data);
+
+            if ($initialLicence !== null) {
+                app(LicenceService::class)->schoolAddLicence($school, $initialLicence, newSchoolLicenceOnly: true);
+            }
 
             // Schuljahre aus Config anlegen (ab aktuellem Schuljahr)
             $schoolyear = $this->createSchoolyearsFromConfig($school);

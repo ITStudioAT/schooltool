@@ -27,6 +27,8 @@ class SchoolAddLicenceRequest extends FormRequest
             'data.school_id' => ['nullable', 'integer', 'exists:schools,id'],
             'data.licence_id' => ['required', 'integer', 'exists:licences,id'],
             'data.valid_until' => ['nullable', 'date'],
+            'data.only_unassigned' => ['sometimes', 'boolean'],
+            'data.school_licence_id' => ['sometimes', 'required', 'integer', 'min:1'],
         ];
     }
 }

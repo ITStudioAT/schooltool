@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\LicenceModule;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -105,6 +106,7 @@ test('applies the enabled admin layout only to super admins without changing nav
 test('the tutoring switch controls the dashboard menu and direct page access', function () {
     [$superAdmin, $tool, $year] = versionFourFeatureFixture();
     $admin = User::factory()->create(['school_id' => $tool->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    grantSchoolToolLicenceForTests($admin->selectedSchool, LicenceModule::PEER_TUTORING);
     $admin->assignRole(Role::findOrCreate('admin', 'web'));
     $saveUrl = '/api/admin/school_tools/save_module_statuses';
     $pageUrl = route('admin.nachhilfe');
@@ -137,6 +139,7 @@ test('the tutoring switch controls the dashboard menu and direct page access', f
 test('only the tutoring dashboard roles can open the enabled tutoring page', function (string $role, bool $allowed) {
     [, $tool, $year] = versionFourFeatureFixture(features: ['tutoring_dashboard' => true]);
     $account = User::factory()->create(['school_id' => $tool->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    grantSchoolToolLicenceForTests($account->selectedSchool, LicenceModule::PEER_TUTORING);
     $account->assignRole($role === 'tutoring_admin' ? Role::findByName($role, 'web') : Role::findOrCreate($role, 'web'));
 
     $this->actingAs($account)->get('/admin')->assertOk();

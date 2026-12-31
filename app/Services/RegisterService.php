@@ -8,7 +8,6 @@ use App\Http\Resources\Homepage\RegisterDateResource;
 use App\Http\Resources\Homepage\RegisterResource;
 use App\Http\Resources\Homepage\SchoolResource;
 use App\Http\Resources\Homepage\UserResource;
-use App\Models\Licence;
 use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
@@ -163,15 +162,15 @@ class RegisterService
 
         $school = School::where('short_name', $schoolShort)->first();
         $isSchoolValid = $school !== null;
-        $isLicenceValid = $licenceService->isLicenceValid($school, $app);
-        $licence = $isLicenceValid ? Licence::where('name', $app)->first() : null;
+        $licence = $licenceService->findToolLicence($app);
+        $isLicenceValid = $licenceService->schoolStatusForLicence($school, $licence) === 'active';
 
         return [
             'status' => 'ok',
             'isSchoolValid' => $isSchoolValid,
             'school' => $school,
             'isLicenceValid' => $isLicenceValid,
-            'licence' => $licence,
+            'licence' => $isLicenceValid ? $licence : null,
         ];
     }
 

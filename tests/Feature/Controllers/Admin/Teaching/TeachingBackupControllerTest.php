@@ -4,7 +4,6 @@ use App\Jobs\Teaching\RestoreTeachingBackupJob;
 use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -78,8 +77,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
     ]);
 
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($teachingLicence->id, [

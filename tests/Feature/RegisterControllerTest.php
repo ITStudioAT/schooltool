@@ -15,7 +15,6 @@
  * All endpoints require appropriate role permissions (admin or register_admin)
  */
 
-use App\Models\Licence;
 use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
@@ -46,8 +45,7 @@ beforeEach(function () {
         'name' => '2024/2025',
     ]);
 
-    $registerLicence = Licence::firstOrCreate(
-        ['name' => 'Anmeldetool'],
+    $registerLicence = moduleLicenceForTests('Anmeldetool',
         ['long_name' => 'Anmeldetool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($registerLicence->id, [

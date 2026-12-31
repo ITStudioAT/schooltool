@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -27,10 +26,7 @@ beforeEach(function () {
         }
 
         foreach ($licenceNames as $licenceName) {
-            $licence = Licence::firstOrCreate(
-                ['name' => $licenceName],
-                ['long_name' => $licenceName]
-            );
+            $licence = moduleLicenceForTests($licenceName);
 
             SchoolLicence::firstOrCreate(
                 [
@@ -125,9 +121,9 @@ describe('dashboardMenu', function () {
         expect($adminItem)->toBeNull();
     });
 
-    it('hides register system menu item for admin role without register_admin', function () {
+    it('opens the licensed register system menu for an administrator without register_admin', function (string $roleName) {
         $school = School::factory()->create();
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'Anmeldetool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -139,7 +135,7 @@ describe('dashboardMenu', function () {
             'last_name' => 'Regular',
             'school_id' => $school->id,
         ]);
-        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $role = Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
         $user->assignRole($role);
 
         Auth::shouldReceive('check')->andReturn(true);
@@ -150,12 +146,13 @@ describe('dashboardMenu', function () {
 
         $registerItem = collect($result)->firstWhere('title', 'Anmeldetool');
 
-        expect($registerItem)->toBeNull();
-    });
+        expect($registerItem)->toMatchArray(['is_active' => true]);
+        expect($this->service->routeCapabilities($user, $result)['register_system'])->toBeTrue();
+    })->with(['admin', 'super_admin']);
 
     it('includes register system menu item for register_admin role', function () {
         $school = School::factory()->create();
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'Anmeldetool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -192,7 +189,7 @@ describe('dashboardMenu', function () {
             'register_visible_user' => true,
         ]);
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'Anmeldetool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -329,7 +326,7 @@ describe('dashboardMenu', function () {
             ->toBe(['Materialien', 'Helpers', 'Restaurant']);
     });
 
-    it('hides module menu items for user with only admin and super_admin roles', function () {
+    it('keeps hidden modules out of the admin menu despite active licences', function () {
         $user = User::factory()->create([
             'first_name' => 'Multi',
             'last_name' => 'Role',
@@ -348,8 +345,8 @@ describe('dashboardMenu', function () {
         expect($result)
             ->toBeArray()
             ->and(collect($result)->pluck('title')->toArray())
-            ->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Gruppen'])
-            ->not->toContain('Anmeldetool', 'Nachhilfe', 'Unterricht', 'Unterricht Tools', 'Materialien', 'Restaurant', 'ABA');
+            ->toBe(['Home', 'Anmeldetool', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Gruppen'])
+            ->not->toContain('Nachhilfe-Tool', 'Unterricht', 'Unterricht Tools', 'Materialien', 'Restaurant', 'ABA');
 
         expect(collect($result)->firstWhere('title', 'Profil'))->toMatchArray([
             'to' => '/admin/profile',
@@ -372,7 +369,7 @@ describe('dashboardMenu', function () {
         ]);
         $user->assignRole(Role::firstOrCreate(['name' => 'teaching_admin', 'guard_name' => 'web']));
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
         ]);
@@ -497,7 +494,7 @@ describe('dashboardMenu', function () {
             'materials_visible_admin' => true,
             'materials_visible_user' => true,
         ]);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -529,7 +526,7 @@ describe('dashboardMenu', function () {
             'materials_visible_admin' => true,
             'materials_visible_user' => true,
         ]);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -560,7 +557,7 @@ describe('dashboardMenu', function () {
             'restaurant_visible_admin' => true,
             'restaurant_visible_user' => true,
         ]);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Restaurant', [
             'name' => 'Restaurant',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -591,7 +588,7 @@ describe('dashboardMenu', function () {
             'restaurant_visible_admin' => true,
             'restaurant_visible_user' => true,
         ]);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Restaurant', [
             'name' => 'Restaurant',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -639,7 +636,7 @@ describe('dashboardMenu', function () {
             'teaching_user_comming_soon' => true,
         ]);
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
         ]);
@@ -700,7 +697,7 @@ describe('dashboardMenu', function () {
             'materials_visible_user' => true,
         ]);
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Materialientool',
         ]);
@@ -731,7 +728,7 @@ describe('dashboardMenu', function () {
         ]);
         $user->assignRole(Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']));
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_model' => [
@@ -783,7 +780,7 @@ describe('dashboardMenu', function () {
         ]);
         $user->assignRole(Role::firstOrCreate(['name' => 'teaching_admin', 'guard_name' => 'web']));
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -840,7 +837,7 @@ describe('dashboardMenu', function () {
             Role::firstOrCreate(['name' => 'teaching_admin', 'guard_name' => 'web']),
         ]);
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -1198,7 +1195,7 @@ describe('userSelection', function () {
 describe('HasRoleTrait integration', function () {
     it('properly checks for multiple roles', function () {
         $school = School::factory()->create();
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'Anmeldetool',
             'long_name' => 'Test licence',
             'price_per_year' => 200,
@@ -1425,14 +1422,14 @@ describe('routeCapabilities', function () {
             ->and($capabilities['teaching'])->toBeTrue();
     });
 
-    it('does not allow module routes for super_admin without the specific module role', function () {
+    it('does not allow module routes for super_admin when the corresponding menu items are inactive', function () {
         $user = User::factory()->create();
         $user->assignRole(Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']));
 
         $capabilities = $this->service->routeCapabilities($user, [
-            ['title' => 'Materialien', 'to' => '/admin/materials-v2', 'is_active' => true],
-            ['title' => 'Restaurant', 'to' => '/admin/restaurant', 'is_active' => true],
-            ['title' => 'ABA', 'to' => '/admin/aba', 'is_active' => true],
+            ['title' => 'Materialien', 'to' => '/admin/materials-v2', 'is_active' => false],
+            ['title' => 'Restaurant', 'to' => '/admin/restaurant', 'is_active' => false],
+            ['title' => 'ABA', 'to' => '/admin/aba', 'is_active' => false],
         ]);
 
         expect($capabilities['materials_v2'])->toBeFalse()

@@ -53,7 +53,7 @@ beforeEach(function () {
     ]);
     $this->otherUser->assignRole('materials_admin');
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Materialientool', [
         'name' => 'Materialientool',
         'long_name' => 'Materialientool',
         'is_selectable' => true,

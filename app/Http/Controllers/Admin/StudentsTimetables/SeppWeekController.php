@@ -45,7 +45,7 @@ class SeppWeekController extends Controller
 
     private function cycle(User $user): StudentTimetableV4WeekCycle
     {
-        abort_unless(app(SchoolToolModuleStatusService::class)->versionFourFeatures()['admin_design'], 404);
+        abort_unless(app(SchoolToolModuleStatusService::class)->versionFourFeatureEnabled('admin_design', $user), 404);
         $schoolyear = app(SchoolyearService::class)->ensureActualSchoolyearForUser($user);
         abort_if($schoolyear === null, 422, 'Bitte wählen Sie zuerst ein Schuljahr aus.');
 

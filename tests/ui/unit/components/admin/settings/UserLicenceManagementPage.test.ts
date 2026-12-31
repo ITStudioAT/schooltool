@@ -307,7 +307,51 @@ describe('UserLicenceManagement page', () => {
             .map((call) => String(call[0]))
             .filter((url) => url.includes('/users'))
         expect(userRequests[0]).toContain('/api/admin/user-licences/5/schools/1/users')
+        expect(userRequests[0]).toContain('include_eligible=1')
         expect(userRequests[0]).not.toMatch(/[?&]search=[^&]/)
+    })
+
+    it('vergibt eine User-Lizenz an die markierten berechtigten Konten, auch wenn noch keine Vergabe vorhanden ist', async () => {
+        usersBySchool[1] = [
+            usersBySchool[1][0],
+            { id: 105, name: 'Eva Muster', email: 'eva@example.test', eligible: true, grant: null },
+            usersBySchool[1][2],
+        ]
+        renderPage()
+
+        const ada = await screen.findByRole('checkbox', { name: 'Ada Synthese für die Lizenzvergabe auswählen' })
+        const eva = screen.getByRole('checkbox', { name: 'Eva Muster für die Lizenzvergabe auswählen' })
+        expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+        expect(screen.getByRole('button', { name: 'Auswahl vergeben (0)' })).toBeDisabled()
+        await fireEvent.click(ada)
+        await fireEvent.click(eva)
+        await fireEvent.click(screen.getByRole('button', { name: 'Auswahl vergeben (2)' }))
+
+        const dialog = screen.getByRole('dialog', { name: 'User-Lizenzen vergeben' })
+        expect(within(dialog).getByRole('list', { name: 'Ausgewählte Konten' })).toHaveTextContent('Ada Synthese')
+        expect(within(dialog).getByRole('list', { name: 'Ausgewählte Konten' })).toHaveTextContent('Eva Muster')
+        await fireEvent.update(within(dialog).getByLabelText('Gültig von'), '2027-01-01')
+        await fireEvent.update(within(dialog).getByLabelText('Gültig bis'), '2027-12-31')
+        const submit = within(dialog).getByRole('button', { name: 'Lizenzen vergeben' })
+        vi.mocked(axios.post).mockRejectedValueOnce({ response: { data: { message: 'Vergabe nicht möglich.' } } })
+        await fireEvent.click(submit)
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('Vergabe nicht möglich.')
+
+        vi.mocked(axios.post).mockImplementationOnce(async () => {
+            usersBySchool[1][0].grant = { valid_from: '2027-01-01', valid_until: '2027-12-31' }
+            usersBySchool[1][1].grant = { ...usersBySchool[1][0].grant }
+            return { data: { granted: 2 } }
+        })
+        await fireEvent.click(submit)
+
+        expect(await screen.findByText('2 User-Lizenzen vergeben.')).toBeVisible()
+        expect(axios.post).toHaveBeenLastCalledWith(
+            '/api/admin/user-licences/5/schools/1/users',
+            { user_ids: [101, 105], valid_from: '2027-01-01', valid_until: '2027-12-31' },
+            expect.anything(),
+        )
+        await waitFor(() => expect(screen.queryByRole('checkbox')).not.toBeInTheDocument())
+        expect(screen.getByRole('button', { name: 'Lizenz ändern: Ada Synthese' })).toBeEnabled()
     })
 
     it('legt ein Lizenzmodell mit Modul, Namen und bestehenden Rollen an und verhindert doppelte Schreibaktionen', async () => {

@@ -267,7 +267,7 @@ class MaturaController extends Controller
         $planner = $this->access->planner($request);
         abort_unless(Schema::hasTable('matura_room_presets'), 503, 'Der Raumkatalog ist noch nicht verfügbar.');
 
-        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $showCapacity = $modules->versionFourFeatureEnabled('admin_design', $planner);
 
         $canManage = MaturaAccessService::hasSchoolRosterAccess($planner);
 
@@ -340,7 +340,7 @@ class MaturaController extends Controller
     private function saveCatalogRoom(Request $request, SchoolToolModuleStatusService $modules, ?int $presetId): JsonResponse
     {
         $manager = $this->access->roomCatalogManager($request);
-        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $showCapacity = $modules->versionFourFeatureEnabled('admin_design', $manager);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'capacity' => $this->roomCapacityRules($showCapacity),
@@ -356,14 +356,14 @@ class MaturaController extends Controller
     {
         $manager = $this->access->manager($request, $matura);
 
-        return response()->json($this->setup->roomSelection($matura, $manager, $modules->versionFourFeatures()['admin_design']))
+        return response()->json($this->setup->roomSelection($matura, $manager, $modules->versionFourFeatureEnabled('admin_design', $manager)))
             ->header('Cache-Control', 'no-store');
     }
 
     public function storeRoom(Request $request, MaturaSession $matura, SchoolToolModuleStatusService $modules): JsonResponse
     {
         $manager = $this->access->manager($request, $matura);
-        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $showCapacity = $modules->versionFourFeatureEnabled('admin_design', $manager);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'capacity' => $this->roomCapacityRules($showCapacity),
@@ -379,7 +379,7 @@ class MaturaController extends Controller
     public function updateRoom(Request $request, MaturaSession $matura, int $room, SchoolToolModuleStatusService $modules): JsonResponse
     {
         $manager = $this->access->manager($request, $matura);
-        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $showCapacity = $modules->versionFourFeatureEnabled('admin_design', $manager);
         $data = $request->validate([
             'name' => ['required_without:manual_student_id', 'string', 'max:80'],
             'manual_student_id' => ['required_without:name', 'integer', 'min:1'],
@@ -406,7 +406,7 @@ class MaturaController extends Controller
 
         return response()->json($this->setup->updateRoomSelection(
             $matura, $manager, array_map('intval', $data['added_preset_ids']), array_map('intval', $data['removed_room_ids']),
-            $modules->versionFourFeatures()['admin_design'],
+            $modules->versionFourFeatureEnabled('admin_design', $manager),
         ));
     }
 
@@ -414,7 +414,7 @@ class MaturaController extends Controller
     {
         $manager = $this->access->rosterManager($request, $matura);
 
-        return response()->json($this->setup->deleteRoomPreset($matura, $manager, $preset, $modules->versionFourFeatures()['admin_design']));
+        return response()->json($this->setup->deleteRoomPreset($matura, $manager, $preset, $modules->versionFourFeatureEnabled('admin_design', $manager)));
     }
 
     /** @return list<string> */

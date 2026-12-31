@@ -55,7 +55,8 @@ class RestaurantHomepageAuthService
             $this->codes->reservePublicRegistrationDelivery($schoolId, $email);
             $directUser = $this->findDirectRestaurantUser($schoolId, $email);
             $session->forget(['restaurant.verified_lookup', 'restaurant.lookup_challenge', self::PASSWORD_CHALLENGE_SESSION_KEY]);
-            if ($directUser && ! $this->canLoginWithCode($directUser, $email)) {
+            if (app(SchoolToolModuleStatusService::class)->rolloutDecision('restaurant', $directUser) === false
+                || ($directUser && ! $this->canLoginWithCode($directUser, $email))) {
                 return ['status' => 'VERIFY_EMAIL', 'email' => $email];
             }
 
@@ -91,7 +92,8 @@ class RestaurantHomepageAuthService
         $session->forget('restaurant.lookup_challenge');
         $directUser = $this->findDirectRestaurantUser($schoolId, $email);
         $directAccount = $challenge['direct_account'] ?? null;
-        if (($data['login_after_verification'] ?? false) && $directUser && is_string($directAccount)
+        $pilot = app(SchoolToolModuleStatusService::class)->isPilotRollout('restaurant');
+        if (($pilot || ($data['login_after_verification'] ?? false)) && $directUser && is_string($directAccount)
             && hash_equals($directAccount, $this->directLoginFingerprint($directUser))) {
             abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
             $this->ensureCodeLoginAllowed($directUser, $email);
@@ -99,6 +101,7 @@ class RestaurantHomepageAuthService
             return $this->completeRestaurantLogin($directUser, $schoolId, $email, mailboxVerified: true);
         }
 
+        abort_if($pilot, 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
         $session->regenerate(true);
         $session->put('restaurant.verified_lookup', [
             'school_id' => $schoolId, 'email' => $email, 'expires_at' => now()->addMinutes(15)->timestamp,
@@ -614,6 +617,7 @@ class RestaurantHomepageAuthService
         }
 
         abort_if($user->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
+        $this->assertRestaurantRelease($user);
 
         if (! $this->requiresPasswordFactor($user)) {
             return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
@@ -995,6 +999,7 @@ class RestaurantHomepageAuthService
 
     private function loginRestaurantUser(User $user, ?string $loginEmail = null, ?bool $authenticatorVerified = null, bool $emailFactorVerified = false, bool $mailboxVerified = false): void
     {
+        $this->assertRestaurantRelease($user);
         $isParentLogin = $loginEmail !== null && $this->normalizeEmail((string) $user->email) !== $loginEmail;
 
         if ($authenticatorVerified === null) {
@@ -1016,6 +1021,12 @@ class RestaurantHomepageAuthService
             session()->put(RestrictRestaurantParentSession::SESSION_KEY, (int) $user->id);
             session()->put('restaurant.parent_email', $loginEmail);
         }
+    }
+
+    private function assertRestaurantRelease(User $user): void
+    {
+        abort_if(app(SchoolToolModuleStatusService::class)->rolloutDecision('restaurant', $user) === false, 403,
+            'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
     }
 
     private function sendParentLoginCode(User $user, string $email): void

@@ -76,7 +76,7 @@ describe('selectableSchoolLicences', function () {
 describe('isLicenceValid', function () {
     it('returns true when licence is valid and has no expiration date', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -84,14 +84,14 @@ describe('isLicenceValid', function () {
             'valid_until' => null,
         ]);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeTrue();
     });
 
     it('returns true when licence is valid and expires in the future', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -99,13 +99,13 @@ describe('isLicenceValid', function () {
             'valid_until' => now()->addYear(),
         ]);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeTrue();
     });
 
     it('returns false when school does not exist', function () {
-        $result = $this->service->isLicenceValid(null, 'app1');
+        $result = $this->service->isLicenceValid(null, 'Lehrertool');
 
         expect($result)->toBeFalse();
     });
@@ -120,16 +120,16 @@ describe('isLicenceValid', function () {
 
     it('returns false when school does not have the licence', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeFalse();
     });
 
     it('returns false when licence has expired', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         // Create a licence that expired 2 days ago to avoid any edge cases
         SchoolLicence::create([
@@ -138,14 +138,14 @@ describe('isLicenceValid', function () {
             'valid_until' => Carbon::now()->subDays(2),
         ]);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeFalse();
     });
 
     it('returns true when licence expires today but in the future', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         // Create a licence that expires at end of today (still in future)
         SchoolLicence::create([
@@ -154,14 +154,14 @@ describe('isLicenceValid', function () {
             'valid_until' => Carbon::today()->endOfDay(),
         ]);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeTrue();
     });
 
     it('returns true when licence expires tomorrow', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -169,7 +169,7 @@ describe('isLicenceValid', function () {
             'valid_until' => now()->addDay(),
         ]);
 
-        $result = $this->service->isLicenceValid($school, 'app1');
+        $result = $this->service->isLicenceValid($school, 'Lehrertool');
 
         expect($result)->toBeTrue();
     });
@@ -178,7 +178,7 @@ describe('isLicenceValid', function () {
 describe('licenceStatus with school_licence_required', function () {
     it('returns active when school licence is expired but not required in school model', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -191,14 +191,14 @@ describe('licenceStatus with school_licence_required', function () {
             ],
         ]);
 
-        $result = $this->service->licenceStatus($school, 'app1');
+        $result = $this->service->licenceStatus($school, 'Lehrertool');
 
         expect($result)->toBe('active');
     });
 
     it('returns active when school licence model is stored as json string and school licence is not required', function () {
         $school = School::factory()->create();
-        $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
+        $licence = moduleLicenceForTests('Lehrertool', ['name' => 'app1', 'long_name' => 'Application 1']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -211,14 +211,14 @@ describe('licenceStatus with school_licence_required', function () {
             ]),
         ]);
 
-        $result = $this->service->licenceStatus($school, 'app1');
+        $result = $this->service->licenceStatus($school, 'Lehrertool');
 
         expect($result)->toBe('active');
     });
 
     it('uses template model when school licence model is null', function () {
         $school = School::factory()->create();
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'app1',
             'long_name' => 'Application 1',
             'licence_model' => [
@@ -235,7 +235,7 @@ describe('licenceStatus with school_licence_required', function () {
             'licence_model' => null,
         ]);
 
-        $result = $this->service->licenceStatus($school, 'app1');
+        $result = $this->service->licenceStatus($school, 'Lehrertool');
 
         expect($result)->toBe('active');
     });
@@ -249,7 +249,7 @@ describe('toolAccessStatusForUser with per-user licences', function () {
         Role::findOrCreate('student', 'web');
         $user->assignRole('student');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_model' => [
@@ -292,7 +292,7 @@ describe('toolAccessStatusForUser with per-user licences', function () {
         Role::findOrCreate('teacher', 'web');
         $user->assignRole('teacher');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_model' => [
@@ -330,7 +330,7 @@ describe('toolAccessStatusForUser with per-user licences', function () {
         Role::findOrCreate('teacher', 'web');
         $user->assignRole('teacher');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_model' => [
@@ -377,7 +377,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('teacher', 'web');
         $user->assignRole('teacher');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -413,7 +413,7 @@ describe('structured licence model', function () {
     });
 
     it('normalizes structured storage tariff fields for editable configuration', function () {
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Materialientool',
             'licence_schema_version' => 2,
@@ -456,7 +456,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('teacher', 'web');
         $user->assignRole('teacher');
 
-        Licence::create([
+        moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -478,7 +478,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('teacher', 'web');
         $user->assignRole('teacher');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -512,7 +512,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('teaching_admin', 'web');
         $user->assignRole('teaching_admin');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -546,7 +546,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('teaching_admin', 'web');
         $user->assignRole('teaching_admin');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -583,7 +583,7 @@ describe('structured licence model', function () {
         Role::findOrCreate('student', 'web');
         $user->assignRole('student');
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Lehrertool', [
             'name' => 'Lehrertool',
             'long_name' => 'Lehrertool',
             'licence_schema_version' => 2,
@@ -613,7 +613,7 @@ describe('structured licence model', function () {
     it('returns active for school-level status when structured school layer is disabled', function () {
         $school = School::factory()->create();
 
-        Licence::create([
+        moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Materialientool',
             'licence_schema_version' => 2,
@@ -630,7 +630,7 @@ describe('structured licence model', function () {
     it('returns missing for school-level status when structured school layer is enabled and no school assignment exists', function () {
         $school = School::factory()->create();
 
-        Licence::create([
+        moduleLicenceForTests('Materialientool', [
             'name' => 'Materialientool',
             'long_name' => 'Materialientool',
             'licence_schema_version' => 2,
@@ -792,10 +792,9 @@ describe('checkLicence', function () {
             'valid_until' => now()->addYear(),
         ]);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
-        expect($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('&licence=app1');
+        expect($result['status'])->toBe('ok');
     });
 
     it('returns success when licence has no expiration date set', function () {
@@ -808,16 +807,15 @@ describe('checkLicence', function () {
             'valid_until' => null,
         ]);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
-        expect($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('&licence=app1');
+        expect($result['status'])->toBe('ok');
     });
 
     it('returns error when licence does not exist', function () {
         $school = School::factory()->create();
 
-        $result = $this->service->checkLicence($school, 'nonexistent');
+        $result = $this->service->checkLicence($school, null);
 
         expect($result['status'])->toBe('error')
             ->and($result['msg'])->toBe('Die Lizenz konnte nicht gefunden werden.');
@@ -827,7 +825,7 @@ describe('checkLicence', function () {
         $school = School::factory()->create();
         $licence = Licence::create(['name' => 'app1', 'long_name' => 'Application 1']);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
         expect($result['status'])->toBe('error')
             ->and($result['msg'])->toBe('Die Schule hat für die App keine Lizenz.');
@@ -843,7 +841,7 @@ describe('checkLicence', function () {
             'valid_until' => now()->subDay(),
         ]);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
         expect($result['status'])->toBe('error')
             ->and($result['msg'])->toBe('Die Lizenz für die App ist abgelaufen.');
@@ -859,13 +857,12 @@ describe('checkLicence', function () {
             'valid_until' => now()->startOfDay(),
         ]);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
-        expect($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('&licence=app1');
+        expect($result['status'])->toBe('ok');
     });
 
-    it('includes licence name in redirect parameter', function () {
+    it('checks a custom licence using its record without resolving the display name', function () {
         $school = School::factory()->create();
         $licence = Licence::create(['name' => 'custom_app', 'long_name' => 'Custom Application']);
 
@@ -875,9 +872,9 @@ describe('checkLicence', function () {
             'valid_until' => now()->addYear(),
         ]);
 
-        $result = $this->service->checkLicence($school, 'custom_app');
+        $result = $this->service->checkLicence($school, $licence);
 
-        expect($result['redirect'])->toBe('&licence=custom_app');
+        expect($result['status'])->toBe('ok');
     });
 
     it('handles edge case where valid_until is shortly in future', function () {
@@ -890,7 +887,7 @@ describe('checkLicence', function () {
             'valid_until' => now()->addDay(),
         ]);
 
-        $result = $this->service->checkLicence($school, 'app1');
+        $result = $this->service->checkLicence($school, $licence);
 
         expect($result['status'])->toBe('ok');
     });

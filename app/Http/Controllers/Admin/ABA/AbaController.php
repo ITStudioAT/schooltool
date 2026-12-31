@@ -17,7 +17,7 @@ class AbaController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        if (! $auth_user = $this->userHasRole(['aba_teacher'])) {
+        if (! $auth_user = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -39,7 +39,7 @@ class AbaController extends Controller
 
     public function store(AbaStoreRequest $request): JsonResponse
     {
-        if (! $auth_user = $this->userHasRole(['aba_teacher'])) {
+        if (! $auth_user = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -63,7 +63,7 @@ class AbaController extends Controller
 
     public function show(Aba $aba): JsonResponse
     {
-        if (! $auth_user = $this->userHasRole(['aba_teacher'])) {
+        if (! $auth_user = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -79,7 +79,7 @@ class AbaController extends Controller
 
     public function update(AbaUpdateRequest $request, Aba $aba): JsonResponse
     {
-        if (! $auth_user = $this->userHasRole(['aba_teacher'])) {
+        if (! $auth_user = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -109,7 +109,7 @@ class AbaController extends Controller
 
     public function destroy(Aba $aba): Response
     {
-        if (! $auth_user = $this->userHasRole(['aba_teacher'])) {
+        if (! $auth_user = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

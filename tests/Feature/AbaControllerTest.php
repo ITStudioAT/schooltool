@@ -3,7 +3,6 @@
 use App\Models\Aba;
 use App\Models\AbaAnalysisRun;
 use App\Models\AbaAttachment;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
@@ -39,8 +38,7 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'aba_teacher', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-    $this->abaLicence = Licence::firstOrCreate(
-        ['name' => 'ABA'],
+    $this->abaLicence = moduleLicenceForTests('ABA',
         [
             'long_name' => 'ABA',
             'is_selectable' => true,
@@ -488,12 +486,12 @@ it('validates document_kind when attaching from temp upload', function () {
         ->assertJsonValidationErrors(['data.document_kind']);
 });
 
-it('forbids aba endpoints for users without aba_teacher role', function () {
+it('forbids aba endpoints for a teacher without an ABA or admin role', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyearA->id,
     ]);
-    $user->assignRole('admin');
+    $user->assignRole(Role::findOrCreate('teacher', 'web'));
 
     $this->actingAs($user, 'sanctum');
 

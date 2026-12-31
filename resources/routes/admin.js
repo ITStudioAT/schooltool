@@ -34,19 +34,29 @@ const MenuPlansEntry = () => import('@/pages/admin/restaurant/components/MenuPla
 const StudentsTimetables = () => import('@/pages/admin/studentsTimetables/StudentsTimetables.vue')
 const Settings = () => import('@/pages/admin/settings/Settings.vue')
 const LicenceManagement = () => import('@/pages/admin/settings/LicenceManagement.vue')
-const UserLicenceManagement = () => import('@/pages/admin/settings/UserLicenceManagement.vue')
+const EmptyUserLicencePage = { render: () => null }
 const FeatureRollouts = () => import('@/pages/admin/settings/FeatureRollouts.vue')
 const GroupAdministration = () => import('@/pages/admin/groups/GroupAdministration.vue')
 const Profile = () => import('@/pages/admin/profile/Profile.vue')
 const Aba = () => import('@/pages/admin/aba/Aba.vue')
 const AbaDetails = () => import('@/pages/admin/aba/AbaDetails.vue')
 
+const networkBuildHistoryPath = `${networkTasksPath}/build-network`
+
 export const routes = [
     { path: '/admin', component: Index, meta: { capability: 'home' } },
     { path: '/admin/settings', component: Settings, meta: { capability: 'settings' } },
-    { path: '/admin/lizenzverwaltung', component: LicenceManagement, meta: { capability: 'licence_management' } },
-    { path: '/admin/userlizenzen', component: UserLicenceManagement, meta: { capability: 'licence_management' } },
-    { path: '/admin/userlizenzen/altbestand', component: LicenceManagement, props: { legacyOnly: true }, meta: { capability: 'licence_management' } },
+    {
+        path: '/admin/lizenzverwaltung',
+        component: LicenceManagement,
+        meta: {
+            capability: 'licence_management',
+            recentTitle: 'Lizenzverwaltung',
+            recentPanels: { 'school-licences': 'Schullizenzen', roles: 'Rollen', billing: 'Abrechnung' },
+        },
+    },
+    { path: '/admin/userlizenzen', component: EmptyUserLicencePage, meta: { capability: 'licence_management', recentTitle: 'Benutzerlizenzen' } },
+    { path: '/admin/userlizenzen/altbestand', component: LicenceManagement, props: { legacyOnly: true }, meta: { capability: 'licence_management', recentTitle: 'Lizenzen · Altbestand' } },
     { path: '/admin/funktionsfreigaben', component: FeatureRollouts, meta: { capability: 'feature_rollouts' } },
     { path: '/admin/groups', component: GroupAdministration, meta: { capability: 'groups' } },
     { path: '/admin/login', component: Auth_Login, meta: { public: true } },
@@ -54,12 +64,12 @@ export const routes = [
     { path: '/admin/register', component: Auth_Register, meta: { public: true } },
     { path: '/admin/email_verification', component: Auth_EmailVerification, meta: { public: true } },
     { path: '/admin/profile', component: Profile, meta: { capability: 'profile' } },
-    { path: '/admin/users', component: Users, meta: { capability: 'users' } },
-    { path: '/admin/users/all_users', component: Users_AllUsers, meta: { capability: 'users' } },
-    { path: '/admin/users/roles', component: Users_Roles, meta: { capability: 'user_roles' } },
-    { path: '/admin/users/users_with_roles', component: Users_UsersWithRoles, meta: { capability: 'users' } },
+    { path: '/admin/users', component: Users, meta: { capability: 'users', recentTitle: 'Benutzerverwaltung' } },
+    { path: '/admin/users/all_users', component: Users_AllUsers, meta: { capability: 'users', recentTitle: 'Alle Benutzer' } },
+    { path: '/admin/users/roles', component: Users_Roles, meta: { capability: 'user_roles', recentTitle: 'Rollen' } },
+    { path: '/admin/users/users_with_roles', component: Users_UsersWithRoles, meta: { capability: 'users', recentTitle: 'Benutzer mit Rollen' } },
     { path: '/admin/register_system', component: RegisterSystem, meta: { capability: 'register_system' } },
-    { path: '/admin/register_system/details', component: RegisterSystem_Details, meta: { capability: 'register_system' } },
+    { path: '/admin/register_system/details', component: RegisterSystem_Details, meta: { capability: 'register_system', recentTitle: 'Anmeldetool · Details' } },
     { path: '/admin/helpers', component: Helpers, meta: { capability: 'helpers' } },
     { path: '/admin/nachhilfe', component: TutoringDashboard, meta: { capability: 'tutoring_dashboard' } },
     { path: '/admin/spiele', redirect: { name: 'admin-gezeitenlabor' }, meta: { capability: 'games' } },
@@ -67,21 +77,21 @@ export const routes = [
         path: '/admin/spiele/gezeitenlabor',
         name: 'admin-gezeitenlabor',
         component: Games,
-        meta: { capability: 'games' },
+        meta: { capability: 'games', recentTitle: 'Gezeitenlabor' },
     },
     {
         path: '/admin/spiele/orbitwache',
         name: 'admin-orbitwache',
         component: Games,
         props: { game: 'orbitwache' },
-        meta: { capability: 'games' },
+        meta: { capability: 'games', recentTitle: 'Orbitwache' },
     },
     {
         path: '/admin/spiele/signalpfade',
         name: 'admin-signalpfade',
         component: Games,
         props: { game: 'signalpfade' },
-        meta: { capability: 'games' },
+        meta: { capability: 'games', recentTitle: 'Signalpfade' },
     },
     { path: '/admin/speicher', redirect: { name: 'admin-my-storage' }, meta: { capability: 'storage' } },
     {
@@ -89,21 +99,21 @@ export const routes = [
         name: 'admin-my-storage',
         component: Storage,
         props: { section: 'my-data' },
-        meta: { capability: 'storage' },
+        meta: { capability: 'storage', recentTitle: 'Speicher · Meine Daten' },
     },
     {
         path: '/admin/speicher/ovh-explorer',
         name: 'admin-ovh-explorer',
         component: Storage,
         props: { section: 'ovh-explorer' },
-        meta: { capability: 'storage' },
+        meta: { capability: 'storage', recentTitle: 'OVH Explorer' },
     },
     {
         path: '/admin/speicher/ovh-cloud',
         name: 'admin-ovh-cloud',
         component: Storage,
         props: { section: 'ovh-cloud' },
-        meta: { capability: 'storage' },
+        meta: { capability: 'storage', recentTitle: 'OVH Cloud' },
     },
     { path: '/admin/super_admin/:section?', redirect: '/admin' },
     {
@@ -118,25 +128,25 @@ export const routes = [
         path: networkTestsPath,
         component: TeachingTools,
         props: { section: 'tests', testPage: 'networks' },
-        meta: { capability: 'teaching' },
+        meta: { capability: 'teaching', recentTitle: 'Netzwerke · Testübersicht', recentHistoryPath: `${networkTestsPath}/overview` },
     },
     {
         path: networkTasksPath,
         component: TeachingTools,
         props: { section: 'tests', testPage: 'network-tasks' },
-        meta: { capability: 'teaching' },
+        meta: { capability: 'teaching', recentTitle: 'Netzwerke · Aufgabenbereiche' },
     },
     {
         path: networkBuildPath,
         component: TeachingTools,
         props: { section: 'tests', testPage: 'build-network' },
-        meta: { capability: 'teaching' },
+        meta: { capability: 'teaching', recentTitle: 'Netzwerk bauen', recentHistoryPath: networkBuildHistoryPath },
     },
     {
         path: networkQuestionsPath,
         component: TeachingTools,
         props: { section: 'tests', testPage: 'questions' },
-        meta: { capability: 'teaching' },
+        meta: { capability: 'teaching', recentTitle: 'Netzwerkfragen', recentHistoryPath: `${networkTasksPath}/questions` },
     },
     { path: networkDeviceQuestionsPath, redirect: networkQuestionsPath, meta: { capability: 'teaching' } },
     { path: networkAdditionalQuestionsPath, redirect: networkQuestionsPath, meta: { capability: 'teaching' } },
@@ -144,7 +154,11 @@ export const routes = [
         path: networkRoomPlanPath(roomPlanNumber),
         component: TeachingTools,
         props: { section: 'tests', testPage: 'room-plan', roomPlanNumber },
-        meta: { capability: 'teaching' },
+        meta: {
+            capability: 'teaching',
+            recentTitle: `Netzwerk · Raumplan ${roomPlanNumber}`,
+            recentHistoryPath: `${networkBuildHistoryPath}/room-plan/${roomPlanNumber}`,
+        },
     })),
     { path: '/admin/teaching-tools/simulator', redirect: '/admin/teaching-tools/multiple-choice', meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/games', component: TeachingTools, props: { section: 'games' }, meta: { capability: 'teaching' } },
@@ -194,11 +208,48 @@ export const routes = [
     { path: '/admin/teaching-tools/games/networks', component: TeachingTools, props: { section: 'games', game: 'networks' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/games/number-systems/local/:probe', component: NumberSystemLocalProbe, meta: { capability: 'teaching' } },
     { path: '/admin/materials-v2', component: MaterialsV2, meta: { capability: 'materials_v2' } },
-    { path: '/admin/restaurant/:section?', component: Restaurant, meta: { capability: 'restaurant' } },
+    {
+        path: '/admin/restaurant/:section?',
+        component: Restaurant,
+        meta: {
+            capability: 'restaurant',
+            recentTitle: 'Restaurant',
+            recentSections: {
+                foods: 'Speisen',
+                menus: 'Menüs',
+                'menu-plans': 'Menüpläne',
+                bookings: 'Buchungen',
+                reports: 'Auswertungen',
+                users: 'Benutzer',
+                sepa: 'SEPA-Verwaltung',
+                settings: 'Einstellungen',
+                synchronisation: 'Synchronisation',
+            },
+        },
+    },
     { path: '/admin/menu-plans', component: MenuPlansEntry, meta: { capability: 'restaurant' } },
-    { path: '/admin/students-timetables/:section?/:subsection?/:detail?/:action?', component: StudentsTimetables, meta: { capability: 'students_timetables' } },
+    {
+        path: '/admin/students-timetables/:section?/:subsection?/:detail?/:action?',
+        component: StudentsTimetables,
+        meta: {
+            capability: 'students_timetables',
+            recentTitle: 'SEPP',
+            recentSections: {
+                '': 'Stundenplan',
+                timetable: 'Stundenplan',
+                'timetable-v3': 'Stundenplan',
+                'tests-v3': 'Tests',
+                'tt-entries': 'TT-Einträge',
+                imports: 'Importe',
+                'subjects-overview': 'Fächer',
+                teachers: 'Lehrer:innen',
+                weeks: 'Wochen',
+                usage: 'Nutzungsstatistik',
+            },
+        },
+    },
     { path: '/admin/aba', component: Aba, meta: { capability: 'aba' } },
-    { path: '/admin/aba/details/:abaId', component: AbaDetails, meta: { capability: 'aba' } },
+    { path: '/admin/aba/details/:abaId', component: AbaDetails, meta: { capability: 'aba', recentTitle: 'ABA · Details' } },
 ]
 
 export function resolveAdminRouteAccess(path) {

@@ -3,7 +3,6 @@
 use App\Http\Middleware\RestrictModuleSession;
 use App\Mail\TeachingCourseStudentEntryNotificationMail;
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -35,8 +34,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'name' => '2026/27',
     ]);
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true],
     );
     $this->school->licences()->attach($teachingLicence->id, [

@@ -175,7 +175,7 @@ class TeachingToolsSchoolScope
 
         return $accounts->filter(fn (User $account): bool => $account->selectedSchool !== null
                 && $account->hasAnyRole($roles)
-                && $this->modules->adminVisibleForModule('teaching', $account->selectedSchool)
+                && $this->modules->adminVisibleForModule('teaching', $account->selectedSchool, $account)
                 && $this->licences->toolAccessStatusForUser($account, $account->selectedSchool, 'Lehrertool', $roles) === 'active');
 
     }

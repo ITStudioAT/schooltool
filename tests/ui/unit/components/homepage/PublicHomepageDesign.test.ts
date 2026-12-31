@@ -251,7 +251,7 @@ describe('public homepage design', () => {
         vi.stubGlobal('axios', {
             get: vi.fn(async (url) => ({
                 data: url.endsWith('/login_schools') ? { schools, homepage_design_enabled: true } : {
-                    schoolLicences: [{ name: 'Lehrertool' }],
+                    schoolLicences: [{ tool_key: 'Lehrertool' }],
                     tool_licence_statuses: { Lehrertool: 'active' },
                     tool_module_statuses: { teaching: 'active' },
                 },

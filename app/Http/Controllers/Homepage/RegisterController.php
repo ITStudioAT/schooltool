@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Services\ImpersonationSession;
 use App\Services\RegisterDateBookingService;
 use App\Services\RegisterService;
+use App\Services\SchoolToolModuleStatusService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -80,11 +81,12 @@ class RegisterController extends Controller
         // Prüfen, ob es den User bereits gibt
         $user = User::where('school_id', $data['school_id'])->where('email', $data['email'])->first();
 
-        // User existiert noch nicht,
-        if (! $user) {
-            $registerService->sendRegistrationCode($data);
-        } else {
-            $registerService->sendTokenForLogin($user, $data);
+        if (app(SchoolToolModuleStatusService::class)->rolloutDecision('register', $user) !== false) {
+            if ($user) {
+                $registerService->sendTokenForLogin($user, $data);
+            } else {
+                $registerService->sendRegistrationCode($data);
+            }
         }
 
         $data['step'] = 'EMAIL_TOKEN';
@@ -103,9 +105,11 @@ class RegisterController extends Controller
             if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration, consume: false)) {
                 return $this->completeExistingAccountLogin($user, $data, $registerService);
             }
+            $this->assertRegisterRelease($user);
             $data['user_id'] = $user->id;
         } else {
             abort_unless($registerService->newRegistrationCodeIsValid($data, consume: false), 401, 'Das Token ist falsch oder abgelaufen');
+            $this->assertRegisterRelease(null);
         }
 
         $data['step'] = 'ENTER_USER_DATA';
@@ -123,6 +127,7 @@ class RegisterController extends Controller
         if (isset($data['user_id'])) {
             $user = User::whereKey($data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first();
             abort_unless($user && $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration), 401, 'Das Token ist falsch oder abgelaufen');
+            $this->assertRegisterRelease($user);
             $this->requireSelectedLoginFactor($user);
             $user->forceFill([
                 'last_name' => $data['last_name'],
@@ -133,6 +138,7 @@ class RegisterController extends Controller
             $user->verifyCurrentMailbox($data['email']);
             $user->assignRole('register_user');
         } else {
+            $this->assertRegisterRelease(null);
             $user = $registerService->completeRegistration($data);
         }
 
@@ -166,6 +172,7 @@ class RegisterController extends Controller
         }
 
         $this->requireSelectedLoginFactor($user);
+        $this->assertRegisterRelease($user);
         $registerService->setToUser($user, (int) $data['register_id']);
         $user->assignRole('register_user');
         Auth::guard('register')->login($user);
@@ -188,6 +195,12 @@ class RegisterController extends Controller
             && ! app(ImpersonateManager::class)->isImpersonating() && $user->matchesAuthSession($session, 'web')
             && ($security->authorizePrivilegedSession($session, $user) || $security->authorizeAdminPasswordSession($session, $user)),
             423, 'Melden Sie sich zuerst auf der Startseite oder in der Administration mit Ihrem zweiten Faktor an.');
+    }
+
+    private function assertRegisterRelease(?User $user): void
+    {
+        abort_if(app(SchoolToolModuleStatusService::class)->rolloutDecision('register', $user) === false, 403,
+            'Diese Anmeldung ist derzeit nicht verfügbar.');
     }
 
     public function loadRegisterAndUser(RegisterService $service)

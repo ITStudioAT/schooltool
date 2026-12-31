@@ -15,6 +15,7 @@ const sampleLicences = () => [
         id: 11,
         name: 'Basismodul',
         long_name: 'Schulweite Grundlage',
+        has_school_assignments: true,
         start_day_month: '01.08.',
         end_day_month: '31.07.',
         licence_model: {
@@ -67,6 +68,7 @@ let mountedWrappers: any[] = []
 afterEach(() => {
     for (const wrapper of mountedWrappers) wrapper.unmount()
     mountedWrappers = []
+    vi.useRealTimers()
     vi.unstubAllGlobals()
 })
 
@@ -131,6 +133,18 @@ function mountLicences(options: any = {}) {
                 'v-dialog': DialogStub,
                 'v-card': { template: '<div><slot /></div>' },
                 'v-card-text': { template: '<div><slot /></div>' },
+                'v-menu': {
+                    data: () => ({ open: false }),
+                    template: `<div>
+                        <slot name="activator" :props="{ onClick: () => open = !open }" />
+                        <div v-if="open" @click="open = false"><slot /></div>
+                    </div>`,
+                },
+                'v-list': { template: '<div><slot /></div>' },
+                'v-list-item': {
+                    props: ['title', 'subtitle'],
+                    template: '<button type="button">{{ title }} {{ subtitle }}</button>',
+                },
                 'v-row': { template: '<div><slot /></div>' },
                 'v-col': { template: '<div><slot /></div>' },
                 'v-btn': VBtn,
@@ -163,6 +177,188 @@ function rowFor(wrapper: any, name: string) {
 }
 
 describe('Super admin licences overview', () => {
+    it('shows module-specific roles next to their licence without listing admin or super_admin', async () => {
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            licences: [
+                {
+                    id: 11,
+                    name: 'Modul A',
+                    licence_type: 'school',
+                    module_admin_role_names: ['admin', 'tutoring_admin', 'super_admin'],
+                },
+                { id: 22, name: 'Modul B', licence_type: 'school', module_admin_role_names: ['teacher', 'teaching_admin'] },
+                { id: 33, name: 'Freie Lizenz', licence_type: 'school', module_admin_role_names: null },
+                { id: 44, name: 'Modul C', licence_type: 'school', module_admin_role_names: ['admin', 'super_admin'] },
+            ],
+        })
+        await flushPromises()
+
+        expect(rowFor(wrapper, 'Modul A').find('.licence-row__description').text()).toBe('Rolle fürs Adminmenü: tutoring_admin')
+        expect(rowFor(wrapper, 'Modul B').text()).toContain('Rollen fürs Adminmenü (eine genügt): teacher, teaching_admin')
+        expect(rowFor(wrapper, 'Freie Lizenz').text()).toContain('Kein Modul verknüpft')
+        expect(rowFor(wrapper, 'Modul C').text()).not.toMatch(/Adminmenü|Kein Modul verknüpft/)
+    })
+
+    it('shows user roles and access notes separately from the admin menu roles', async () => {
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            licences: [
+                {
+                    id: 11,
+                    name: 'Modul A',
+                    licence_type: 'school',
+                    module_admin_role_names: ['tutoring_admin'],
+                    module_user_access: { role_names: ['student'], note: 'Gastzugang nur lesend' },
+                },
+                {
+                    id: 22,
+                    name: 'Modul B',
+                    licence_type: 'school',
+                    module_admin_role_names: ['admin'],
+                    module_user_access: { role_names: [], note: 'Nur Verwaltungsbereich' },
+                },
+                { id: 33, name: 'Freie Lizenz', licence_type: 'school', module_user_access: null },
+            ],
+        })
+        await flushPromises()
+
+        expect(rowFor(wrapper, 'Modul A').text()).toContain('Rolle fürs Adminmenü: tutoring_admin')
+        expect(rowFor(wrapper, 'Modul A').text()).toContain('Nutzerzugang: student · Gastzugang nur lesend')
+        expect(rowFor(wrapper, 'Modul B').text()).toContain('Nutzerzugang: Nur Verwaltungsbereich')
+        expect(rowFor(wrapper, 'Freie Lizenz').text()).not.toContain('Nutzerzugang:')
+    })
+
+    it('disables the schools button without a school assignment, even when the licence is in use', async () => {
+        const get = vi.fn()
+        vi.stubGlobal('axios', { get })
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            licences: [
+                { id: 11, name: 'Schulmodul', licence_type: 'school', has_school_assignments: true, is_in_use: true },
+                { id: 22, name: 'Persönlich genutzt', licence_type: 'school', has_school_assignments: false, is_in_use: true },
+                { id: 33, name: 'Freies Modul', licence_type: 'school', has_school_assignments: false, is_in_use: false },
+            ],
+        })
+
+        const assignedRow = rowFor(wrapper, 'Schulmodul')
+        expect(buttonWithText(assignedRow, 'Schulen anzeigen').element.disabled).toBe(false)
+        expect(assignedRow.text()).not.toContain('Zugeordnet')
+        for (const name of ['Persönlich genutzt', 'Freies Modul']) {
+            const button = buttonWithText(rowFor(wrapper, name), 'Schulen anzeigen')
+            expect(button.element.disabled).toBe(true)
+            await button.trigger('click')
+        }
+        expect(get).not.toHaveBeenCalled()
+    })
+
+    it('shows the school assignment count in every licence model row, including zero', () => {
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            licences: [
+                { id: 11, name: 'Schulmodul', licence_type: 'school', schools_count: 2 },
+                { id: 22, name: 'Freies Modul', licence_type: 'school', schools_count: 0 },
+            ],
+        })
+
+        expect(rowFor(wrapper, 'Schulmodul').text()).toContain('Vergaben: 2')
+        expect(rowFor(wrapper, 'Freies Modul').text()).toContain('Vergaben: 0')
+    })
+
+    it.each([
+        ['Bis Schuljahresende 31.07.2027', '2027-07-31'],
+        ['Bis Datum', '2099-07-31'],
+    ])('assigns the first school with the selected validity option %s', async (option, date) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2027-01-15T12:00:00Z'))
+        const get = vi.fn()
+            .mockResolvedValueOnce({ data: {
+                data: [{ id: 1, long_name: 'Schule A', licences: [{ id: '11' }] }],
+                meta: { last_page: 2 },
+            } })
+            .mockResolvedValueOnce({ data: {
+                data: [{ id: 2, long_name: 'Schule B', short_name: 'SB', licences: [] }],
+                meta: { last_page: 2 },
+            } })
+        const post = vi.fn().mockResolvedValue({})
+        vi.stubGlobal('axios', { get, post })
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            attachToBody: true,
+            licences: [
+                { id: 11, name: 'Modul A', licence_type: 'school', school_licence_assignable: true, has_school_assignments: false },
+                { id: 12, name: 'Modul B', licence_type: 'school', school_licence_assignable: false },
+            ],
+        })
+        const row = rowFor(wrapper, 'Modul A')
+        expect(rowFor(wrapper, 'Modul B').find('button[aria-label^="Schule zuordnen"]').exists()).toBe(false)
+        const trigger = buttonWithText(row, 'Schule zuordnen')
+        expect(buttonWithText(row, 'Schulen anzeigen').element.disabled).toBe(true)
+
+        await trigger.trigger('click')
+        await flushPromises()
+        const dialog = wrapper.get('[role="dialog"]')
+        const submit = buttonWithText(dialog, 'Schule zuordnen')
+        const schoolPicker = dialog.getComponent(VAutocomplete)
+        expect(dialog.text()).toContain('Modul A')
+        expect(submit.element.disabled).toBe(true)
+        expect(schoolPicker.props('items')).toEqual([{ title: 'Schule B (SB)', value: 2 }])
+        schoolPicker.vm.$emit('update:modelValue', 2)
+        expect(dialog.find('input[type="date"]').exists()).toBe(false)
+        await dialog.get('button[aria-label="Gültig bis: Unbefristet"]').trigger('click')
+        await buttonWithText(dialog, option).trigger('click')
+        if (option === 'Bis Datum') {
+            expect(submit.element.disabled).toBe(true)
+            await dialog.get('input[type="date"]').setValue(date)
+        } else {
+            expect(dialog.find('input[type="date"]').exists()).toBe(false)
+            expect(dialog.get('button[aria-label="Gültig bis: Bis Schuljahresende · 31.07.2027"]').exists()).toBe(true)
+        }
+        expect(submit.element.disabled).toBe(false)
+        await dialog.get('form').trigger('submit')
+        await flushPromises()
+
+        expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/schools/add_licence', {
+            data: { school_id: 2, licence_id: 11, valid_until: date, only_unassigned: true },
+        })
+        expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+        expect(buttonWithText(row, 'Schulen anzeigen').element.disabled).toBe(false)
+        expect(document.activeElement).toBe(trigger.element)
+    })
+
+    it('keeps the form open and removes a school that was just assigned elsewhere after a 409', async () => {
+        const get = vi.fn()
+            .mockResolvedValueOnce({ data: {
+                data: [{ id: 2, long_name: 'Schule B', licences: [] }],
+                meta: { last_page: 1 },
+            } })
+            .mockResolvedValueOnce({ data: {
+                data: [{ id: 2, long_name: 'Schule B', licences: [{ id: 11 }] }],
+                meta: { last_page: 1 },
+            } })
+        const message = 'Diese Schule hat die Lizenz bereits.'
+        const post = vi.fn().mockRejectedValue({ response: { status: 409, data: { message } } })
+        vi.stubGlobal('axios', { get, post })
+        const { wrapper } = mountLicences({
+            schoolOnly: true,
+            licences: [{ id: 11, name: 'Modul A', licence_type: 'school', school_licence_assignable: true }],
+        })
+        await buttonWithText(rowFor(wrapper, 'Modul A'), 'Schule zuordnen').trigger('click')
+        await flushPromises()
+        const dialog = wrapper.get('[role="dialog"]')
+        dialog.getComponent(VAutocomplete).vm.$emit('update:modelValue', 2)
+        await nextTick()
+        await dialog.get('form').trigger('submit')
+        await flushPromises()
+
+        expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/schools/add_licence', {
+            data: { school_id: 2, licence_id: 11, valid_until: null, only_unassigned: true },
+        })
+        expect(dialog.get('[role="alert"]').text()).toBe(message)
+        expect(dialog.text()).toContain('Es sind keine weiteren Schulen für diese Lizenz verfügbar.')
+        expect(buttonWithText(dialog, 'Schule zuordnen').element.disabled).toBe(true)
+    })
+
     it('shows all assigned schools for the selected school licence and restores focus on close', async () => {
         const { promise, resolve } = Promise.withResolvers()
         const get = vi.fn().mockReturnValue(promise)
@@ -194,6 +390,40 @@ describe('Super admin licences overview', () => {
         await flushPromises()
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(document.activeElement).toBe(button.element)
+    })
+
+    it('shows each school’s expiry date and remaining calendar days in Vienna', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-03-28T23:30:00Z'))
+        vi.stubGlobal('axios', {
+            get: vi.fn().mockResolvedValue({
+                data: {
+                    schools: ['2026-03-28', '2026-03-29', '2026-03-30', '2026-03-31', null, '2026-02-30'].map(
+                        (validUntil, index) => ({
+                            id: index + 1,
+                            long_name: `Schule ${index + 1}`,
+                            school_licence_id: 100 + index,
+                            valid_until: validUntil,
+                            can_revoke: true,
+                        }),
+                    ),
+                },
+            }),
+        })
+        const { wrapper } = mountLicences({ schoolOnly: true })
+
+        await buttonWithText(rowFor(wrapper, 'Basismodul'), 'Schulen anzeigen').trigger('click')
+        await flushPromises()
+
+        const rows = wrapper.get('[aria-label="Liste der zugeordneten Schulen"]').findAll('li')
+        expect(rows.map((row) => row.get('.licence-school-status').text())).toEqual([
+            'Abgelaufen (bis 28.03.2026)',
+            'Läuft heute ab (29.03.2026)',
+            'Gültig bis 30.03.2026 · noch 1 Tag',
+            'Gültig bis 31.03.2026 · noch 2 Tage',
+            'Unbefristet',
+            'Laufzeit unbekannt',
+        ])
     })
 
     it.each([
@@ -1227,7 +1457,7 @@ describe('Super admin licences overview', () => {
         expect(rowFor(wrapper, 'Ohne Preis null').text()).not.toContain('199')
     })
 
-    it('disables delete for assigned licences with a visible hint and keeps master data usable', async () => {
+    it('disables delete for assigned licences and keeps master data usable', async () => {
         const { wrapper, adminStore, deleteSpy } = mountLicences({
             licences: [
                 {
@@ -1249,10 +1479,6 @@ describe('Super admin licences overview', () => {
         const assignedRow = rowFor(wrapper, 'Zugeordnetes Modul')
         const assignedDelete = buttonWithText(assignedRow, 'Löschen')
         expect(assignedDelete.attributes('disabled')).toBeDefined()
-        expect(assignedRow.get('.licence-in-use-hint').text()).toBe('Zugeordnet')
-        const hintId = assignedRow.get('.licence-in-use-hint').attributes('id')
-        expect(hintId).toBeTruthy()
-        expect(assignedDelete.attributes('aria-describedby')).toBe(hintId)
 
         await assignedDelete.trigger('click')
         await flushPromises()
@@ -1271,7 +1497,6 @@ describe('Super admin licences overview', () => {
         const freeRow = rowFor(wrapper, 'Freies Modul')
         const freeDelete = buttonWithText(freeRow, 'Löschen')
         expect(freeDelete.attributes('disabled')).toBeUndefined()
-        expect(freeRow.find('.licence-in-use-hint').exists()).toBe(false)
         await freeDelete.trigger('click')
         await flushPromises()
         expect(adminStore.action).toBe('delete_licence')
@@ -1482,8 +1707,31 @@ describe('Super admin licences overview', () => {
         expect((updateSpy.mock.calls[0][0] as any).licence_type).toBe('user')
     })
 
+    it('preselects an unambiguous legacy school licence without persisting an untouched type', async () => {
+        const { wrapper, updateSpy } = mountLicences({
+            schoolOnly: true,
+            licences: [
+                {
+                    ...sampleLicences()[0],
+                    licence_type: null,
+                    licence_type_display: null,
+                    licence_type_locked: false,
+                },
+            ],
+        })
+
+        await buttonWithText(rowFor(wrapper, 'Basismodul'), 'Stammdaten').trigger('click')
+        expect(wrapper.getComponent(VSelect).props('modelValue')).toBe('school')
+        await wrapper.get('.licence-dialog-form').trigger('submit')
+        await flushPromises()
+
+        expect(updateSpy).toHaveBeenCalledOnce()
+        expect(updateSpy.mock.calls[0][0]).not.toHaveProperty('licence_type')
+    })
+
     it.each([
         ['school', null, 'Schullizenz'],
+        [null, 'school', 'Schullizenz'],
         [null, 'user', 'User-Lizenz'],
         [null, 'mixed', 'Schul- und User-Lizenz'],
     ])('shows the locked type (%s, legacy %s) while still saving master data', async (type, displayedType, label) => {

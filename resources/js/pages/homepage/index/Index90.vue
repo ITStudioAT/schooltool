@@ -140,7 +140,7 @@ export default {
     methods: {
         moveTo(licence, school) {
             var path = '/homepage/'
-            switch (licence.name) {
+            switch (licence.tool_key) {
                 case 'Anmeldetool':
                     path += 'register'
                     break

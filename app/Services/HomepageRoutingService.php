@@ -2,36 +2,47 @@
 
 namespace App\Services;
 
+use App\Models\Licence;
 use App\Models\School;
 
 class HomepageRoutingService
 {
-    public function checkRoute($school_load, $licence_load)
+    public function checkRoute(?string $schoolShort, ?string $legacyToolKey, ?int $licenceId = null): array
     {
-
-        $redirect = '/homepage';
-
-        // Prüfen der Schule
-        if ($school_load) {
-            $school = School::where('short_name', $school_load)->first();
-            if (! $school) {
-                return ['status' => 'error', 'msg' => 'Die Schule konnte nicht gefunden werden.'];
-            }
-            $redirect = '/homepage/?school='.$school_load;
-
-            // Prüfen der Lizenz
-            if ($licence_load) {
-                $licenceService = new LicenceService;
-                $answer = $licenceService->checkLicence($school, $licence_load);
-
-                if ($answer['status'] == 'error') {
-                    return $answer;
-                }
-
-                $redirect .= $answer['redirect'];
-            }
+        if (! $schoolShort) {
+            return ['status' => 'ok', 'redirect' => '/homepage'];
         }
 
-        return ['status' => 'ok', 'redirect' => $redirect];
+        $school = School::query()->where('short_name', $schoolShort)->first();
+        if (! $school) {
+            return ['status' => 'error', 'msg' => 'Die Schule konnte nicht gefunden werden.'];
+        }
+
+        $redirect = '/homepage/?school='.rawurlencode($schoolShort);
+        if ($licenceId === null && ! $legacyToolKey) {
+            return ['status' => 'ok', 'redirect' => $redirect];
+        }
+
+        $licenceService = app(LicenceService::class);
+        $licence = $licenceId === null
+            ? $licenceService->findToolLicence($legacyToolKey)
+            : Licence::query()->with('moduleBinding')->find($licenceId);
+
+        if (! $licence || ! $licence->moduleBinding) {
+            return ['status' => 'error', 'msg' => 'Die Lizenz konnte nicht gefunden werden.'];
+        }
+
+        $answer = $licenceService->checkLicence($school, $licence);
+
+        if ($answer['status'] !== 'ok') {
+            return $answer;
+        }
+
+        return [
+            ...$answer,
+            'redirect' => $redirect.'&licence='.$licence->moduleBinding->module_key,
+            'school' => $school->short_name,
+            'tool_key' => $licence->moduleBinding->module_key,
+        ];
     }
 }

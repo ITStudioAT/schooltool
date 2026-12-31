@@ -44,7 +44,7 @@ beforeEach(function () {
     ]);
     $this->schoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
 
-    $this->licence = Licence::create(['name' => 'Anmeldetool']);
+    $this->licence = moduleLicenceForTests('Anmeldetool');
     $this->school->licences()->attach($this->licence->id, [
         'valid_until' => now()->addYear()->toDateString(),
     ]);
@@ -332,15 +332,13 @@ describe('loadSchoolsForTool', function () {
         expect($schools)->toHaveCount(2);
     });
 
-    test('load schools for tool returns empty schools for licence without schools', function () {
-        $licenceWithoutSchools = Licence::create(['name' => 'EmptyTool']);
+    test('load schools for tool uses the module binding, not a matching licence name', function () {
+        Licence::create(['name' => 'Restaurant']);
 
-        $response = $this->getJson('/api/homepage/load_schools_for_tool?tool=EmptyTool');
-
-        $response->assertStatus(200);
-
-        $schools = $response->json('schools');
-        expect($schools)->toBeArray()->toBeEmpty();
+        $this->getJson('/api/homepage/load_schools_for_tool?tool=Restaurant')
+            ->assertOk()->assertJson(['licence' => null, 'schools' => [], 'status' => 'missing']);
+        $this->getJson('/api/homepage/load_schools_for_tool?tool=EmptyTool')
+            ->assertUnprocessable()->assertJsonValidationErrors('tool');
     });
 
     test('load schools for tool validates required tool parameter', function () {
@@ -551,7 +549,7 @@ describe('config', function () {
             'students_timetables_visible_user' => true,
         ]);
 
-        $studentsTimetablesLicence = Licence::create(['name' => 'StudentsTimetables']);
+        $studentsTimetablesLicence = moduleLicenceForTests('StudentsTimetables');
         $this->school->licences()->attach($studentsTimetablesLicence->id, [
             'valid_until' => now()->addYear()->toDateString(),
         ]);

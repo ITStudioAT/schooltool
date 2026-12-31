@@ -249,11 +249,11 @@ class PeerTutoringController extends Controller
     {
         abort_if(trim($school) === '' || preg_match('~[/\\\\\x00-\x1f]~', $school), 404);
         $site = School::selectables()->where('short_name', $school)->firstOrFail();
-        $settings = PeerTutoringSetting::forBoard($site->id, $lock);
+        $actor = $request->user() ?? $request->user('sanctum');
+        $settings = PeerTutoringSetting::forBoard($site, $lock, $actor);
         abort_unless($settings, 404);
 
         $student = null;
-        $actor = $request->user() ?? $request->user('sanctum');
         $parent = app(ParentStudentAccessService::class)->verifiedSchool() !== null;
         $module = $request->session()->get(RestrictModuleSession::SESSION_KEY);
         $isImpersonating = app(ImpersonateManager::class)->isImpersonating();

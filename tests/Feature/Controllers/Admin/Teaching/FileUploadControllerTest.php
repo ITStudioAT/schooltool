@@ -14,7 +14,6 @@
 
 use App\Http\Controllers\Admin\Teaching\FileUploadController;
 use App\Jobs\Teaching\Import116Job;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -91,8 +90,7 @@ beforeEach(function () {
     ]);
     enableSchoolToolModuleForTests($this->school, 'teaching');
 
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($teachingLicence->id, [
@@ -516,8 +514,7 @@ describe('import 116 job dispatch', function () {
 
     test('marks Import116 jobs from the students timetables upload for Test V3 semantic validation', function () {
         enableSchoolToolModuleForTests($this->school, 'students_timetables');
-        $licence = Licence::firstOrCreate(
-            ['name' => 'StudentsTimetables'],
+        $licence = moduleLicenceForTests('StudentsTimetables',
             ['long_name' => 'Tool zum Verwalten von Schülerstundenplänen', 'is_selectable' => true],
         );
         $this->school->licences()->syncWithoutDetaching([

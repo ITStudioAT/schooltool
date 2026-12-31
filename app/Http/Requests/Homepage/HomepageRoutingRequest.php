@@ -25,6 +25,7 @@ class HomepageRoutingRequest extends FormRequest
         return [
             'school' => ['nullable', 'string', 'max:255'],
             'licence' => ['nullable', 'string', 'max:255'],
+            'licence_id' => ['nullable', 'integer', 'min:1', 'prohibits:licence'],
 
         ];
     }

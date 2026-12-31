@@ -173,8 +173,8 @@ describe('Admin settings page', () => {
         ['/admin/settings?panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
         ['/admin/settings?tab=admin&panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
         ['/admin/settings?tab=super_admin&panel=licence_models', '/admin/lizenzverwaltung?panel=licences'],
-        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
-        ['/admin/settings?tab=super_admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
+        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=school-licences'],
+        ['/admin/settings?tab=super_admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=school-licences'],
         ['/admin/settings?panel=roles', '/admin/lizenzverwaltung?panel=roles'],
         ['/admin/settings?tab=admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
         ['/admin/settings?tab=super_admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
@@ -223,7 +223,7 @@ describe('Admin settings page', () => {
     })
 
     it.each([
-        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=assignments'],
+        ['/admin/settings?tab=admin&panel=licence_models&licence_tab=schools', '/admin/lizenzverwaltung?panel=school-licences'],
         ['/admin/settings?tab=super_admin&panel=roles', '/admin/lizenzverwaltung?panel=roles'],
         ['/admin/settings?general_panel=licences', '/admin/lizenzverwaltung?panel=licences'],
     ])('redirects a legacy licence link %s when settings are already mounted', async (url, expectedTarget) => {

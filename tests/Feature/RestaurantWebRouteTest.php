@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -35,7 +34,7 @@ beforeEach(function () {
 });
 
 test('lunch admin can access restaurant admin route with active restaurant licence', function () {
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Restaurant', [
         'name' => 'Restaurant',
         'long_name' => 'Restaurant',
     ]);

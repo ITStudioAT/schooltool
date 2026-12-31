@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\AdminUserChangeAudit;
-use App\Models\Licence;
 use App\Models\RestaurantCategory;
 use App\Models\RestaurantFood;
 use App\Models\RestaurantIngredientIcon;
@@ -37,7 +36,7 @@ beforeEach(function () {
     Storage::fake('public');
 
     $this->school = School::factory()->create();
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Restaurant', [
         'name' => 'Restaurant',
         'long_name' => 'Restaurant',
     ]);

@@ -2,7 +2,6 @@
 
 use App\Enums\StudentTimetableStudyProgram;
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -799,7 +798,7 @@ function createSubjectStudyProgramUser(): User
         'students_timetables_visible_user' => true,
     ]);
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('StudentsTimetables', [
         'name' => 'StudentsTimetables',
         'long_name' => 'Tool zum Verwalten von Schülerstundenplänen',
         'price_per_year' => 200,

@@ -28,18 +28,20 @@ class ToolLicensed
             ? (Auth::guard('register')->user() ?? Auth::user())
             : Auth::user();
         [$school, $user] = $this->resolveLicenceSubject($request, $schoolSource, $user);
-        $moduleKey = $moduleStatusService->moduleKeyForLicence($licenceName);
+        $moduleKey = $moduleStatusService->moduleKeyForTool($licenceName);
         if ($moduleKey) {
-            $usesAdminModuleVisibility = $request->is('admin/*')
-                || $request->is('api/admin/*')
-                || $this->isRestrictedStudentsTimetablesPreview($request, $licenceName);
+            $restrictedPreview = $this->isRestrictedStudentsTimetablesPreview($request, $licenceName);
+            $usesAdminModuleVisibility = $request->is('admin/*') || $request->is('api/admin/*') || $restrictedPreview;
 
             if ($usesAdminModuleVisibility) {
-                if (! $moduleStatusService->adminVisibleForModule($moduleKey, $school)) {
+                $rolloutUser = $restrictedPreview && $moduleStatusService->hasAdminRollout($moduleKey)
+                    ? User::find($this->impersonateManager->getImpersonatorId())
+                    : $user;
+                if (! $moduleStatusService->adminVisibleForModule($moduleKey, $school, $rolloutUser)) {
                     return $this->deny($request, SchoolToolModuleStatusService::INACTIVE);
                 }
             } else {
-                $moduleStatus = $moduleStatusService->userStatusForModule($moduleKey, $school);
+                $moduleStatus = $moduleStatusService->userStatusForModule($moduleKey, $school, $user, $this->isPilotLogin($request));
                 if (! $moduleStatusService->allowsUserAccess($moduleStatus)) {
                     return $this->deny($request, $moduleStatus);
                 }
@@ -53,6 +55,29 @@ class ToolLicensed
         }
 
         return $next($request);
+    }
+
+    private function isPilotLogin(Request $request): bool
+    {
+        if ($request->isMethod('GET')) {
+            return $request->is('homepage/register', 'homepage/register2', 'api/homepage/register/config');
+        }
+
+        return $request->isMethod('POST') && $request->is(
+            'api/homepage/register/check_email',
+            'api/homepage/register/confirm_email',
+            'api/homepage/register/save_user_data',
+            'api/homepage/register/login_token',
+            'api/homepage/student/login_step_email',
+            'api/homepage/student/login_step_code',
+            'api/homepage/student/login_step_password',
+            'api/homepage/students-timetables/login_step_email',
+            'api/homepage/students-timetables/login_step_code',
+            'api/homepage/students-timetables/login_step_password',
+            'api/homepage/restaurant/check_email',
+            'api/homepage/restaurant/login_with_password',
+            'api/homepage/restaurant/verify_password_code',
+        );
     }
 
     /** @return array{?School, ?User} */

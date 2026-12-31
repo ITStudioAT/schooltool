@@ -27,17 +27,17 @@ class MaterialV2ReadScope
     public static function includingHopperAccounts(User $user): self
     {
         $apiRoles = app(AccessScopeService::class)->roleNamesForScope('materials_access');
-        $dashboardRoles = AdminNavigationService::MATERIALS_DASHBOARD_ROLES;
-        $apiOnlyRoles = array_diff($apiRoles, $dashboardRoles);
+        $linkedAccountRoles = AdminNavigationService::MATERIALS_LINKED_ACCOUNT_ROLES;
+        $apiOnlyRoles = array_diff($apiRoles, $linkedAccountRoles);
         $visibility = app(SchoolToolModuleStatusService::class);
         $licences = app(LicenceService::class);
         $linkedAccounts = app(UserHopperService::class)->switchableAccountUsers($user)
             ->filter(fn (User $target): bool => $target->selectedSchool !== null
-                && $target->hasAnyRole($dashboardRoles)
-                && $visibility->adminVisibleForModule('materials', $target->selectedSchool)
+                && $target->hasAnyRole($linkedAccountRoles)
+                && $visibility->adminVisibleForModule('materials', $target->selectedSchool, $target)
                 && $licences->toolAccessStatusForUser($target, $target->selectedSchool, 'Materialientool', $apiRoles) === 'active'
                 && (! $target->hasAnyRole($apiOnlyRoles)
-                    || $licences->toolAccessStatusForUser($target, $target->selectedSchool, 'Materialientool', $dashboardRoles) === 'active'));
+                    || $licences->toolAccessStatusForUser($target, $target->selectedSchool, 'Materialientool', $linkedAccountRoles) === 'active'));
 
         return new self($linkedAccounts->prepend($user)->unique('id'));
     }

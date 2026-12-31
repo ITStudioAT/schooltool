@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\LicenceService;
 use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
@@ -24,22 +25,28 @@ class PeerTutoringSetting extends Model
         return User::bySchoolAndRole($schoolId, 'tutoring_admin')->where('is_active', true)->exists();
     }
 
-    public static function availableFor(int $schoolId): bool
+    public static function availableFor(?School $school, ?User $user = null): bool
     {
-        return static::forBoard($schoolId) !== null && School::selectables()->whereKey($schoolId)->exists();
+        return $school !== null && static::forBoard($school, user: $user) !== null;
     }
 
-    public static function forBoard(int $schoolId, bool $lock = false): ?self
+    public static function forBoard(School $school, bool $lock = false, ?User $user = null): ?self
     {
-        if (! app(SchoolToolModuleStatusService::class)->versionFourFeatures()['tutoring_dashboard']
+        $modules = app(SchoolToolModuleStatusService::class);
+        $decision = $modules->rolloutDecision('tutoring_dashboard', $user, $user?->selectedSchool);
+        if (! $school->is_selectable
+            || $school->trashed()
+            || ($decision === true && $user && $modules->isPilotRollout('tutoring_dashboard') && (int) $user->school_id !== $school->id)
+            || ! ($decision ?? $modules->versionFourFeatures()['tutoring_dashboard'])
+            || ! app(LicenceService::class)->isLicenceValid($school, LicenceModule::PEER_TUTORING)
             || ! Schema::hasTable('peer_tutoring_settings')) {
             return null;
         }
 
         $settings = static::query()->where('enabled', true)
             ->when($lock, fn ($query) => $query->sharedLock())
-            ->find($schoolId);
+            ->find($school->id);
 
-        return $settings && static::hasActiveGuardian($schoolId) ? $settings : null;
+        return $settings && static::hasActiveGuardian($school->id) ? $settings : null;
     }
 }

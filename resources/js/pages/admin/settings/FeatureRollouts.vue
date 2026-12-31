@@ -25,7 +25,7 @@
                 </p>
                 <h2 class="feature-rollouts-section-title">Funktionen</h2>
                 <p class="feature-rollouts-section-note">
-                    Wähle die Funktion, die du freigeben oder zurückhalten möchtest.
+                    Hier siehst du alle zentral verwalteten Funktionen. Wähle eine Funktion aus, um ihre Freigabe im selben Editor festzulegen.
                 </p>
 
                 <div v-if="loading && !features.length" class="feature-rollouts-card pa-5" role="status">
@@ -41,39 +41,63 @@
                     </v-btn>
                 </template>
 
-                <template v-else>
-                    <div class="feature-list mb-4" role="group" aria-label="Funktionsliste">
-                        <button
-                            v-for="feature in features"
-                            :key="feature.key"
-                            type="button"
-                            class="feature-list-item"
-                            :class="{ 'feature-list-item--active': feature.key === selectedFeatureKey }"
-                            :aria-pressed="feature.key === selectedFeatureKey ? 'true' : 'false'"
-                            @click="selectFeature(feature.key)">
-                            <span class="feature-list-item__label">{{ feature.label }}</span>
-                            <span class="feature-list-item__status">
-                                Gespeichert: {{ modeLabel(feature.mode) }}
-                            </span>
-                        </button>
-                    </div>
+                <div v-else class="feature-rollouts-layout">
+                    <ul ref="listRef" class="feature-list" role="list" aria-label="Funktionsliste">
+                        <li v-for="feature in features" :key="feature.key">
+                            <button
+                                type="button"
+                                class="feature-list-item"
+                                :class="{ 'feature-list-item--active': feature.key === selectedFeatureKey }"
+                                :aria-pressed="feature.key === selectedFeatureKey ? 'true' : 'false'"
+                                :disabled="isSaving"
+                                @click="selectFeature(feature.key)">
+                                <span class="feature-list-item__label">{{ feature.label }}</span>
+                                <span v-if="audienceStatusLines(feature).length" class="feature-list-item__audience-list">
+                                    <span
+                                        v-for="line in audienceStatusLines(feature)"
+                                        :key="line.key"
+                                        class="feature-list-item__status feature-list-item__audience-line">
+                                        {{ line.text }}
+                                    </span>
+                                </span>
+                                <span v-else class="feature-list-item__status">
+                                    {{ modeLabel(feature.effective_mode) }}
+                                </span>
+                            </button>
+                        </li>
+                    </ul>
 
-                    <div v-if="selectedFeature" class="feature-rollouts-card pa-4 pa-md-5" data-testid="feature-work-card">
+                    <div
+                        v-if="selectedFeature"
+                        ref="workCardRef"
+                        class="feature-work-card feature-rollouts-card pa-4 pa-md-5"
+                        data-testid="feature-work-card"
+                        tabindex="-1">
                         <div class="feature-work-card__header">
                             <div>
                                 <h3 class="feature-work-card__title">{{ selectedFeature.label }}</h3>
-                                <p class="feature-work-card__saved">
-                                    <span>Gespeicherter Status:</span>
-                                    <v-chip size="small" variant="tonal" :color="savedStatusColor" class="ms-2" data-testid="saved-status-chip">
-                                        {{ modeLabel(selectedFeature.mode) }}
-                                    </v-chip>
-                                </p>
+                                <template v-if="editorSource">
+                                    <p class="feature-work-card__saved">
+                                        <span>Aktueller Status:</span>
+                                        <v-chip size="small" variant="tonal" :color="savedStatusColor" class="ms-2" data-testid="saved-status-chip">
+                                            {{ modeLabel(editorSource.effective_mode) }}
+                                        </v-chip>
+                                    </p>
+                                    <p
+                                        v-if="editorSource.status_note"
+                                        class="feature-work-card__status-note"
+                                        data-testid="feature-status-note">
+                                        {{ editorSource.status_note }}
+                                    </p>
+                                    <p
+                                        v-if="editorSource.mode !== 'legacy' && editorSource.mode !== editorSource.effective_mode"
+                                        class="feature-work-card__configured-mode"
+                                        data-testid="configured-mode-note">
+                                        Eingestellte Freigabe: {{ modeLabel(editorSource.mode) }}
+                                    </p>
+                                </template>
                             </div>
                         </div>
-
-                        <p v-if="selectedFeature.mode === 'legacy'" class="feature-work-card__hint">
-                            Für diese bestehende Funktion bleibt die bisherige Einstellung bis zum ersten Speichern wirksam.
-                        </p>
 
                         <v-alert
                             v-if="conflictMessage"
@@ -102,6 +126,51 @@
                             {{ statusMessage }}
                         </p>
 
+                        <div
+                            v-if="usesAudiences && availableAudiences.length"
+                            class="audience-switches mb-4"
+                            role="group"
+                            aria-label="Freigabebereich">
+                            <button
+                                v-for="audience in availableAudiences"
+                                :key="audience.key"
+                                type="button"
+                                class="audience-switch"
+                                :class="{ 'audience-switch--active': audience.key === activeAudienceKey }"
+                                :aria-pressed="audience.key === activeAudienceKey ? 'true' : 'false'"
+                                :disabled="isSaving"
+                                :data-testid="`audience-switch-${audience.key}`"
+                                @click="selectAudience(audience.key)">
+                                <span class="audience-switch__label">{{ audienceTitle(audience) }}</span>
+                                <span class="audience-switch__status">{{ modeLabel(audience.effective_mode) }}</span>
+                            </button>
+                        </div>
+
+                        <p v-if="usesAudiences && !selectedAudience" class="feature-rollouts-section-note mb-4" role="status">
+                            Für diese Funktion ist kein Freigabebereich verfügbar.
+                        </p>
+
+                        <template v-if="editorSource">
+                        <v-alert
+                            v-if="selectedFeature.scope === 'public_access' && (!usesAudiences || selectedAudience?.key === 'public')"
+                            type="info"
+                            variant="tonal"
+                            class="mb-4"
+                            data-testid="public-access-explanation">
+                            <strong>Öffentliche Zugänge:</strong> „Aus“ sperrt auch die öffentlichen Zugänge.
+                            Bei „Pilot“ müssen sich die ausgewählten Konten anmelden, um die Funktion zu nutzen.
+                        </v-alert>
+
+                        <v-alert
+                            v-if="selectedFeature.scope === 'public_design' && (!usesAudiences || selectedAudience?.key === 'public')"
+                            type="info"
+                            variant="tonal"
+                            class="mb-4"
+                            data-testid="public-design-explanation">
+                            <strong>Homepage-Design:</strong> „Aus“ bedeutet, dass das bisherige Design weiter gilt –
+                            die Webseite wird nicht gesperrt. „Pilot“ gilt nur für angemeldete Pilotkonten.
+                        </v-alert>
+
                         <form @submit.prevent="saveDraft">
                             <fieldset class="feature-mode-fieldset mb-4" :disabled="isSaving">
                                 <legend class="feature-mode-legend">Neue Freigabe</legend>
@@ -112,10 +181,17 @@
                                         :value="option.value"
                                         :label="option.label" />
                                 </v-radio-group>
-                                <p v-if="selectedFeature.mode === 'legacy' && draftMode === null" class="feature-mode-legacy-note">
-                                    Die bisherige Einstellung kann nicht erneut gewählt werden; lege fest, wie es weitergehen soll.
-                                </p>
                             </fieldset>
+
+                            <v-alert
+                                v-if="draftMode === 'super_admin'"
+                                type="info"
+                                variant="tonal"
+                                class="mb-4"
+                                data-testid="super-admin-mode-explanation">
+                                <strong>Nur für Super-Admins:</strong> Beschränkung auf aktive Konten mit der Rolle super_admin.
+                                Rollen und Lizenzen bleiben Voraussetzung; öffentliche Gäste sind ausgeschlossen.
+                            </v-alert>
 
                             <v-alert
                                 v-if="draftMode === 'all'"
@@ -124,8 +200,32 @@
                                 class="mb-4"
                                 data-testid="all-mode-explanation">
                                 <strong>Für alle Berechtigten:</strong> Die Funktion wird für Konten mit passender Rolle
-                                und, falls erforderlich, gültiger Lizenz freigeschaltet. Vorhandene Wahldaten bleiben erhalten.
+                                und, falls erforderlich, gültiger Lizenz freigeschaltet.
                             </v-alert>
+
+                            <fieldset
+                                v-if="isAdminAudience && roleOptions.length && (draftMode === 'all' || draftMode === 'pilot')"
+                                class="role-panel mb-4"
+                                :disabled="isSaving"
+                                data-testid="role-panel">
+                                <legend class="role-panel__legend">Rollen für die Verwaltung</legend>
+                                <p class="role-panel__hint">
+                                    Die ausgewählten Rollen bleiben eine zusätzliche Voraussetzung.
+                                </p>
+                                <div class="role-options">
+                                    <v-checkbox
+                                        v-for="role in roleOptions"
+                                        :key="role.name"
+                                        :model-value="draftRoleNames.includes(role.name)"
+                                        :true-value="true"
+                                        :false-value="false"
+                                        :label="role.label"
+                                        hide-details
+                                        density="compact"
+                                        :data-testid="`role-checkbox-${role.name}`"
+                                        @update:model-value="toggleRole(role.name, $event)" />
+                                </div>
+                            </fieldset>
 
                             <section v-if="draftMode === 'pilot'" class="pilot-panel mb-4" aria-label="Pilotkonten">
                                 <h4 class="pilot-panel__title">Pilotkonten</h4>
@@ -228,8 +328,9 @@
                                 </v-btn>
                             </div>
                         </form>
+                        </template>
                     </div>
-                </template>
+                </div>
             </div>
         </v-container>
     </div>
@@ -237,7 +338,7 @@
 
 <script setup>
 import axios from 'axios'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
@@ -245,14 +346,18 @@ import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vu
 import { index, pilotUsers, update } from '@/actions/App/Http/Controllers/Admin/FeatureRolloutController'
 
 const MODE_LABELS = {
-    legacy: 'Bisherige Freigabe',
     off: 'Aus',
-    pilot: 'Pilot für ausgewählte Konten',
+    super_admin: 'Nur für Super-Admins',
+    pilot: 'Pilot',
     all: 'Für alle Berechtigten',
 }
 
+const integratedV4Features = new Set(['admin_design', 'homepage', 'sepp'])
+const germanCollator = new Intl.Collator('de')
+
 const selectableModes = [
     { value: 'off', label: 'Aus' },
+    { value: 'super_admin', label: 'Nur für Super-Admins' },
     { value: 'pilot', label: 'Pilot für ausgewählte Konten' },
     { value: 'all', label: 'Für alle Berechtigten' },
 ]
@@ -262,12 +367,16 @@ const { config } = storeToRefs(adminStore)
 
 const features = ref([])
 const schools = ref([])
+const listRef = ref(null)
+const workCardRef = ref(null)
 const selectedFeatureKey = ref('')
+const selectedAudienceKey = ref('')
 const loading = ref(false)
 const loadError = ref('')
 
 const draftMode = ref(null)
 const draftPilots = ref([])
+const draftRoleNames = ref([])
 const selectedSchoolId = ref(null)
 const searchTerm = ref('')
 const searchResults = ref([])
@@ -298,11 +407,40 @@ const headerChips = computed(() => {
 const selectedFeature = computed(() =>
     features.value.find((feature) => feature.key === selectedFeatureKey.value) || null)
 
+const usesAudiences = computed(() => Array.isArray(selectedFeature.value?.audiences))
+
+const availableAudiences = computed(() => usesAudiences.value ? selectedFeature.value.audiences : [])
+
+const selectedAudience = computed(() => {
+    if (!usesAudiences.value) {
+        return null
+    }
+
+    return availableAudiences.value.find((audience) => audience.key === selectedAudienceKey.value)
+        || availableAudiences.value[0]
+        || null
+})
+
+const activeAudienceKey = computed(() => selectedAudience.value?.key || '')
+
+const editorSource = computed(() => usesAudiences.value ? selectedAudience.value : selectedFeature.value)
+
+const isAdminAudience = computed(() => Boolean(usesAudiences.value && selectedAudience.value?.key === 'admin'))
+
+const roleOptions = computed(() => {
+    if (!isAdminAudience.value) {
+        return []
+    }
+
+    const options = selectedFeature.value?.role_options
+    return Array.isArray(options) ? options : []
+})
+
 const schoolOptions = computed(() =>
     schools.value.map((school) => ({ title: school.label, value: school.id })))
 
 const savedStatusColor = computed(() => {
-    switch (selectedFeature.value?.mode) {
+    switch (editorSource.value?.effective_mode) {
         case 'all':
             return 'success'
         case 'pilot':
@@ -320,21 +458,30 @@ const canSearch = computed(() =>
     && String(searchTerm.value || '').trim().length >= 2)
 
 const isDirty = computed(() => {
-    const feature = selectedFeature.value
+    const source = editorSource.value
 
-    if (!feature || !draftMode.value || draftMode.value === 'legacy') {
+    if (!source || !draftMode.value || draftMode.value === 'legacy') {
         return false
     }
 
-    if (draftMode.value !== feature.mode) {
+    if (draftMode.value !== source.mode) {
         return true
     }
 
     if (draftMode.value === 'pilot') {
-        const savedIds = (Array.isArray(feature.pilots) ? feature.pilots : []).map((pilot) => pilot.id).sort((a, b) => a - b)
+        const savedIds = (Array.isArray(source.pilots) ? source.pilots : []).map((pilot) => pilot.id).sort((a, b) => a - b)
         const draftIds = draftPilots.value.map((pilot) => pilot.id).sort((a, b) => a - b)
 
-        return JSON.stringify(savedIds) !== JSON.stringify(draftIds)
+        if (JSON.stringify(savedIds) !== JSON.stringify(draftIds)) {
+            return true
+        }
+    }
+
+    if (isAdminAudience.value && (draftMode.value === 'all' || draftMode.value === 'pilot')) {
+        const savedNames = savedRoleNamesFor(source)
+        const draftNames = [...draftRoleNames.value].sort()
+
+        return JSON.stringify(savedNames) !== JSON.stringify(draftNames)
     }
 
     return false
@@ -343,6 +490,10 @@ const isDirty = computed(() => {
 const saveBlockReason = computed(() => {
     if (!selectedFeature.value) {
         return ''
+    }
+
+    if (usesAudiences.value && !selectedAudience.value) {
+        return 'Für diese Funktion ist kein Freigabebereich verfügbar.'
     }
 
     if (!draftMode.value) {
@@ -359,6 +510,10 @@ const saveBlockReason = computed(() => {
 
     if (draftMode.value === 'pilot' && draftPilots.value.length === 0) {
         return 'Mindestens ein Pilotkonto ist erforderlich.'
+    }
+
+    if (isAdminAudience.value && (draftMode.value === 'all' || draftMode.value === 'pilot') && !draftRoleNames.value.length) {
+        return 'Mindestens eine Rolle ist erforderlich.'
     }
 
     if (!isDirty.value) {
@@ -383,15 +538,66 @@ onBeforeUnmount(() => {
 })
 
 function modeLabel(mode) {
-    return MODE_LABELS[mode] || mode
+    return MODE_LABELS[mode] || ''
+}
+
+function defaultAudienceKey(feature) {
+    const audiences = Array.isArray(feature?.audiences) ? feature.audiences : []
+    if (audiences.some((audience) => audience.key === 'admin')) {
+        return 'admin'
+    }
+
+    return audiences[0]?.key || ''
+}
+
+function audienceTitle(audience) {
+    if (audience.label) {
+        return audience.label
+    }
+
+    return audience.key === 'admin' ? 'Verwaltung' : 'Schüler & öffentliche Zugänge'
+}
+
+function audienceStatusLines(feature) {
+    const audiences = Array.isArray(feature?.audiences) ? feature.audiences : []
+    if (!audiences.length) {
+        return []
+    }
+
+    const sortedAudiences = [...audiences].sort((first, second) => {
+        if (first.key === second.key) {
+            return 0
+        }
+
+        return first.key === 'admin' ? -1 : 1
+    })
+
+    return sortedAudiences.map((audience) => ({
+        key: audience.key,
+        text: audiences.length === 1
+            ? modeLabel(audience.effective_mode)
+            : `${audience.key === 'admin' ? 'Verwaltung' : 'Schüler/öffentlich'}: ${modeLabel(audience.effective_mode)}`,
+    }))
+}
+
+function savedRoleNamesFor(source) {
+    const offeredNames = roleOptions.value.map((role) => role.name)
+    if (source?.role_names === null || source?.role_names === undefined) {
+        return [...offeredNames].sort()
+    }
+
+    return (Array.isArray(source.role_names) ? source.role_names : [])
+        .filter((name) => offeredNames.includes(name))
+        .sort()
 }
 
 function resetDraftForSelectedFeature() {
-    const feature = selectedFeature.value
-    draftMode.value = feature && feature.mode !== 'legacy' ? feature.mode : null
-    draftPilots.value = feature && Array.isArray(feature.pilots)
-        ? feature.pilots.map((pilot) => ({ ...pilot }))
+    const source = editorSource.value
+    draftMode.value = source && source.mode !== 'legacy' ? source.mode : null
+    draftPilots.value = source && Array.isArray(source.pilots)
+        ? source.pilots.map((pilot) => ({ ...pilot }))
         : []
+    draftRoleNames.value = isAdminAudience.value ? savedRoleNamesFor(source) : []
     saveError.value = ''
     conflictMessage.value = ''
 }
@@ -413,20 +619,76 @@ function resetPilotSearch() {
     searchError.value = ''
 }
 
-function selectFeature(key) {
-    if (key === selectedFeatureKey.value) {
+async function selectFeature(key) {
+    if (isSaving.value) {
         return
     }
 
-    selectedFeatureKey.value = key
+    if (key !== selectedFeatureKey.value) {
+        selectedFeatureKey.value = key
+        selectedAudienceKey.value = defaultAudienceKey(selectedFeature.value)
+        statusMessage.value = ''
+        resetDraftForSelectedFeature()
+        resetPilotSearch()
+        await nextTick()
+    }
+
+    bringEditorIntoViewOnStackedLayout()
+}
+
+function selectAudience(key) {
+    if (isSaving.value || key === activeAudienceKey.value) {
+        return
+    }
+
+    const audience = availableAudiences.value.find((item) => item.key === key)
+    if (!audience) {
+        return
+    }
+
+    selectedAudienceKey.value = key
     statusMessage.value = ''
     resetDraftForSelectedFeature()
     resetPilotSearch()
 }
 
+function bringEditorIntoViewOnStackedLayout() {
+    const card = workCardRef.value
+    const list = listRef.value
+    if (!card || !list) {
+        return
+    }
+
+    const isStacked = card.getBoundingClientRect().left <= list.getBoundingClientRect().left + 1
+    if (!isStacked) {
+        return
+    }
+
+    card.focus({ preventScroll: true })
+    if (typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ block: 'start', behavior: 'auto' })
+    }
+}
+
 function handleDraftEdited() {
     saveError.value = ''
     statusMessage.value = ''
+}
+
+function toggleRole(roleName, checked) {
+    if (isSaving.value || typeof checked !== 'boolean') {
+        return
+    }
+
+    if (checked) {
+        if (!draftRoleNames.value.includes(roleName)) {
+            draftRoleNames.value = [...draftRoleNames.value, roleName]
+        }
+    } else {
+        draftRoleNames.value = draftRoleNames.value.filter((name) => name !== roleName)
+    }
+
+    handleDraftEdited()
 }
 
 async function loadFeatures() {
@@ -435,15 +697,25 @@ async function loadFeatures() {
 
     try {
         const { data } = await axios.get(index.url(), { headers: { Accept: 'application/json' } })
-        features.value = Array.isArray(data?.features) ? data.features : []
+        const rawFeatures = Array.isArray(data?.features) ? data.features : []
+        features.value = rawFeatures
+            .filter(({ key }) => !integratedV4Features.has(key))
+            .sort((first, second) => germanCollator.compare(String(first.label || ''), String(second.label || '')))
         schools.value = Array.isArray(data?.schools) ? data.schools : []
 
         const nextFeature = features.value.find((feature) => feature.key === selectedFeatureKey.value)
-            || features.value.find((feature) => feature.key === 'elections')
             || features.value[0]
             || null
 
         selectedFeatureKey.value = nextFeature ? nextFeature.key : ''
+        if (nextFeature && Array.isArray(nextFeature.audiences)) {
+            const selectedStillAvailable = nextFeature.audiences.some((audience) => audience.key === selectedAudienceKey.value)
+            if (!selectedStillAvailable) {
+                selectedAudienceKey.value = defaultAudienceKey(nextFeature)
+            }
+        } else {
+            selectedAudienceKey.value = ''
+        }
         resetDraftForSelectedFeature()
         resetPilotSearch()
         statusMessage.value = ''
@@ -480,8 +752,17 @@ async function runSearch() {
     searchError.value = ''
 
     try {
+        const query = {
+            feature: selectedFeatureKey.value,
+            school_id: selectedSchoolId.value,
+            search: String(searchTerm.value).trim(),
+        }
+        if (usesAudiences.value && activeAudienceKey.value) {
+            query.audience = activeAudienceKey.value
+        }
+
         const { data } = await axios.get(
-            pilotUsers.url({ query: { school_id: selectedSchoolId.value, search: String(searchTerm.value).trim() } }),
+            pilotUsers.url({ query }),
             { signal: controller.signal, headers: { Accept: 'application/json' } },
         )
 
@@ -546,15 +827,21 @@ function validationMessage(error) {
 }
 
 async function saveDraft() {
-    if (!canSave.value || !selectedFeature.value) {
+    if (!canSave.value || !selectedFeature.value || !editorSource.value) {
         return
     }
 
     const featureKey = selectedFeature.value.key
     const payload = {
         mode: draftMode.value,
-        revision: selectedFeature.value.revision,
+        revision: editorSource.value.revision,
         pilot_user_ids: draftMode.value === 'pilot' ? draftPilots.value.map((pilot) => pilot.id) : [],
+    }
+    if (usesAudiences.value && selectedAudience.value) {
+        payload.audience = selectedAudience.value.key
+    }
+    if (isAdminAudience.value && (draftMode.value === 'all' || draftMode.value === 'pilot')) {
+        payload.role_names = [...draftRoleNames.value]
     }
 
     isSaving.value = true
@@ -609,6 +896,7 @@ async function saveDraft() {
 
 .feature-rollouts-content {
     max-width: 960px;
+    container-type: inline-size;
 }
 
 .feature-rollouts-lead {
@@ -628,9 +916,39 @@ async function saveDraft() {
     color: #42596b;
 }
 
+.feature-rollouts-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        'list'
+        'editor';
+    gap: 20px;
+    align-items: start;
+}
+
 .feature-list {
+    grid-area: list;
     display: grid;
     gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.feature-work-card {
+    grid-area: editor;
+    min-width: 0;
+    scroll-margin-top: 88px;
+}
+
+.feature-work-card:focus:not(:focus-visible) {
+    outline: none;
+}
+
+.feature-work-card:focus-visible {
+    outline: 3px solid #246da1;
+    outline-offset: 2px;
 }
 
 .feature-list-item {
@@ -661,7 +979,41 @@ async function saveDraft() {
 }
 
 .feature-list-item__label {
+    flex: 1 1 10rem;
+    min-width: 0;
     font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.feature-list-item__audience-list {
+    display: flex;
+    flex: 1 1 14rem;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+    text-align: right;
+}
+
+.feature-list-item__audience-line {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+    .feature-list-item__audience-list {
+        flex-basis: 100%;
+        text-align: left;
+    }
+}
+
+@container (min-width: 660px) {
+    .feature-rollouts-layout {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+            'list editor';
+        column-gap: 24px;
+    }
 }
 
 .feature-list-item__status {
@@ -689,9 +1041,85 @@ async function saveDraft() {
     color: #42596b;
 }
 
-.feature-work-card__hint {
-    margin: 10px 0 16px;
+.feature-work-card__status-note,
+.feature-work-card__configured-mode {
+    margin: 6px 0 0;
     color: #36556d;
+    font-size: 0.875rem;
+}
+
+.audience-switches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.audience-switch {
+    display: flex;
+    flex: 1 1 200px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-height: 52px;
+    padding: 10px 12px;
+    border: 1px solid #cdd8e1;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #192838;
+    text-align: left;
+    cursor: pointer;
+}
+
+.audience-switch:hover:not(:disabled) {
+    border-color: #174969;
+}
+
+.audience-switch--active {
+    border-color: #174969;
+    box-shadow: 0 0 0 1px #174969 inset;
+    background: #f2f7fb;
+}
+
+.audience-switch:disabled {
+    cursor: default;
+    opacity: 0.7;
+}
+
+.audience-switch__label {
+    font-size: 0.9rem;
+    font-weight: 650;
+}
+
+.audience-switch__status {
+    color: #36556d;
+    font-size: 0.8rem;
+    font-weight: 550;
+}
+
+.role-panel {
+    margin: 0;
+    padding: 12px 16px;
+    border: 1px solid #d5dde5;
+    border-radius: 10px;
+    background: #f8fafc;
+}
+
+.role-panel__legend {
+    padding: 0 4px;
+    font-size: 0.95rem;
+    font-weight: 650;
+}
+
+.role-panel__hint {
+    margin: 0 0 4px;
+    color: #42596b;
+    font-size: 0.875rem;
+}
+
+.role-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    column-gap: 12px;
 }
 
 .feature-mode-fieldset {
@@ -703,12 +1131,6 @@ async function saveDraft() {
 .feature-mode-legend {
     margin-bottom: 6px;
     font-weight: 650;
-}
-
-.feature-mode-legacy-note {
-    margin: 8px 0 0;
-    color: #42596b;
-    font-size: 0.875rem;
 }
 
 .pilot-panel {

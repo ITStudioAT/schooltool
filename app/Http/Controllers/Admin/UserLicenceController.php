@@ -69,14 +69,28 @@ class UserLicenceController extends Controller
     public function users(Request $request, UserLicence $userLicence, School $school): JsonResponse
     {
         $this->ensureUserLicenceAllowed($userLicence->licence);
-        $validated = $request->validate(['search' => ['nullable', 'string', 'max:150']]);
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:150'],
+            'include_eligible' => ['sometimes', 'boolean'],
+        ]);
         $search = trim($validated['search'] ?? '');
+        $includeEligible = $request->boolean('include_eligible');
         $schoolGrants = $userLicence->grants()->where('school_id', $school->id);
         $accountsWithGrant = (clone $schoolGrants)->select('user_id')->getQuery();
         $users = User::query()
             ->where('school_id', $school->id)
             ->with('roles')
-            ->when($search === '', fn (Builder $query) => $query->whereIn('id', $accountsWithGrant))
+            ->when($search === '', function (Builder $query) use ($accountsWithGrant, $includeEligible, $userLicence): void {
+                $query->where(function (Builder $accounts) use ($accountsWithGrant, $includeEligible, $userLicence): void {
+                    $accounts->whereIn('id', $accountsWithGrant);
+
+                    if ($includeEligible) {
+                        $accounts->orWhere(fn (Builder $eligible) => $eligible
+                            ->where(fn (Builder $activity) => $activity->where('is_active', true)->orWhereNull('is_active'))
+                            ->whereHas('roles', fn (Builder $roles) => $roles->whereIn('name', $userLicence->role_names)));
+                    }
+                });
+            })
             ->when($search !== '', function (Builder $query) use ($search): void {
                 foreach (preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) as $term) {
                     $query->where(function (Builder $matching) use ($term): void {
@@ -86,6 +100,9 @@ class UserLicenceController extends Controller
                     });
                 }
             })
+            ->when($includeEligible, fn (Builder $query) => $query->orderByDesc(
+                (clone $schoolGrants)->selectRaw('1')->whereColumn('user_id', 'users.id')->getQuery(),
+            ))
             ->orderBy('last_name')->orderBy('first_name')->orderBy('id')
             ->paginate(config('schooltool.pagination'), ['id', 'school_id', 'first_name', 'last_name', 'email', 'is_active']);
         $grants = $schoolGrants->whereIn('user_id', $users->pluck('id'))->get()->keyBy('user_id');
@@ -105,10 +122,7 @@ class UserLicenceController extends Controller
     public function grant(Request $request, UserLicence $userLicence, School $school, User $user): Response
     {
         abort_unless((int) $user->school_id === (int) $school->id, 404);
-        $dates = $request->validate([
-            'valid_from' => ['required', 'date_format:Y-m-d'],
-            'valid_until' => ['required', 'date_format:Y-m-d', 'after_or_equal:valid_from'],
-        ]);
+        $dates = $request->validate($this->grantDateRules());
 
         DB::transaction(function () use ($user, $userLicence, $school, $dates): void {
             $licence = Licence::query()->lockForUpdate()->findOrFail($userLicence->licence_id);
@@ -121,6 +135,46 @@ class UserLicenceController extends Controller
         });
 
         return response()->noContent();
+    }
+
+    public function grantSelected(Request $request, UserLicence $userLicence, School $school): JsonResponse
+    {
+        $validated = $request->validate([
+            ...$this->grantDateRules(),
+            'user_ids' => ['required', 'list', 'min:1', 'max:100'],
+            'user_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $dates = ['valid_from' => $validated['valid_from'], 'valid_until' => $validated['valid_until']];
+
+        $granted = DB::transaction(function () use ($userLicence, $school, $validated, $dates): int {
+            $licence = Licence::query()->lockForUpdate()->findOrFail($userLicence->licence_id);
+            $this->ensureUserLicenceAllowed($licence);
+            $model = UserLicence::query()->lockForUpdate()->findOrFail($userLicence->id);
+            $accounts = User::query()
+                ->where('school_id', $school->id)
+                ->whereKey($validated['user_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->with('roles')
+                ->get();
+
+            abort_unless(
+                $accounts->count() === count($validated['user_ids'])
+                && $accounts->every(fn (User $account): bool => $this->isEligible($account, $model)),
+                422,
+                'Mindestens ein ausgewähltes Konto gehört nicht mehr zur Schule, ist inaktiv oder hat keine berechtigte Rolle. Es wurde keine Lizenz vergeben.',
+            );
+
+            $granted = 0;
+            foreach ($accounts as $account) {
+                $grant = $model->grants()->firstOrCreate(['school_id' => $school->id, 'user_id' => $account->id], $dates);
+                $granted += (int) $grant->wasRecentlyCreated;
+            }
+
+            return $granted;
+        });
+
+        return response()->json(['granted' => $granted]);
     }
 
     public function revoke(UserLicence $userLicence, School $school, User $user): Response
@@ -167,6 +221,14 @@ class UserLicenceController extends Controller
             'name' => ['required', 'string', 'max:120'],
             'role_names' => ['required', 'array', 'min:1', 'max:100'],
             'role_names.*' => ['required', 'string', 'distinct', Rule::exists('roles', 'name')->where('guard_name', 'web')],
+        ];
+    }
+
+    private function grantDateRules(): array
+    {
+        return [
+            'valid_from' => ['required', 'date_format:Y-m-d'],
+            'valid_until' => ['required', 'date_format:Y-m-d', 'after_or_equal:valid_from'],
         ];
     }
 }

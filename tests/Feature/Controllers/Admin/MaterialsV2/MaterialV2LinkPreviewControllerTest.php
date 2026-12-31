@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -28,7 +27,7 @@ beforeEach(function () {
     ]);
     $this->user->assignRole('materials_admin');
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Materialientool', [
         'name' => 'Materialientool',
         'long_name' => 'Materialientool',
         'is_selectable' => true,

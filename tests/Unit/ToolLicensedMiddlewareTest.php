@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Middleware\ToolLicensed;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -28,7 +27,7 @@ it('passes explicit candidate roles to the licence service', function () {
     Role::findOrCreate('teaching_admin', 'web');
     $user->assignRole('admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
     ]);
@@ -82,7 +81,7 @@ it('passes scope candidate roles to the licence service', function () {
     Role::findOrCreate('materials_moderator', 'web');
     $user->assignRole('materials_admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Materialientool', [
         'name' => 'Materialientool',
         'long_name' => 'Materialientool',
     ]);
@@ -178,7 +177,7 @@ it('requires the administration role licence when a teacher also has teaching ad
         Role::findOrCreate($role, 'web');
     }
     $user->assignRole('teacher', 'teaching_admin');
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
         'licence_model' => [
@@ -284,7 +283,7 @@ it('denies access when a module is set to coming soon', function () {
     Role::findOrCreate('teaching_admin', 'web');
     $user->assignRole('teaching_admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
     ]);
@@ -326,7 +325,7 @@ it('allows access when a module is set to test modus', function () {
     Role::findOrCreate('teaching_admin', 'web');
     $user->assignRole('teaching_admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
     ]);
@@ -365,7 +364,7 @@ it('denies admin access when admin visibility is disabled', function () {
     Role::findOrCreate('teaching_admin', 'web');
     $user->assignRole('teaching_admin');
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
     ]);

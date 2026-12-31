@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -185,8 +184,7 @@ beforeEach(function () {
     });
 
     $this->school = School::factory()->create();
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($teachingLicence->id, [

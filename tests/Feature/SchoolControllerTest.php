@@ -684,6 +684,86 @@ test('super admin can add licence to explicitly provided school id', function ()
     ]);
 });
 
+test('super admin can change an existing school licence validity without replacing it', function (?string $newDate) {
+    $licence = Licence::create(['name' => 'renewable', 'long_name' => 'Renewable Licence']);
+    $assignment = SchoolLicence::create([
+        'school_id' => $this->school->id,
+        'licence_id' => $licence->id,
+        'valid_until' => '2025-07-31',
+        'charged_school_price' => 80,
+    ]);
+
+    $this->actingAs($this->superAdmin, 'sanctum')
+        ->postJson('/api/admin/schools/add_licence', ['data' => [
+            'school_id' => $this->school->id,
+            'licence_id' => $licence->id,
+            'school_licence_id' => $assignment->id,
+            'valid_until' => $newDate,
+        ]])
+        ->assertOk()
+        ->assertJsonFragment(['school_licence_id' => $assignment->id, 'valid_until' => $newDate]);
+
+    $this->assertDatabaseHas('school_licences', [
+        'id' => $assignment->id,
+        'valid_until' => $newDate,
+        'charged_school_price' => 80,
+    ]);
+})->with(['extended' => ['2030-07-31'], 'unlimited' => [null]]);
+
+test('editing a stale or mismatched school licence cannot create or change an assignment', function (bool $hasReplacement) {
+    $licence = Licence::create(['name' => 'renewable', 'long_name' => 'Renewable Licence']);
+    $otherSchool = School::factory()->create();
+    $assignment = SchoolLicence::create([
+        'school_id' => $otherSchool->id,
+        'licence_id' => $licence->id,
+        'valid_until' => '2025-07-31',
+    ]);
+    if ($hasReplacement) {
+        SchoolLicence::create([
+            'school_id' => $this->school->id,
+            'licence_id' => $licence->id,
+            'valid_until' => '2026-07-31',
+        ]);
+    }
+
+    $this->actingAs($this->superAdmin, 'sanctum')
+        ->postJson('/api/admin/schools/add_licence', ['data' => [
+            'school_id' => $this->school->id,
+            'licence_id' => $licence->id,
+            'school_licence_id' => $assignment->id,
+            'valid_until' => '2030-07-31',
+        ]])
+        ->assertConflict();
+
+    $this->assertDatabaseHas('school_licences', ['id' => $assignment->id, 'valid_until' => '2025-07-31']);
+    $targetAssignments = SchoolLicence::query()
+        ->whereBelongsTo($this->school)
+        ->where('licence_id', $licence->id)
+        ->pluck('valid_until')
+        ->all();
+    expect($targetAssignments)->toBe($hasReplacement ? ['2026-07-31'] : []);
+})->with(['no assignment' => [false], 'current assignment with a different id' => [true]]);
+
+test('a regular school admin cannot change the validity of a school licence', function () {
+    $licence = Licence::create(['name' => 'restricted', 'long_name' => 'Restricted Licence']);
+    $assignment = SchoolLicence::create([
+        'school_id' => $this->school->id,
+        'licence_id' => $licence->id,
+        'valid_until' => '2025-07-31',
+    ]);
+
+    $this->actingAs($this->adminUser, 'sanctum')
+        ->postJson('/api/admin/schools/add_licence', ['data' => [
+            'school_id' => $this->school->id,
+            'licence_id' => $licence->id,
+            'school_licence_id' => $assignment->id,
+            'valid_until' => '2030-07-31',
+        ]])
+        ->assertForbidden();
+
+    $this->assertDatabaseHas('school_licences', ['id' => $assignment->id, 'valid_until' => '2025-07-31']);
+});
+
 test('adding licence assigns template licence model to school licence', function () {
     $licence = Licence::create([
         'name' => 'modelled',

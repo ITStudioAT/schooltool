@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\MaterialCard;
 use App\Models\MaterialCardAttachment;
 use App\Models\School;
@@ -136,8 +135,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
     ]);
 
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
     $this->school->licences()->attach($teachingLicence->id, [

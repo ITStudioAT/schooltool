@@ -99,31 +99,47 @@ test('index returns paginated licences for super admin', function () {
     expect($response->json('data'))->toHaveCount(2);
 });
 
-test('index marks school assignments and user licence models as in use for super admin', function () {
+test('index counts visible school assignments and marks used licences for super admin', function () {
     $this->actingAs($this->superAdmin);
 
     $schoolLicence = Licence::create(['name' => 'assigned_app', 'long_name' => 'A: Schulzuordnung']);
     $userLicence = Licence::create(['name' => 'personal_app', 'long_name' => 'B: Userlizenzmodell']);
     Licence::create(['name' => 'free_app', 'long_name' => 'C: Nicht zugeordnet']);
+    $archivedLicence = Licence::create(['name' => 'archived_app', 'long_name' => 'D: Archivierte Schule']);
+    $archivedSchool = School::factory()->create();
 
     SchoolLicence::create([
         'school_id' => $this->school->id,
         'licence_id' => $schoolLicence->id,
         'valid_until' => now()->subDay(),
     ]);
+    $schoolLicence->schoolAssignments()->create(['school_id' => School::factory()->create()->id]);
     UserLicence::create([
         'licence_id' => $userLicence->id,
         'name' => 'Persönliche Lizenz',
         'role_names' => ['admin'],
     ]);
+    $archivedLicence->schoolAssignments()->create(['school_id' => $archivedSchool->id]);
+    $archivedSchool->delete();
 
-    $this->getJson('/api/admin/licences')
-        ->assertOk()
-        ->assertJsonPath('data.0.is_in_use', true)
-        ->assertJsonPath('data.0.licence_type', null)
-        ->assertJsonPath('data.0.licence_type_display', 'school')
-        ->assertJsonPath('data.1.is_in_use', true)
-        ->assertJsonPath('data.2.is_in_use', false);
+    $response = $this->getJson('/api/admin/licences')->assertOk();
+    $licences = collect($response->json('data'))->keyBy('name');
+
+    expect($licences['assigned_app'])->toMatchArray([
+        'has_school_assignments' => true,
+        'schools_count' => 2,
+        'is_in_use' => true,
+        'licence_type' => null,
+        'licence_type_display' => 'school',
+    ]);
+    expect($licences['personal_app']['is_in_use'])->toBeTrue();
+    expect($licences['personal_app']['has_school_assignments'])->toBeFalse();
+    expect($licences['personal_app']['schools_count'])->toBe(0);
+    expect($licences['free_app']['is_in_use'])->toBeFalse();
+    expect($licences['free_app']['has_school_assignments'])->toBeFalse();
+    expect($licences['archived_app']['is_in_use'])->toBeTrue();
+    expect($licences['archived_app']['has_school_assignments'])->toBeFalse();
+    expect($licences['archived_app']['schools_count'])->toBe(0);
 });
 
 test('index returns paginated licences for admin', function () {
@@ -134,8 +150,43 @@ test('index returns paginated licences for admin', function () {
     $response = $this->getJson('/api/admin/licences');
 
     $response->assertStatus(200)
+        ->assertJsonMissingPath('data.0.has_school_assignments')
+        ->assertJsonMissingPath('data.0.schools_count')
         ->assertJsonMissingPath('data.0.is_in_use')
+        ->assertJsonMissingPath('data.0.module_admin_role_names')
+        ->assertJsonMissingPath('data.0.module_user_access')
         ->assertJsonStructure(['data', 'meta']);
+});
+
+test('only the linked module determines which dashboard roles and user access are shown for a licence', function () {
+    $this->actingAs($this->superAdmin);
+
+    $licence = Licence::create(['name' => 'A: Unterricht']);
+    $licence->moduleBinding()->create(['module_key' => 'Lehrertool']);
+    $tutoringLicence = Licence::create(['name' => 'B: Nachhilfe']);
+    $tutoringLicence->moduleBinding()->create(['module_key' => 'Nachhilfetool']);
+    $materialsLicence = Licence::create(['name' => 'C: Materialien']);
+    $materialsLicence->moduleBinding()->create(['module_key' => 'Materialientool']);
+    Licence::create(['name' => 'Lehrertool']);
+
+    $this->getJson('/api/admin/licences')
+        ->assertOk()
+        ->assertJsonPath('data.0.module_admin_role_names', ['admin', 'teaching_admin', 'teacher', 'super_admin'])
+        ->assertJsonPath('data.0.module_user_access.role_names', ['student'])
+        ->assertJsonPath('data.1.module_admin_role_names', ['tutoring_admin', 'admin', 'super_admin'])
+        ->assertJsonPath('data.1.module_user_access.role_names', ['student'])
+        ->assertJsonPath('data.1.module_user_access.note', 'Gastansicht nur lesend, wenn die Schule sie erlaubt')
+        ->assertJsonPath('data.2.module_user_access.role_names', [])
+        ->assertJsonPath('data.2.module_user_access.note', 'Kein eigener Nutzerbereich')
+        ->assertJsonPath('data.3.module_admin_role_names', null)
+        ->assertJsonPath('data.3.module_user_access', null);
+
+    $this->putJson("/api/admin/licences/{$licence->id}", [
+        'id' => $licence->id,
+        'name' => 'Neuer Name',
+        'start_day_month' => '01.08.',
+    ])->assertOk()
+        ->assertJsonPath('module_admin_role_names', ['admin', 'teaching_admin', 'teacher', 'super_admin']);
 });
 
 test('index denies access for regular user', function () {
@@ -198,21 +249,19 @@ test('index searches in long_name and name fields', function () {
         ->and($data[0]['long_name'])->toBe('Contains unique word');
 });
 
-test('index orders results by long_name', function () {
+test('index orders licences by their displayed name across pages', function () {
     $this->actingAs($this->superAdmin);
+    config(['schooltool.pagination' => 2]);
 
-    Licence::create(['name' => 'app_c', 'long_name' => 'Charlie Application']);
-    Licence::create(['name' => 'app_a', 'long_name' => 'Alpha Application']);
-    Licence::create(['name' => 'app_b', 'long_name' => 'Bravo Application']);
+    Licence::create(['name' => 'Charlie', 'long_name' => 'Alpha Application']);
+    Licence::create(['name' => 'Alpha', 'long_name' => 'Zulu Application']);
+    Licence::create(['name' => 'Bravo', 'long_name' => 'Bravo Application']);
 
-    $response = $this->getJson('/api/admin/licences');
+    $firstPage = $this->getJson('/api/admin/licences')->assertOk();
+    $secondPage = $this->getJson('/api/admin/licences?page=2')->assertOk();
 
-    $response->assertStatus(200);
-
-    $data = $response->json('data');
-    expect($data[0]['long_name'])->toBe('Alpha Application')
-        ->and($data[1]['long_name'])->toBe('Bravo Application')
-        ->and($data[2]['long_name'])->toBe('Charlie Application');
+    expect(array_column($firstPage->json('data'), 'name'))->toBe(['Alpha', 'Bravo']);
+    expect(array_column($secondPage->json('data'), 'name'))->toBe(['Charlie']);
 });
 
 test('index returns empty data for no licences', function () {

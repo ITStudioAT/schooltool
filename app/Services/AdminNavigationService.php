@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\LicenceModule;
 use App\Models\User;
 use App\Services\MaterialsV2\MaterialV2CloudCopy;
 use App\Traits\HasRoleTrait;
@@ -12,17 +13,28 @@ class AdminNavigationService
 {
     use HasRoleTrait;
 
-    private const REGISTER_DASHBOARD_ROLES = ['register_admin'];
+    private const REGISTER_DASHBOARD_ROLES = ['register_admin', 'admin', 'super_admin'];
 
-    private const TEACHING_DASHBOARD_ROLES = ['admin', 'teaching_admin', 'teacher'];
+    private const TEACHING_DASHBOARD_ROLES = ['admin', 'teaching_admin', 'teacher', 'super_admin'];
 
-    public const MATERIALS_DASHBOARD_ROLES = ['materials_admin', 'materials_moderator'];
+    public const MATERIALS_LINKED_ACCOUNT_ROLES = ['materials_admin', 'materials_moderator'];
 
-    private const RESTAURANT_DASHBOARD_ROLES = ['lunch_admin'];
+    private const MATERIALS_DASHBOARD_ROLES = [...self::MATERIALS_LINKED_ACCOUNT_ROLES, 'admin', 'super_admin'];
+
+    private const RESTAURANT_DASHBOARD_ROLES = ['lunch_admin', 'admin', 'super_admin'];
 
     private const STUDENTS_TIMETABLES_DASHBOARD_ROLES = ['super_admin', 'admin', 'studentstimetables_admin', 'studentstimetables_moderator'];
 
-    private const ABA_DASHBOARD_ROLES = ['aba_teacher'];
+    private const ABA_DASHBOARD_ROLES = AccessScopeService::ABA_MODULE_ROLES;
+
+    private const LICENCE_DASHBOARD_ROLES = [
+        'Anmeldetool' => self::REGISTER_DASHBOARD_ROLES,
+        'Lehrertool' => self::TEACHING_DASHBOARD_ROLES,
+        'Materialientool' => self::MATERIALS_DASHBOARD_ROLES,
+        'Restaurant' => self::RESTAURANT_DASHBOARD_ROLES,
+        'StudentsTimetables' => self::STUDENTS_TIMETABLES_DASHBOARD_ROLES,
+        'ABA' => self::ABA_DASHBOARD_ROLES,
+    ];
 
     private const SETTINGS_ROLES = [
         'super_admin',
@@ -33,6 +45,35 @@ class AdminNavigationService
         'materials_moderator',
         'lunch_admin',
     ];
+
+    /** @return list<string> */
+    public function dashboardRolesForLicenceModule(string $moduleKey): array
+    {
+        if ($moduleKey === LicenceModule::PEER_TUTORING) {
+            return app(AccessScopeService::class)->roleNamesForScope('tutoring_dashboard_access');
+        }
+
+        return self::LICENCE_DASHBOARD_ROLES[$moduleKey] ?? [];
+    }
+
+    public function registerMenuBlocker(User $user): ?string
+    {
+        if (! $user->hasAnyRole(self::REGISTER_DASHBOARD_ROLES)) {
+            return 'Für den Menüeintrag Anmeldetool braucht dein Konto die Rolle Anmeldetool-Admin, Admin oder Super-Admin.';
+        }
+
+        if (! $user->selectedSchool) {
+            return 'Wähle eine Schule, um das Anmeldetool im Menü zu sehen.';
+        }
+
+        $status = app(LicenceService::class)->toolAccessStatusForUser($user, $user->selectedSchool, 'Anmeldetool', self::REGISTER_DASHBOARD_ROLES);
+
+        return match ($status) {
+            'active' => null,
+            'expired' => 'Die Anmeldetool-Lizenz für deine ausgewählte Schule ist abgelaufen.',
+            default => 'Für dein Konto an der ausgewählten Schule fehlt eine passende Anmeldetool-Lizenz.',
+        };
+    }
 
     /* MENÜ AUF DER LINKEN SEITE */
     public function dashboardMenu(): array
@@ -48,14 +89,7 @@ class AdminNavigationService
         $user_name = substr($user->last_name.' '.$user->first_name, 0, 17);
         $isSuperAdmin = $this->userHasRole(['super_admin']);
         $moduleStatusService = app(SchoolToolModuleStatusService::class);
-        $licenceStatuses = app(LicenceService::class)->toolAccessStatusesForUser($user, $user->selectedSchool, [
-            'Anmeldetool' => self::REGISTER_DASHBOARD_ROLES,
-            'Lehrertool' => self::TEACHING_DASHBOARD_ROLES,
-            'Materialientool' => self::MATERIALS_DASHBOARD_ROLES,
-            'Restaurant' => self::RESTAURANT_DASHBOARD_ROLES,
-            'StudentsTimetables' => self::STUDENTS_TIMETABLES_DASHBOARD_ROLES,
-            'ABA' => self::ABA_DASHBOARD_ROLES,
-        ]);
+        $licenceStatuses = app(LicenceService::class)->toolAccessStatusesForUser($user, $user->selectedSchool, self::LICENCE_DASHBOARD_ROLES);
 
         $menu[] = ['title' => 'Home', 'icon' => 'mdi-home', 'to' => '/admin', 'active_paths' => ['/admin'], 'active_exact' => true, 'is_active' => true];
 
@@ -65,15 +99,15 @@ class AdminNavigationService
         $restaurantLicenceStatus = $licenceStatuses['Restaurant'] ?? 'missing';
         $studentsTimetablesLicenceStatus = $licenceStatuses['StudentsTimetables'] ?? 'missing';
         $abaLicenceStatus = $licenceStatuses['ABA'] ?? 'missing';
-        $registerModuleStatus = $moduleStatusService->userStatusForModule('register', $user->selectedSchool);
-        $teachingModuleStatus = $moduleStatusService->userStatusForModule('teaching', $user->selectedSchool);
-        $materialsModuleStatus = $moduleStatusService->userStatusForModule('materials', $user->selectedSchool);
-        $restaurantModuleStatus = $moduleStatusService->userStatusForModule('restaurant', $user->selectedSchool);
-        $studentsTimetablesModuleStatus = $moduleStatusService->userStatusForModule('students_timetables', $user->selectedSchool);
-        $abaModuleStatus = $moduleStatusService->userStatusForModule('aba', $user->selectedSchool);
+        $registerModuleStatus = $moduleStatusService->userStatusForModule('register', $user->selectedSchool, $user);
+        $teachingModuleStatus = $moduleStatusService->userStatusForModule('teaching', $user->selectedSchool, $user);
+        $materialsModuleStatus = $moduleStatusService->userStatusForModule('materials', $user->selectedSchool, $user);
+        $restaurantModuleStatus = $moduleStatusService->userStatusForModule('restaurant', $user->selectedSchool, $user);
+        $studentsTimetablesModuleStatus = $moduleStatusService->userStatusForModule('students_timetables', $user->selectedSchool, $user);
+        $abaModuleStatus = $moduleStatusService->userStatusForModule('aba', $user->selectedSchool, $user);
         // ANMELDESYSTEM
         if ($user->hasAnyRole(self::REGISTER_DASHBOARD_ROLES)) {
-            if ($registerLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('register', $user->selectedSchool)) {
+            if ($registerLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('register', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'Anmeldetool',
                     'icon' => 'mdi-calendar-cursor',
@@ -87,7 +121,7 @@ class AdminNavigationService
         // TEACHER
 
         if ($user->hasAnyRole(self::TEACHING_DASHBOARD_ROLES)) {
-            if ($teachingLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('teaching', $user->selectedSchool)) {
+            if ($teachingLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('teaching', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'Unterricht',
                     'icon' => 'mdi-school',
@@ -107,7 +141,7 @@ class AdminNavigationService
 
         // ABA
         if ($user->hasAnyRole(self::ABA_DASHBOARD_ROLES)) {
-            if ($abaLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('aba', $user->selectedSchool)) {
+            if ($abaLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('aba', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'ABA',
                     'icon' => 'mdi-certificate-outline',
@@ -120,7 +154,7 @@ class AdminNavigationService
 
         // MATERIALS
         if ($user->hasAnyRole(self::MATERIALS_DASHBOARD_ROLES)) {
-            if ($materialsLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('materials', $user->selectedSchool)) {
+            if ($materialsLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('materials', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'Materialien',
                     'icon' => 'mdi-text-box-search-outline',
@@ -137,7 +171,7 @@ class AdminNavigationService
 
         // RESTAURANT
         if ($user->hasAnyRole(self::RESTAURANT_DASHBOARD_ROLES)) {
-            if ($restaurantLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('restaurant', $user->selectedSchool)) {
+            if ($restaurantLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('restaurant', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'Restaurant',
                     'icon' => 'mdi-silverware-fork-knife',
@@ -150,14 +184,14 @@ class AdminNavigationService
 
         // STUDENTS TIMETABLES
         if ($user->hasAnyRole(self::STUDENTS_TIMETABLES_DASHBOARD_ROLES)) {
-            if ($studentsTimetablesLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('students_timetables', $user->selectedSchool)) {
+            if ($studentsTimetablesLicenceStatus !== 'missing' && $moduleStatusService->adminVisibleForModule('students_timetables', $user->selectedSchool, $user)) {
                 $menu[] = [
                     'title' => 'SEPP',
                     'icon' => 'mdi-calendar-clock',
                     'to' => '/admin/students-timetables',
                     'active_paths' => ['/admin/students-timetables'],
                     'is_active' => ($studentsTimetablesLicenceStatus === 'active'),
-                    'visible_in_v4' => $moduleStatusService->versionFourFeatures()['sepp'],
+                    'visible_in_v4' => $moduleStatusService->versionFourFeatureEnabled('sepp', $user),
                 ] + $this->dashboardStatusMeta($studentsTimetablesLicenceStatus, $studentsTimetablesModuleStatus, 'SEPP');
             }
         }

@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Licence;
+use App\Models\LicenceModule;
 use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\School;
@@ -37,22 +38,8 @@ class E2eSeeder extends Seeder
             'is_active' => true,
         ]);
 
-        $licence = Licence::query()->firstOrCreate(
-            ['name' => 'Lehrertool'],
-            [
-                'long_name' => 'Lehrertool',
-                'price_per_year' => 0,
-                'is_selectable' => true,
-            ],
-        );
-        $registerLicence = Licence::query()->firstOrCreate(
-            ['name' => 'Anmeldetool'],
-            [
-                'long_name' => 'Anmeldetool',
-                'price_per_year' => 0,
-                'is_selectable' => true,
-            ],
-        );
+        $licence = $this->e2eModuleLicence('Lehrertool');
+        $registerLicence = $this->e2eModuleLicence('Anmeldetool');
 
         $school->licences()->syncWithoutDetaching([
             $licence->id => ['valid_until' => now()->addYear()->toDateString()],
@@ -333,5 +320,23 @@ class E2eSeeder extends Seeder
             'status' => [],
             'source' => 'manual',
         ]);
+    }
+
+    private function e2eModuleLicence(string $toolKey): Licence
+    {
+        $binding = LicenceModule::query()->find($toolKey);
+        if ($binding) {
+            return $binding->licence;
+        }
+
+        $licence = Licence::query()->create([
+            'name' => $toolKey,
+            'long_name' => $toolKey,
+            'price_per_year' => 0,
+            'is_selectable' => true,
+        ]);
+        $licence->moduleBinding()->create(['module_key' => $toolKey]);
+
+        return $licence;
     }
 }

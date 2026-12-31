@@ -94,6 +94,14 @@
                 v-if="config.is_auth && config.user?.id"
                 :key="config.user.id"
                 :user-id="config.user.id" />
+            <AdminRecentPlaces
+                v-if="isAdminShellVisible && config.roles?.includes('super_admin')"
+                :key="recentPlacesScope"
+                :storage-scope="recentPlacesScope"
+                :menu="config.menu"
+                :show-teaching-preview="isTeachingPreviewEnabled"
+                :disabled="isMenuInteractionDisabled"
+                @navigate="navigateMenuRoute" />
             <admin-impersonation-alert
                 :is-impersonating="isImpersonating"
                 :current-impersonated-user-label="currentImpersonatedUserLabel"
@@ -165,6 +173,7 @@ import AdminImportCompletionListener from '@/pages/admin/components/AdminImportC
 import AdminImpersonationAlert from '@/pages/admin/components/AdminImpersonationAlert.vue'
 import AdminMenuTile from '@/pages/admin/components/AdminMenuTile.vue'
 import AdminNavigationDrawer from '@/pages/admin/components/AdminNavigationDrawer.vue'
+import AdminRecentPlaces from '@/pages/admin/components/AdminRecentPlaces.vue'
 import AdminTeachingPreview from '@/pages/admin/components/AdminTeachingPreview.vue'
 import AdminTileNavigation from '@/pages/admin/components/AdminTileNavigation.vue'
 import ItsNotification from '@/pages/components/ItsNotification.vue'
@@ -173,6 +182,7 @@ import ImpersonationMfaDialog from '@/pages/admin/components/ImpersonationMfaDia
 import { useAdminRouteNavigation } from '@/composables/useAdminRouteNavigation'
 import { adminTileSurfaceTitle, resolveAdminTileSurface } from '@/composables/adminTeachingPreview'
 import { resolveLightSchoolLogoSrc, resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
+import { clearAdminRecentTargets } from '@/helpers/adminRecentPlacesStorage'
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
 import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -189,6 +199,7 @@ export default {
         AdminImpersonationAlert,
         AdminMenuTile,
         AdminNavigationDrawer,
+        AdminRecentPlaces,
         AdminTeachingPreview,
         AdminTileNavigation,
         ItsNotification,
@@ -248,6 +259,11 @@ export default {
             if (this.$route.path === '/admin/login') return false
             const roles = this.config?.roles || []
             return roles.some((item) => this.admins.includes(item)) || this.isImpersonating || this.config.admin_tile_navigation_enabled === true
+        },
+        recentPlacesScope() {
+            const userId = this.config?.user?.id
+
+            return userId ? JSON.stringify([userId, this.config?.selected_school?.id, this.isImpersonating]) : null
         },
         useTileNavigation() {
             return this.isAdminShellVisible && this.config.admin_tile_navigation_enabled === true
@@ -478,6 +494,7 @@ export default {
         },
         async logout() {
             if (!(await this.adminStore.executeLogout())) return false
+            clearAdminRecentTargets()
             window.location.replace('/admin/login')
             return true
         },

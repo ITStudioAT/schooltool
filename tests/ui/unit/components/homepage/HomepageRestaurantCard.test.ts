@@ -14,7 +14,7 @@ describe('homepage restaurant entry', () => {
             initialState: {
                 HomepageStore: {
                     config: {
-                        schoolLicences: [{ name: 'Restaurant' }],
+                        schoolLicences: [{ tool_key: 'Restaurant' }],
                         tool_module_statuses: { restaurant: 'active' },
                     },
                 },

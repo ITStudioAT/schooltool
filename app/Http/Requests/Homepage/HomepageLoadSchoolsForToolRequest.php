@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests\Homepage;
 
+use App\Models\LicenceModule;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class HomepageLoadSchoolsForToolRequest extends FormRequest
 {
@@ -23,7 +25,7 @@ class HomepageLoadSchoolsForToolRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'tool' => 'required|string|exists:licences,name',
+            'tool' => ['required', 'string', Rule::in(LicenceModule::KEYS)],
         ];
     }
 }

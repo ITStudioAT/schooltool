@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\AccessScopeService;
 use App\Services\LicenceService;
 use App\Services\SchoolToolModuleStatusService;
 use Closure;
@@ -18,11 +19,11 @@ class AbaAccess
         }
 
         $user = Auth::user();
-        if (! $user || ! $user->hasRole('aba_teacher')) {
+        if (! $user || ! $user->hasAnyRole(AccessScopeService::ABA_MODULE_ROLES)) {
             return $this->deny($request, 'Sie haben keine Berechtigung für den ABA-Bereich.');
         }
 
-        if (! app(SchoolToolModuleStatusService::class)->adminVisibleForModule('aba', $user->selectedSchool)) {
+        if (! app(SchoolToolModuleStatusService::class)->adminVisibleForModule('aba', $user->selectedSchool, $user)) {
             return $this->deny($request, 'Dieses Modul ist derzeit nicht verfügbar.');
         }
 
@@ -30,7 +31,7 @@ class AbaAccess
             $user,
             $user->selectedSchool,
             'ABA',
-            ['aba_teacher']
+            AccessScopeService::ABA_MODULE_ROLES
         );
 
         if ($licenceStatus !== 'active') {

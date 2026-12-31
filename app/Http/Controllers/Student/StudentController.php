@@ -21,6 +21,7 @@ use App\Services\StudentService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules\Password;
@@ -34,7 +35,7 @@ class StudentController extends Controller
 
         $data = [
             'schools' => SchoolWithLicenceRecource::collection($schools),
-            'homepage_design_enabled' => $moduleStatuses->versionFourFeatures()['homepage'],
+            'homepage_design_enabled' => $moduleStatuses->versionFourFeatureEnabled('homepage', Auth::user()),
             'config' => [
                 'schooltool' => [
                     'version' => config('schooltool.version', 'x.x.x'),
@@ -74,12 +75,12 @@ class StudentController extends Controller
             app(Timebox::class)->call(function () use ($service, $parentAccess, $request, $email, $school_id, $schoolyear_id): void {
                 try {
                     [$user, $import] = $service->loginCandidate($email, (int) $school_id, (int) $schoolyear_id);
-                    if ($user) {
+                    if ($user && $this->teachingRolloutAllows($user)) {
                         app(AdminService::class)->sendEmailCode(
                             $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool',
                             $service->loginCodeContext($user, $import, (int) $schoolyear_id, $request->session()->getId()), portalMail: true,
                         );
-                    } elseif ($parentAccess->eligibleStudents($email, $school_id, $schoolyear_id)->isNotEmpty()) {
+                    } elseif (! $user && $this->teachingRolloutAllows(null) && $parentAccess->eligibleStudents($email, $school_id, $schoolyear_id)->isNotEmpty()) {
                         $parentAccess->startChallenge($email, $school_id, $schoolyear_id);
                     }
                 } catch (HttpExceptionInterface $exception) {
@@ -116,7 +117,7 @@ class StudentController extends Controller
         unset($data['login_code']);
 
         $schoolyearId = (int) $validated['schoolyear_id'];
-        if (app(Timebox::class)->call(fn (): bool => $parentAccess->verifyChallenge(
+        if ($this->teachingRolloutAllows(null) && app(Timebox::class)->call(fn (): bool => $parentAccess->verifyChallenge(
             $validated['login_code'], $email, (int) $school_id, $schoolyearId,
         ), 400_000)) {
             return response()->json([...$data, ...$this->parentStudentSelectionData($parentAccess)])->header('Cache-Control', 'no-store');
@@ -125,7 +126,7 @@ class StudentController extends Controller
             fn (User $candidate, ?Import116 $import): bool => app(AdminEmailCodes::class)->verify(
                 $candidate, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'],
                 $service->loginCodeContext($candidate, $import, $schoolyearId, $request->session()->getId()),
-            ), mailboxProof: true));
+            ) && $this->teachingRolloutAllows($candidate), mailboxProof: true));
 
         if (! $user) {
             // Code ist ungültig
@@ -160,7 +161,8 @@ class StudentController extends Controller
         $this->ensureSchoolyearIsActive($school_id, $validated['schoolyear_id']);
 
         $user = $this->verifyStudentLogin(fn (): ?User => $service->verifyLogin($email, (int) $school_id, (int) $validated['schoolyear_id'],
-            fn (User $candidate): bool => $service->isPasswordValid($candidate, $validated['password'])));
+            fn (User $candidate): bool => $service->isPasswordValid($candidate, $validated['password'])
+                && $this->teachingRolloutAllows($candidate)));
 
         if (! $user) {
             // Code ist ungültig
@@ -214,8 +216,8 @@ class StudentController extends Controller
         $user = $parentAccess->currentStudent();
         if ($user) {
             $parent = $parentAccess->isParentViewer();
-            $canUseBoard = ! $parent && $user->is_active && $user->school_id
-                && PeerTutoringSetting::availableFor($user->school_id);
+            $canUseBoard = ! $parent && $user->is_active
+                && PeerTutoringSetting::availableFor($user->selectedSchool, $user);
 
             return response()->json([
                 'user' => new UserResource($user),
@@ -247,6 +249,11 @@ class StudentController extends Controller
         $status = app(ModulePasswordChange::class)->changeWithEmailCode($request, $auth_user, $validated['new_password'], $validated['code'] ?? null);
 
         return response()->json(['status' => $status])->header('Cache-Control', 'no-store');
+    }
+
+    private function teachingRolloutAllows(?User $user): bool
+    {
+        return app(SchoolToolModuleStatusService::class)->rolloutDecision('teaching', $user) !== false;
     }
 
     /** @param \Closure(): ?User $check */

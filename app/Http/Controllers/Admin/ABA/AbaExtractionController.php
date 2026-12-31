@@ -18,7 +18,7 @@ class AbaExtractionController extends Controller
 {
     public function show(Aba $aba, AbaDocumentExtractionService $extractionService): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -35,7 +35,7 @@ class AbaExtractionController extends Controller
 
     public function store(AbaStartExtractionRequest $request, Aba $aba, AbaDocumentExtractionService $extractionService): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -54,7 +54,7 @@ class AbaExtractionController extends Controller
 
     public function showParsel(Aba $aba, AbaParselExtractionService $extractionService): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -71,7 +71,7 @@ class AbaExtractionController extends Controller
 
     public function storeParsel(Aba $aba, AbaParselExtractionService $extractionService): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -93,7 +93,7 @@ class AbaExtractionController extends Controller
         AbaParselExtractionService $parselExtractionService,
         AbaExtractionRunComparisonService $comparisonService,
     ): JsonResponse {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -115,7 +115,7 @@ class AbaExtractionController extends Controller
 
     public function titlePageAsset(Aba $aba, AbaAnalysisRun $run, int $assetIndex): StreamedResponse
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

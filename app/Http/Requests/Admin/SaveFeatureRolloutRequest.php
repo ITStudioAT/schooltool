@@ -26,7 +26,10 @@ class SaveFeatureRolloutRequest extends FormRequest
     {
         return [
             'mode' => ['required', 'string', Rule::in(FeatureRolloutService::MODES)],
+            'audience' => ['sometimes', 'required', 'string', Rule::in(FeatureRolloutService::AUDIENCES)],
             'revision' => ['required', 'integer', 'min:0'],
+            'role_names' => ['sometimes', 'array', 'list', 'max:50'],
+            'role_names.*' => ['required', 'string', 'max:100', 'distinct'],
             'pilot_user_ids' => ['required_if:mode,pilot', 'array', 'list', 'max:100'],
             'pilot_user_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
         ];

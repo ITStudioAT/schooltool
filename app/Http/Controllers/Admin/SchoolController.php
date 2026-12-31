@@ -343,7 +343,11 @@ class SchoolController extends Controller
 
         $school = School::findOrFail($schoolId);
 
-        $school_licence = $service->schoolAddLicence($school, $validated['data']);
+        $school_licence = $service->schoolAddLicence(
+            $school,
+            $validated['data'],
+            newSchoolLicenceOnly: (bool) ($validated['data']['only_unassigned'] ?? false),
+        );
         $licences = School::findOrFail($school_licence->school_id)->licences;
 
         return response()->json(LicenceResource::collection($licences), 200);

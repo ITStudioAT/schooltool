@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
 import LicenceManagement from '@/pages/admin/settings/LicenceManagement.vue'
+import LicenceAreaNavigation from '@/pages/admin/settings/components/LicenceAreaNavigation.vue'
 
 const VBtnStub = {
     props: ['to'],
@@ -31,7 +32,13 @@ function createTestRouter(initialUrl: string) {
         history: createMemoryHistory(),
         routes: [
             { path: '/admin/lizenzverwaltung', component: LicenceManagement },
-            { path: '/admin/userlizenzen', component: { template: '<h1>User-Lizenzen</h1>' } },
+            {
+                path: '/admin/userlizenzen',
+                component: {
+                    components: { LicenceAreaNavigation },
+                    template: '<h1>User-Lizenzen</h1><LicenceAreaNavigation />',
+                },
+            },
         ],
     })
 
@@ -60,25 +67,56 @@ function renderPage(router: ReturnType<typeof createRouter>, { mobile = false } 
                 LicenceSchools: { template: '<div>LicenceSchools Component</div>' },
                 Licences: { template: '<div>Licences Component</div>' },
                 Roles: { template: '<div>Roles Component</div>' },
+                SchoolLicencesOverview: { template: '<div>SchoolLicencesOverview Component</div>' },
             },
         },
     })
 }
 
 describe('Licence management page', () => {
-    it.each([false, true])('links to both licence areas directly on the licence page (mobile: %s)', async (mobile) => {
+    it.each([false, true])('links directly to User-Lizenzen and back to the separate Schullizenzen panel (mobile: %s)', async (mobile) => {
         const router = await createTestRouter('/admin/lizenzverwaltung?panel=licences')
         renderPage(router, { mobile })
 
         const menu = within(screen.getByRole('navigation', { name: 'Lizenzverwaltung' }))
-        expect(menu.getByRole('link', { name: 'Schullizenzen', current: 'page' })).toBeVisible()
-        const userLicences = menu.getByRole('link', { name: 'User-Lizenzen' })
+        if (mobile) await fireEvent.click(menu.getByRole('button', { name: 'Lizenzmodelle', expanded: false }))
+        const options = mobile ? within(menu.getByRole('group', { name: 'Lizenzbereiche' })) : menu
+        const userLicences = options.getByRole('link', { name: 'User-Lizenzen' })
         expect(userLicences).toBeVisible()
+        expect(options.getByRole('button', { name: 'Schullizenzen' }).nextElementSibling).toBe(userLicences)
 
         await fireEvent.click(userLicences)
 
         expect(await screen.findByRole('heading', { name: 'User-Lizenzen' })).toBeInTheDocument()
         expect(router.currentRoute.value.path).toBe('/admin/userlizenzen')
+
+        await fireEvent.click(screen.getByRole('link', { name: 'Schullizenzen' }))
+
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences'))
+    })
+
+    it.each([false, true])('opens the separate school licence overview without changing Lizenzmodelle (mobile: %s)', async (mobile) => {
+        const router = await createTestRouter('/admin/lizenzverwaltung')
+        renderPage(router, { mobile })
+        expect(await screen.findByText('Licences Component')).toBeVisible()
+
+        const navigation = within(screen.getByRole('navigation', { name: 'Lizenzverwaltung' }))
+        if (mobile) await fireEvent.click(navigation.getByRole('button', { name: 'Lizenzmodelle', expanded: false }))
+        await fireEvent.click(navigation.getByRole('button', { name: 'Schullizenzen', pressed: false }))
+
+        expect(await screen.findByText('SchoolLicencesOverview Component')).toBeVisible()
+        expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences')
+        expect(screen.queryByText('Licences Component')).not.toBeInTheDocument()
+        expect(screen.queryByText('LicenceSchools Component')).not.toBeInTheDocument()
+        if (mobile) {
+            await fireEvent.click(navigation.getByRole('button', { name: 'Schullizenzen', expanded: false }))
+        }
+        expect(navigation.getByRole('button', { name: 'Schullizenzen', pressed: true })).toBeVisible()
+
+        await fireEvent.click(navigation.getByRole('button', { name: 'Lizenzmodelle', pressed: false }))
+
+        expect(await screen.findByText('Licences Component')).toBeVisible()
+        expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung')
     })
 
     it('renders the panels and area links in one menu with licence models first and selected by default', async () => {
@@ -91,11 +129,10 @@ describe('Licence management page', () => {
         const items = navigation.querySelectorAll('button, a[href]')
         expect(Array.from(items, (item) => item.textContent?.trim())).toEqual([
             'Lizenzmodelle',
-            'Lizenzvergaben',
-            'Rollen',
-            'Abrechnung',
             'Schullizenzen',
             'User-Lizenzen',
+            'Rollen',
+            'Abrechnung',
         ])
         expect(within(navigation).getByRole('button', { name: 'Lizenzmodelle', pressed: true })).toBeVisible()
         expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung')
@@ -141,7 +178,7 @@ describe('Licence management page', () => {
 
     it.each([
         ['licences', 'Licences Component', '.settings-licences-wrap'],
-        ['assignments', 'LicenceSchools Component', '.settings-licences-wrap'],
+        ['school-licences', 'SchoolLicencesOverview Component', '.settings-licences-wrap'],
         ['roles', 'Roles Component', '.settings-roles-wrap'],
         ['billing', 'E-Rechnungen sind noch nicht angebunden.', '.licence-billing-card'],
     ])('opens the deep link for panel=%s', async (panel, expectedText, expectedSelector) => {
@@ -151,9 +188,7 @@ describe('Licence management page', () => {
         await waitFor(() => expect(screen.getByText(expectedText)).toBeInTheDocument())
         expect(container.querySelector(expectedSelector)).not.toBeNull()
         expect(router.currentRoute.value.fullPath).toBe(`/admin/lizenzverwaltung?panel=${panel}`)
-        if (panel !== 'assignments') {
-            expect(screen.queryByText('LicenceSchools Component')).not.toBeInTheDocument()
-        }
+        expect(screen.queryByText('LicenceSchools Component')).not.toBeInTheDocument()
     })
 
     it('keeps the billing panel free of fake actions', async () => {
@@ -167,11 +202,27 @@ describe('Licence management page', () => {
         expect(card?.querySelector('a')).toBeNull()
     })
 
+    it('keeps the detailed assignment settings reachable without a separate menu item', async () => {
+        const router = await createTestRouter('/admin/lizenzverwaltung?panel=assignment-details')
+        renderPage(router)
+
+        expect(await screen.findByText('LicenceSchools Component')).toBeVisible()
+        const navigation = within(screen.getByRole('navigation', { name: 'Lizenzverwaltung' }))
+        expect(navigation.getByRole('button', { name: 'Schullizenzen', pressed: true })).toBeVisible()
+        expect(navigation.queryByRole('button', { name: /Vergabe/ })).not.toBeInTheDocument()
+
+        await fireEvent.click(screen.getByRole('link', { name: 'Zurück zu Schullizenzen' }))
+        expect(await screen.findByText('SchoolLicencesOverview Component')).toBeVisible()
+    })
+
     it('updates the URL when switching tabs and follows back and forward navigation', async () => {
         const router = await createTestRouter('/admin/lizenzverwaltung?panel=assignments')
         renderPage(router)
 
-        await waitFor(() => expect(screen.getByText('LicenceSchools Component')).toBeInTheDocument())
+        await waitFor(() => {
+            expect(screen.getByText('SchoolLicencesOverview Component')).toBeInTheDocument()
+            expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences')
+        })
         const navigation = within(screen.getByRole('navigation', { name: 'Lizenzverwaltung' }))
 
         await fireEvent.click(navigation.getByRole('button', { name: 'Lizenzmodelle' }))
@@ -186,10 +237,10 @@ describe('Licence management page', () => {
             expect(screen.getByText('Roles Component')).toBeInTheDocument()
         })
 
-        await fireEvent.click(navigation.getByRole('button', { name: 'Lizenzvergaben' }))
+        await fireEvent.click(navigation.getByRole('button', { name: 'Schullizenzen' }))
         await waitFor(() => {
-            expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=assignments')
-            expect(screen.getByText('LicenceSchools Component')).toBeInTheDocument()
+            expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences')
+            expect(screen.getByText('SchoolLicencesOverview Component')).toBeInTheDocument()
         })
 
         await router.back()
@@ -235,7 +286,10 @@ describe('Licence management page', () => {
         await waitFor(() => expect(screen.getByText('Licences Component')).toBeInTheDocument())
 
         await router.push('/admin/lizenzverwaltung?panel=assignments')
-        await waitFor(() => expect(screen.getByText('LicenceSchools Component')).toBeInTheDocument())
+        await waitFor(() => {
+            expect(screen.getByText('SchoolLicencesOverview Component')).toBeInTheDocument()
+            expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences')
+        })
 
         await router.push('/admin/lizenzverwaltung?panel=invalid')
         await waitFor(() => {

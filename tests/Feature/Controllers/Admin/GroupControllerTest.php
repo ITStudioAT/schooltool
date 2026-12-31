@@ -69,8 +69,7 @@ beforeEach(function () {
     ]);
     $this->adminUser->assignRole('admin');
 
-    $materialsLicence = Licence::firstOrCreate(
-        ['name' => 'Materialientool'],
+    $materialsLicence = moduleLicenceForTests('Materialientool',
         ['long_name' => 'Materialientool']
     );
 

@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\User;
 use App\Models\UserLicence;
@@ -23,7 +22,7 @@ test('a super admin grants a user licence without a school licence and can revok
     $unlicensed->assignRole($teacher);
     $superAdmin = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
     $superAdmin->assignRole(Role::findOrCreate('super_admin', 'web'));
-    $module = Licence::create(['name' => 'Lehrertool', 'long_name' => 'Unterricht']);
+    $module = moduleLicenceForTests('Lehrertool', ['name' => 'Lehrertool', 'long_name' => 'Unterricht']);
 
     $this->actingAs($superAdmin);
     $index = route('admin.user-licences.index');
@@ -56,6 +55,11 @@ test('a super admin grants a user licence without a school licence and can revok
         'start_day_month' => '01.09.',
         'licence_type' => 'school',
     ])->assertConflict();
+    $this->putJson("/api/admin/licences/{$module->id}", [
+        'id' => $module->id,
+        'name' => 'Neuer Modulname',
+        'start_day_month' => '01.09.',
+    ])->assertOk()->assertJsonPath('name', 'Neuer Modulname');
 
     $this->assertDatabaseCount('user_licence_grants', 1);
     $this->assertDatabaseMissing('school_licences', ['school_id' => $school->id, 'licence_id' => $module->id]);
@@ -86,16 +90,73 @@ test('only super admins can search accounts and edit direct user licences', func
     $school = School::factory()->create();
     $admin = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
     $admin->assignRole(Role::findOrCreate('admin', 'web'));
-    $module = Licence::create(['name' => 'Lehrertool']);
+    $module = moduleLicenceForTests('Lehrertool');
     $model = UserLicence::create(['licence_id' => $module->id, 'name' => 'Unterricht persönlich', 'role_names' => ['admin']]);
     $listing = route('admin.user-licences.users', ['userLicence' => $model, 'school' => $school, 'search' => 'Beispiel']);
     $grant = route('admin.user-licences.grant', ['userLicence' => $model, 'school' => $school, 'user' => $admin]);
+    $grantSelected = route('admin.user-licences.grant-selected', ['userLicence' => $model, 'school' => $school]);
 
     $this->getJson($listing)->assertUnauthorized();
+    $this->postJson($grantSelected)->assertUnauthorized();
     $this->actingAs($admin);
     $this->getJson($listing)->assertForbidden();
+    $this->postJson($grantSelected)->assertForbidden();
     $this->putJson($grant, ['valid_from' => '2026-12-30', 'valid_until' => '2027-01-31'])->assertForbidden();
     $this->putJson(route('admin.user-licences.update', $model), ['name' => 'Anders', 'role_names' => ['admin']])->assertForbidden();
     $this->deleteJson($grant)->assertForbidden();
     $this->assertDatabaseCount('user_licence_grants', 0);
+});
+
+test('a super admin sees existing grants and eligible accounts and can grant a selection without overwriting existing dates', function () {
+    $school = School::factory()->create();
+    $superAdmin = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+    $superAdmin->assignRole(Role::findOrCreate('super_admin', 'web'));
+    $teacher = Role::findOrCreate('teacher', 'web');
+    $module = moduleLicenceForTests('Lehrertool');
+    $model = UserLicence::create(['licence_id' => $module->id, 'name' => 'Unterricht persönlich', 'role_names' => ['teacher']]);
+    $existing = User::factory()->create(['school_id' => $school->id, 'is_active' => true, 'last_name' => 'Zulu']);
+    $existing->assignRole($teacher);
+    $first = User::factory()->create(['school_id' => $school->id, 'is_active' => true, 'last_name' => 'Alpha']);
+    $first->assignRole($teacher);
+    $second = User::factory()->create(['school_id' => $school->id, 'is_active' => null, 'last_name' => 'Beta']);
+    $second->assignRole($teacher);
+    $inactive = User::factory()->create(['school_id' => $school->id, 'is_active' => false]);
+    $inactive->assignRole($teacher);
+    $foreign = User::factory()->create(['school_id' => School::factory(), 'is_active' => true]);
+    $foreign->assignRole($teacher);
+    $model->grants()->create([
+        'school_id' => $school->id, 'user_id' => $existing->id, 'valid_from' => '2025-01-01', 'valid_until' => '2025-12-31',
+    ]);
+
+    $this->actingAs($superAdmin);
+    $parameters = ['userLicence' => $model, 'school' => $school];
+    $this->getJson(route('admin.user-licences.users', [...$parameters, 'include_eligible' => 1]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data')
+        ->assertJsonPath('data.0.id', $existing->id)
+        ->assertJsonPath('data.0.grant.valid_until', '2025-12-31')
+        ->assertJsonPath('data.1.id', $first->id)
+        ->assertJsonPath('data.1.grant', null)
+        ->assertJsonPath('data.2.id', $second->id);
+
+    $url = route('admin.user-licences.grant-selected', $parameters);
+    $dates = ['valid_from' => '2027-01-01', 'valid_until' => '2027-12-31'];
+    $this->postJson($url, [...$dates, 'user_ids' => [$first->id, $first->id]])->assertUnprocessable();
+    $this->postJson($url, [...$dates, 'user_ids' => [$first->id, $inactive->id]])->assertUnprocessable();
+    $this->postJson($url, [...$dates, 'user_ids' => [$first->id, $foreign->id]])->assertUnprocessable();
+    $this->postJson($url, [...$dates, 'user_ids' => [$first->id, $superAdmin->id]])->assertUnprocessable();
+    $this->assertDatabaseCount('user_licence_grants', 1);
+
+    $selection = [...$dates, 'user_ids' => [$existing->id, $first->id, $second->id]];
+    $this->postJson($url, $selection)->assertOk()->assertJsonPath('granted', 2);
+    $this->postJson($url, $selection)->assertOk()->assertJsonPath('granted', 0);
+    $this->assertDatabaseCount('user_licence_grants', 3);
+    $this->assertDatabaseHas('user_licence_grants', [
+        'user_licence_id' => $model->id, 'school_id' => $school->id, 'user_id' => $existing->id, 'valid_until' => '2025-12-31',
+    ]);
+    foreach ([$first, $second] as $account) {
+        $this->assertDatabaseHas('user_licence_grants', [
+            'user_licence_id' => $model->id, 'school_id' => $school->id, 'user_id' => $account->id, ...$dates,
+        ]);
+    }
 });

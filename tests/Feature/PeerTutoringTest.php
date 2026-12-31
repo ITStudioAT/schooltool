@@ -3,6 +3,7 @@
 use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictStudentsTimetablesImpersonation;
 use App\Models\AdminUserChangeAudit;
+use App\Models\LicenceModule;
 use App\Models\PeerTutoringContact;
 use App\Models\PeerTutoringMessage;
 use App\Models\PeerTutoringOffer;
@@ -45,6 +46,7 @@ function peerTutoringSchool(string $code): School
         'version_four_features' => ['tutoring_dashboard' => true],
     ]);
     grantSchoolToolLicenceForTests($school, 'Lehrertool');
+    grantSchoolToolLicenceForTests($school, LicenceModule::PEER_TUTORING);
 
     return $school;
 }
@@ -156,6 +158,29 @@ it('limits the entry to the selected, supervised school and obeys the global fea
     $this->getJson('/api/nachhilfe/NORD')->assertNotFound();
     ($this->login)($this->guardian)->getJson('/api/admin/nachhilfe')->assertForbidden();
 });
+
+it('denies access to the tutoring board and administration without a valid tutoring licence', function (string $status) {
+    $licence = moduleLicenceForTests(LicenceModule::PEER_TUTORING);
+
+    match ($status) {
+        'unbound' => $licence->moduleBinding()->delete(),
+        'missing' => $this->school->licences()->detach($licence->id),
+        'expired' => $this->school->licences()->updateExistingPivot($licence->id, ['valid_until' => now()->subDay()->toDateString()]),
+    };
+
+    $this->getJson('/api/homepage/config?school=NORD')->assertOk()->assertJsonPath('peer_tutoring_enabled', false);
+    $this->getJson('/api/nachhilfe/NORD')->assertNotFound();
+
+    ($this->login)($this->provider)->getJson('/api/homepage/student/user')->assertOk()->assertJsonPath('peer_tutoring_school', null);
+    $this->postJson('/api/nachhilfe/NORD/offers', $this->data)->assertNotFound();
+    expect(PeerTutoringOffer::count())->toBe(0);
+
+    ($this->login)($this->guardian)->getJson('/api/admin/config')->assertOk()
+        ->assertJsonPath('capabilities.tutoring_dashboard', false)
+        ->assertJsonMissing(['title' => 'Nachhilfe-Tool']);
+    $this->get(route('admin.nachhilfe'))->assertForbidden();
+    $this->getJson('/api/admin/nachhilfe')->assertForbidden();
+})->with(['unbound', 'missing', 'expired']);
 
 it('keeps guest requests read-only and exposes only anonymous records when the guardian opts in', function () {
     $offer = PeerTutoringOffer::create([

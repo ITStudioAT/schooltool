@@ -2,7 +2,6 @@
 
 use App\Models\Aba;
 use App\Models\AbaAttachment;
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
@@ -21,8 +20,7 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'aba_teacher', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-    $this->abaLicence = Licence::firstOrCreate(
-        ['name' => 'ABA'],
+    $this->abaLicence = moduleLicenceForTests('ABA',
         ['long_name' => 'ABA', 'is_selectable' => true]
     );
 
@@ -84,17 +82,15 @@ it('does not return abas from other users', function () {
         ->assertJsonCount(0, 'data');
 });
 
-it('denies index to users without aba_teacher role', function () {
-    $admin = User::factory()->create([
+it('denies index to users without an ABA or admin role', function () {
+    $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'confirmed_at' => now(),
         'email_verified_at' => now(),
         'is_active' => true,
     ]);
-    $admin->assignRole('admin');
-
-    $this->actingAs($admin, 'sanctum')
+    $this->actingAs($user, 'sanctum')
         ->getJson('/api/admin/abas')
         ->assertForbidden();
 });

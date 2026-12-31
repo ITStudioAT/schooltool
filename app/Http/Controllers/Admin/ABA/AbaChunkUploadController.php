@@ -80,7 +80,7 @@ class AbaChunkUploadController extends Controller
 
     private function authorizeForAba(): User
     {
-        if (! $authUser = $this->userHasRole(['aba_teacher'])) {
+        if (! $authUser = $this->userHasRole('scope:aba_module_access')) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

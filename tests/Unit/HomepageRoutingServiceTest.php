@@ -4,7 +4,6 @@ use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Services\HomepageRoutingService;
-use App\Services\LicenceService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -154,12 +153,12 @@ describe('checkRoute with school and invalid licence', function () {
 
     it('returns error when school does not have the licence', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('error')
@@ -169,7 +168,7 @@ describe('checkRoute with school and invalid licence', function () {
 
     it('returns error when school licence has expired', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
@@ -180,7 +179,7 @@ describe('checkRoute with school and invalid licence', function () {
             'valid_until' => Carbon::yesterday(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('error')
@@ -190,7 +189,7 @@ describe('checkRoute with school and invalid licence', function () {
 
     it('returns error when school licence expired today', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
@@ -201,7 +200,7 @@ describe('checkRoute with school and invalid licence', function () {
             'valid_until' => Carbon::today()->subSecond(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('error')
@@ -212,7 +211,7 @@ describe('checkRoute with school and invalid licence', function () {
 describe('checkRoute with school and valid licence', function () {
     it('returns success with both school and licence parameters', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
@@ -223,16 +222,16 @@ describe('checkRoute with school and valid licence', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=premium-app');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 
     it('returns success when licence is valid in far future', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
@@ -243,16 +242,16 @@ describe('checkRoute with school and valid licence', function () {
             'valid_until' => Carbon::now()->addYears(10),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=premium-app');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 
     it('returns success when licence expires later today', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'premium-app',
             'long_name' => 'Premium Application',
         ]);
@@ -263,16 +262,16 @@ describe('checkRoute with school and valid licence', function () {
             'valid_until' => Carbon::now()->addDay(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'premium-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=premium-app');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 
     it('handles licence with hyphenated name', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'multi-part-licence-name',
             'long_name' => 'Multi Part Licence',
         ]);
@@ -283,16 +282,16 @@ describe('checkRoute with school and valid licence', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'multi-part-licence-name');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=multi-part-licence-name');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 
     it('handles licence with underscore in name', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'licence_with_underscore',
             'long_name' => 'Licence With Underscore',
         ]);
@@ -303,18 +302,18 @@ describe('checkRoute with school and valid licence', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'licence_with_underscore');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=licence_with_underscore');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 });
 
 describe('checkRoute with null valid_until', function () {
     it('handles school licence with null valid_until', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'unlimited-app',
             'long_name' => 'Unlimited Application',
         ]);
@@ -325,11 +324,11 @@ describe('checkRoute with null valid_until', function () {
             'valid_until' => null,
         ]);
 
-        $result = $this->service->checkRoute('TEST', 'unlimited-app');
+        $result = $this->service->checkRoute('TEST', 'Anmeldetool');
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=unlimited-app');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool');
     });
 });
 
@@ -338,7 +337,7 @@ describe('checkRoute integration tests', function () {
         $school1 = School::factory()->create(['short_name' => 'SCHOOL1']);
         $school2 = School::factory()->create(['short_name' => 'SCHOOL2']);
 
-        $licence = Licence::create([
+        $licence = moduleLicenceForTests('Anmeldetool', [
             'name' => 'shared-app',
             'long_name' => 'Shared Application',
         ]);
@@ -350,11 +349,11 @@ describe('checkRoute integration tests', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $result1 = $this->service->checkRoute('SCHOOL1', 'shared-app');
-        $result2 = $this->service->checkRoute('SCHOOL2', 'shared-app');
+        $result1 = $this->service->checkRoute('SCHOOL1', 'Anmeldetool');
+        $result2 = $this->service->checkRoute('SCHOOL2', 'Anmeldetool');
 
         expect($result1['status'])->toBe('ok')
-            ->and($result1['redirect'])->toBe('/homepage/?school=SCHOOL1&licence=shared-app')
+            ->and($result1['redirect'])->toBe('/homepage/?school=SCHOOL1&licence=Anmeldetool')
             ->and($result2['status'])->toBe('error')
             ->and($result2['msg'])->toBe('Die Schule hat für die App keine Lizenz.');
     });
@@ -362,8 +361,8 @@ describe('checkRoute integration tests', function () {
     it('handles school with multiple licences', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
 
-        $licence1 = Licence::create(['name' => 'app1', 'long_name' => 'App 1']);
-        $licence2 = Licence::create(['name' => 'app2', 'long_name' => 'App 2']);
+        $licence1 = moduleLicenceForTests('Anmeldetool', ['name' => 'app1', 'long_name' => 'App 1']);
+        $licence2 = moduleLicenceForTests('Lehrertool', ['name' => 'app2', 'long_name' => 'App 2']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -377,20 +376,20 @@ describe('checkRoute integration tests', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $result1 = $this->service->checkRoute('TEST', 'app1');
-        $result2 = $this->service->checkRoute('TEST', 'app2');
+        $result1 = $this->service->checkRoute('TEST', 'Anmeldetool');
+        $result2 = $this->service->checkRoute('TEST', 'Lehrertool');
 
         expect($result1['status'])->toBe('ok')
-            ->and($result1['redirect'])->toBe('/homepage/?school=TEST&licence=app1')
+            ->and($result1['redirect'])->toBe('/homepage/?school=TEST&licence=Anmeldetool')
             ->and($result2['status'])->toBe('ok')
-            ->and($result2['redirect'])->toBe('/homepage/?school=TEST&licence=app2');
+            ->and($result2['redirect'])->toBe('/homepage/?school=TEST&licence=Lehrertool');
     });
 
     it('handles school with expired and valid licences', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
 
-        $expiredLicence = Licence::create(['name' => 'expired-app', 'long_name' => 'Expired App']);
-        $validLicence = Licence::create(['name' => 'valid-app', 'long_name' => 'Valid App']);
+        $expiredLicence = moduleLicenceForTests('Anmeldetool', ['name' => 'expired-app', 'long_name' => 'Expired App']);
+        $validLicence = moduleLicenceForTests('Lehrertool', ['name' => 'valid-app', 'long_name' => 'Valid App']);
 
         SchoolLicence::create([
             'school_id' => $school->id,
@@ -404,73 +403,25 @@ describe('checkRoute integration tests', function () {
             'valid_until' => Carbon::tomorrow(),
         ]);
 
-        $expiredResult = $this->service->checkRoute('TEST', 'expired-app');
-        $validResult = $this->service->checkRoute('TEST', 'valid-app');
+        $expiredResult = $this->service->checkRoute('TEST', 'Anmeldetool');
+        $validResult = $this->service->checkRoute('TEST', 'Lehrertool');
 
         expect($expiredResult['status'])->toBe('error')
             ->and($expiredResult['msg'])->toBe('Die Lizenz für die App ist abgelaufen.')
             ->and($validResult['status'])->toBe('ok')
-            ->and($validResult['redirect'])->toBe('/homepage/?school=TEST&licence=valid-app');
+            ->and($validResult['redirect'])->toBe('/homepage/?school=TEST&licence=Lehrertool');
     });
 
-    it('uses LicenceService internally for licence validation', function () {
+    it('routes by numeric licence ID and rejects an unbound replacement', function () {
         $school = School::factory()->create(['short_name' => 'TEST']);
-        $licence = Licence::create([
-            'name' => 'test-app',
-            'long_name' => 'Test Application',
-        ]);
+        $licence = moduleLicenceForTests('Anmeldetool', ['name' => 'Renamed']);
+        $replacement = Licence::create(['name' => 'Anmeldetool']);
+        $school->licences()->attach([$licence->id, $replacement->id], ['valid_until' => null]);
 
-        SchoolLicence::create([
-            'school_id' => $school->id,
-            'licence_id' => $licence->id,
-            'valid_until' => Carbon::tomorrow(),
-        ]);
-
-        // Mock LicenceService to verify it's being used
-        $licenceService = Mockery::mock(LicenceService::class);
-        $licenceService->shouldReceive('checkLicence')
-            ->once()
-            ->with(Mockery::on(function ($arg) use ($school) {
-                return $arg->id === $school->id;
-            }), 'test-app')
-            ->andReturn(['status' => 'ok', 'redirect' => '&licence=test-app']);
-
-        app()->instance(LicenceService::class, $licenceService);
-
-        // Override service to use mocked LicenceService
-        $service = new class extends HomepageRoutingService
-        {
-            public function checkRoute($school_load, $licence_load)
-            {
-                $redirect = '/homepage';
-
-                if ($school_load) {
-                    $school = School::where('short_name', $school_load)->first();
-                    if (! $school) {
-                        return ['status' => 'error', 'msg' => 'Die Schule konnte nicht gefunden werden.'];
-                    }
-                    $redirect = '/homepage/?school='.$school_load;
-
-                    if ($licence_load) {
-                        $licenceService = app(LicenceService::class);
-                        $answer = $licenceService->checkLicence($school, $licence_load);
-
-                        if ($answer['status'] == 'error') {
-                            return $answer;
-                        }
-
-                        $redirect .= $answer['redirect'];
-                    }
-                }
-
-                return ['status' => 'ok', 'redirect' => $redirect];
-            }
-        };
-
-        $result = $service->checkRoute('TEST', 'test-app');
-
-        expect($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&licence=test-app');
+        expect($this->service->checkRoute('TEST', null, $licence->id))
+            ->toMatchArray(['status' => 'ok', 'tool_key' => 'Anmeldetool']);
+        expect($this->service->checkRoute('TEST', null, $replacement->id))
+            ->toMatchArray(['status' => 'error']);
     });
 });
 
@@ -516,7 +467,7 @@ describe('checkRoute edge cases', function () {
 
         expect($result)->toBeArray()
             ->and($result['status'])->toBe('ok')
-            ->and($result['redirect'])->toBe('/homepage/?school=TEST&SCHOOL');
+            ->and($result['redirect'])->toBe('/homepage/?school=TEST%26SCHOOL');
     });
 });
 

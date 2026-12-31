@@ -727,8 +727,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         });
     });
 
-    /* SANCTUM - aba_teacher */
-    Route::middleware(['auth:sanctum', 'api-allowed:scope:aba_teacher_access', 'tool-licensed:ABA,auth,scope:aba_teacher_access'])->group(function () {
+    /* SANCTUM - ABA module */
+    Route::middleware(['auth:sanctum', 'api-allowed:scope:aba_module_access', 'tool-licensed:ABA,auth,scope:aba_module_access'])->group(function () {
         Route::get('/admin/aba/settings', [AbaSettingsController::class, 'index']);
         Route::get('/admin/aba/schoolyears', [SchoolyearController::class, 'index']);
         Route::post('/admin/aba/schoolyears/set_active', [SchoolyearController::class, 'setActiveSchoolyear']);
@@ -1241,6 +1241,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
                 Route::post('/', 'store')->name('store');
                 Route::put('/{userLicence}', 'update')->name('update');
                 Route::get('/{userLicence}/schools/{school}/users', 'users')->name('users');
+                Route::post('/{userLicence}/schools/{school}/users', 'grantSelected')->name('grant-selected');
                 Route::put('/{userLicence}/schools/{school}/users/{user}', 'grant')->name('grant');
                 Route::delete('/{userLicence}/schools/{school}/users/{user}', 'revoke')->name('revoke');
             });

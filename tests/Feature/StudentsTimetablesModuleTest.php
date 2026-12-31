@@ -289,7 +289,7 @@ it('uses the timetable student school for private requests', function (): void {
     ])->assertOk()->assertJsonPath('status', 'enter_password');
 });
 
-it('uses only the timetable role when licensing an impersonated student', function () {
+it('uses only the timetable role when licensing an impersonated student', function (bool $scoped) {
     $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
     confirmImpersonationMfaForTests($admin);
     $schoolyear = Schoolyear::factory()->create([
@@ -337,10 +337,20 @@ it('uses only the timetable role when licensing an impersonated student', functi
     ]);
     $studentImport->forceFill(['user_id' => $studentUser->id])->save();
 
-    $this->actingAs($admin)
-        ->postJson('/api/admin/students-timetables/robot/students/impersonate', [
-            'student_code' => $studentImport->student_code,
-        ])
+    $this->actingAs($admin);
+    if ($scoped) {
+        $update = route('admin.featureRollouts.update', ['feature' => 'students_timetables']);
+        $this->putJson($update, [
+            'audience' => 'admin', 'mode' => 'all', 'revision' => 0, 'role_names' => ['super_admin'],
+        ])->assertOk();
+        $this->putJson($update, [
+            'audience' => 'public', 'mode' => 'off', 'revision' => 0,
+        ])->assertOk();
+    }
+
+    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [
+        'student_code' => $studentImport->student_code,
+    ])
         ->assertSuccessful();
 
     $this->app['auth']->forgetGuards();
@@ -351,7 +361,7 @@ it('uses only the timetable role when licensing an impersonated student', functi
 
     $this->getJson('/api/homepage/students-timetables/overview')
         ->assertSuccessful();
-});
+})->with(['legacy releases' => false, 'separate admin and public releases' => true]);
 
 it('limits timetable account takeover to super admins', function (string $roleName) {
     $staffUser = createStudentsTimetablesUserWithLicence(roleName: $roleName);
@@ -9360,7 +9370,7 @@ function createStudentsTimetablesUserWithLicence(bool $withLicence = true, strin
         'students_timetables_user_comming_soon' => false,
     ]);
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('StudentsTimetables', [
         'name' => 'StudentsTimetables',
         'long_name' => 'Tool zum Verwalten von Schülerstundenplänen',
         'price_per_year' => 200,

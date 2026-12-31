@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -84,6 +85,11 @@ class Licence extends Model
     public function schools(): BelongsToMany
     {
         return $this->belongsToMany(School::class, 'school_licences');
+    }
+
+    public function moduleBinding(): HasOne
+    {
+        return $this->hasOne(LicenceModule::class);
     }
 
     public function schoolAssignments(): HasMany

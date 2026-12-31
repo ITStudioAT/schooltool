@@ -1,7 +1,6 @@
 <?php
 
 use App\Jobs\MaterialsV2\ProcessMaterialV2Item;
-use App\Models\Licence;
 use App\Models\MaterialV2Attachment;
 use App\Models\MaterialV2Item;
 use App\Models\MaterialV2TagSuggestion;
@@ -40,7 +39,7 @@ beforeEach(function () {
     ]);
     $this->otherUser->assignRole('materials_admin');
 
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Materialientool', [
         'name' => 'Materialientool',
         'long_name' => 'Materialientool',
         'is_selectable' => true,

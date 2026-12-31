@@ -137,7 +137,7 @@
                         <div>
                             <h2 class="text-h6 font-weight-bold ma-0">Vergabe nach Schule</h2>
                             <p class="text-body-2 text-medium-emphasis mt-1 mb-0">
-                                Vergib eine Lizenz an ein Konto dieser Schule. Eine Schullizenz ist nicht nötig.
+                                Zeige bestehende Vergaben an oder wähle Konten für eine User-Lizenz aus. Eine Schullizenz ist nicht nötig.
                             </p>
                         </div>
                     </div>
@@ -150,7 +150,7 @@
                             variant="outlined"
                             density="comfortable"
                             hide-details="auto"
-                            :disabled="loadingIndex || modelOptions.length === 0" />
+                            :disabled="loadingIndex || grantDialogOpen || modelOptions.length === 0" />
                         <v-select
                             v-model="selectedSchoolId"
                             :items="schoolOptions"
@@ -158,7 +158,7 @@
                             variant="outlined"
                             density="comfortable"
                             hide-details="auto"
-                            :disabled="loadingIndex || schoolOptions.length === 0" />
+                            :disabled="loadingIndex || grantDialogOpen || schoolOptions.length === 0" />
                     </div>
                 </v-sheet>
 
@@ -233,9 +233,28 @@
                         </template>
                         <p v-else-if="users.length === 0" class="user-licence-empty">
                             <template v-if="appliedSearch">Keine Konten für diese Suche gefunden.</template>
-                            <template v-else>Noch keine Vergaben für diese Schule. Nutze die Suche, um ein Konto zu finden.</template>
+                            <template v-else>Für diese Schule und dieses Lizenzmodell gibt es keine Vergaben oder berechtigten Konten.</template>
                         </p>
                         <template v-else>
+                            <div class="user-licence-card-head mb-3">
+                                <div>
+                                    <h2 class="text-h6 font-weight-bold ma-0">{{ selectedSchool?.name }}</h2>
+                                    <p class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ selectedModel?.name }}</p>
+                                </div>
+                                <v-btn
+                                    v-if="hasSelectableUsers"
+                                    color="primary"
+                                    variant="flat"
+                                    rounded="lg"
+                                    min-height="44"
+                                    :disabled="!selectedUserIds.length || loadingUsers || isSavingGrant || isRevoking"
+                                    @click="openSelectedGrantDialog">
+                                    Auswahl vergeben ({{ selectedUserIds.length }})
+                                </v-btn>
+                            </div>
+                            <p v-if="hasSelectableUsers" class="text-body-2 text-medium-emphasis mb-3">
+                                Markiere die gewünschten Konten. Die Auswahl gilt für diese Seite.
+                            </p>
                             <ul class="user-licence-list" aria-label="Konten für Userlizenz">
                                 <li v-for="user in users" :key="user.id" class="user-licence-row">
                                     <div class="user-licence-row__main">
@@ -263,12 +282,21 @@
                                         </p>
                                     </div>
                                     <div class="user-licence-row__actions">
+                                        <label v-if="canSelectUser(user)" class="user-licence-select">
+                                            <input
+                                                v-model="selectedUserIds"
+                                                type="checkbox"
+                                                :value="user.id"
+                                                :aria-label="`${user.name} für die Lizenzvergabe auswählen`"
+                                                :disabled="loadingUsers || isSavingGrant || isRevoking" />
+                                            Auswählen
+                                        </label>
                                         <v-btn
                                             color="primary"
                                             :variant="user.grant ? 'outlined' : 'flat'"
                                             rounded="lg"
                                             min-height="44"
-                                            :disabled="!canGrantTo(user) || isSavingGrant || isRevoking"
+                                            :disabled="!canGrantTo(user) || loadingUsers || isSavingGrant || isRevoking"
                                             :aria-label="`${user.grant ? 'Lizenz ändern' : 'Lizenz vergeben'}: ${user.name}`"
                                             @click="openGrantDialog(user)">
                                             {{ user.grant ? 'Ändern' : 'Vergeben' }}
@@ -279,7 +307,7 @@
                                             variant="text"
                                             rounded="lg"
                                             min-height="44"
-                                            :disabled="isSavingGrant || isRevoking"
+                                            :disabled="loadingUsers || isSavingGrant || isRevoking"
                                             :aria-label="`Lizenz widerrufen: ${user.name}`"
                                             @click="openRevokeDialog(user)">
                                             Widerrufen
@@ -406,7 +434,7 @@
                         <div>
                             <div class="admin-card-eyebrow">{{ selectedModel?.name }} · {{ selectedSchool?.name }}</div>
                             <h2 id="user-licence-grant-dialog-title" class="text-h6 font-weight-bold ma-0">
-                                {{ grantTarget?.grant ? 'Userlizenz ändern' : 'Userlizenz vergeben' }}
+                                {{ grantSelection.length ? 'User-Lizenzen vergeben' : grantTarget?.grant ? 'Userlizenz ändern' : 'Userlizenz vergeben' }}
                             </h2>
                         </div>
                         <v-btn
@@ -420,8 +448,16 @@
 
                     <form @submit.prevent="saveGrant">
                         <v-card-text class="user-licence-dialog-body">
-                            <p class="text-body-1 mb-1 font-weight-bold">{{ grantTarget?.name }}</p>
-                            <p class="text-body-2 text-medium-emphasis mt-0 mb-4">{{ grantTarget?.email }}</p>
+                            <template v-if="grantSelection.length">
+                                <p class="text-body-2 mb-2">Der Zeitraum gilt für alle ausgewählten Konten:</p>
+                                <ul class="ps-5 mb-4" aria-label="Ausgewählte Konten">
+                                    <li v-for="user in grantSelection" :key="user.id">{{ user.name }} · {{ user.email }}</li>
+                                </ul>
+                            </template>
+                            <template v-else>
+                                <p class="text-body-1 mb-1 font-weight-bold">{{ grantTarget?.name }}</p>
+                                <p class="text-body-2 text-medium-emphasis mt-0 mb-4">{{ grantTarget?.email }}</p>
+                            </template>
 
                             <div class="user-licence-date-grid">
                                 <v-text-field
@@ -465,7 +501,7 @@
                                 min-height="44"
                                 :loading="isSavingGrant"
                                 :disabled="!canSubmitGrant">
-                                {{ grantTarget?.grant ? 'Änderungen speichern' : 'Lizenz vergeben' }}
+                                {{ grantSelection.length ? 'Lizenzen vergeben' : grantTarget?.grant ? 'Änderungen speichern' : 'Lizenz vergeben' }}
                             </v-btn>
                         </div>
                     </form>
@@ -535,7 +571,7 @@ import { storeToRefs } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
 import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vue'
-import { grant, index, revoke, store, update, users as usersRoute } from '@/actions/App/Http/Controllers/Admin/UserLicenceController'
+import { grant, grantSelected, index, revoke, store, update, users as usersRoute } from '@/actions/App/Http/Controllers/Admin/UserLicenceController'
 import LicenceAreaNavigation from './components/LicenceAreaNavigation.vue'
 
 const adminStore = useAdminStore()
@@ -572,6 +608,7 @@ const usersMeta = ref({ current_page: 1, last_page: 1 })
 const page = ref(1)
 const loadingUsers = ref(false)
 const usersError = ref('')
+const selectedUserIds = ref([])
 
 const modelDialogOpen = ref(false)
 const editingModel = ref(null)
@@ -581,6 +618,7 @@ const modelFormError = ref('')
 
 const grantDialogOpen = ref(false)
 const grantTarget = ref(null)
+const grantSelection = ref([])
 const grantForm = reactive({ valid_from: '', valid_until: '' })
 const isSavingGrant = ref(false)
 const grantError = ref('')
@@ -626,6 +664,7 @@ const roleOptions = computed(() => roles.value.map((roleName) => ({ title: roleN
 
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) || null)
 const selectedSchool = computed(() => schools.value.find((school) => school.id === selectedSchoolId.value) || null)
+const hasSelectableUsers = computed(() => users.value.some(canSelectUser))
 
 const canSubmitModel = computed(() =>
     !isSavingModel.value
@@ -635,7 +674,7 @@ const canSubmitModel = computed(() =>
     && (editingModel.value !== null || Boolean(modelForm.licence_id)))
 
 const canSubmitGrant = computed(() => {
-    if (isSavingGrant.value) return false
+    if (isSavingGrant.value || (!grantTarget.value && !grantSelection.value.length)) return false
     const validFrom = String(grantForm.valid_from || '').trim()
     const validUntil = String(grantForm.valid_until || '').trim()
 
@@ -707,6 +746,10 @@ function canGrantTo(user) {
     return Boolean(user.eligible)
 }
 
+function canSelectUser(user) {
+    return canGrantTo(user) && !user.grant
+}
+
 function cancelPendingUsersRequest() {
     usersSequence += 1
     if (usersAbortController) {
@@ -733,9 +776,8 @@ async function loadIndex() {
         const nextModelId = models.value.some((model) => model.id === selectedModelId.value)
             ? selectedModelId.value
             : (models.value[0]?.id ?? null)
-        const nextSchoolId = schools.value.some((school) => school.id === selectedSchoolId.value)
-            ? selectedSchoolId.value
-            : (schools.value[0]?.id ?? null)
+        const preferredSchoolId = selectedSchoolId.value ?? config.value?.selected_school?.id
+        const nextSchoolId = schools.value.find((school) => school.id === preferredSchoolId)?.id ?? schools.value[0]?.id ?? null
 
         selectedModelId.value = nextModelId
         selectedSchoolId.value = nextSchoolId
@@ -774,9 +816,10 @@ async function loadUsers(targetPage = page.value) {
 
     loadingUsers.value = true
     usersError.value = ''
+    selectedUserIds.value = []
 
     try {
-        const query = { page: targetPage }
+        const query = { page: targetPage, include_eligible: 1 }
         if (search) {
             query.search = search
         }
@@ -939,14 +982,29 @@ function openGrantDialog(user) {
     if (!canGrantTo(user)) return
 
     grantTarget.value = user
+    grantSelection.value = []
     grantForm.valid_from = toIsoDate(user.grant?.valid_from) || todayIsoDate()
     grantForm.valid_until = toIsoDate(user.grant?.valid_until)
     grantError.value = ''
     grantDialogOpen.value = true
 }
 
+function openSelectedGrantDialog() {
+    if (loadingUsers.value || isSavingGrant.value || isRevoking.value) return
+
+    const selection = users.value.filter((user) => canSelectUser(user) && selectedUserIds.value.includes(user.id))
+    if (!selection.length) return
+
+    grantTarget.value = null
+    grantSelection.value = selection
+    grantForm.valid_from = todayIsoDate()
+    grantForm.valid_until = ''
+    grantError.value = ''
+    grantDialogOpen.value = true
+}
+
 async function saveGrant() {
-    if (isSavingGrant.value || !grantTarget.value) return
+    if (isSavingGrant.value) return
     if (!canSubmitGrant.value) {
         grantError.value = 'Bitte gib ein gültiges Datum von und bis im richtigen Zeitraum an.'
         return
@@ -954,26 +1012,38 @@ async function saveGrant() {
 
     const modelId = selectedModelId.value
     const schoolId = selectedSchoolId.value
-    const userId = grantTarget.value.id
-    const wasGranted = Boolean(grantTarget.value.grant)
+    const target = grantTarget.value
+    const selection = grantSelection.value
+    const dates = {
+        valid_from: String(grantForm.valid_from).trim(),
+        valid_until: String(grantForm.valid_until).trim(),
+    }
+    const options = { headers: { Accept: 'application/json' } }
 
     isSavingGrant.value = true
     grantError.value = ''
     statusMessage.value = ''
 
     try {
-        await axios.put(
-            grant.url({ userLicence: modelId, school: schoolId, user: userId }),
-            {
-                valid_from: String(grantForm.valid_from).trim(),
-                valid_until: String(grantForm.valid_until).trim(),
-            },
-            { headers: { Accept: 'application/json' } },
-        )
+        if (selection.length) {
+            const { data } = await axios.post(
+                grantSelected.url({ userLicence: modelId, school: schoolId }),
+                { ...dates, user_ids: selection.map((user) => user.id) },
+                options,
+            )
+            const granted = data.granted
+            const alreadyAssigned = selection.length - granted
+            statusMessage.value = granted === 1 ? '1 User-Lizenz vergeben.' : `${granted} User-Lizenzen vergeben.`
+            if (alreadyAssigned > 0) {
+                statusMessage.value += ` Bereits vergebene Lizenzen (${alreadyAssigned}) blieben unverändert.`
+            }
+        } else {
+            await axios.put(grant.url({ userLicence: modelId, school: schoolId, user: target.id }), dates, options)
+            statusMessage.value = target.grant ? 'Lizenzvergabe aktualisiert.' : 'Userlizenz vergeben.'
+        }
 
         grantDialogOpen.value = false
-        statusMessage.value = wasGranted ? 'Lizenzvergabe aktualisiert.' : 'Userlizenz vergeben.'
-        await loadUsers(page.value)
+        await loadUsers(selection.length ? 1 : page.value)
     } catch (error) {
         grantError.value = errorMessageFrom(error, 'Die Userlizenz konnte nicht gespeichert werden. Bitte prüfe den Zeitraum.')
     } finally {
@@ -1149,6 +1219,21 @@ function errorMessageFrom(error, fallback) {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+}
+
+.user-licence-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding-inline: 8px;
+    cursor: pointer;
+}
+
+.user-licence-select input {
+    width: 18px;
+    height: 18px;
+    accent-color: rgb(var(--v-theme-primary));
 }
 
 .user-licence-empty {

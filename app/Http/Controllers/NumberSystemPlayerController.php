@@ -136,7 +136,7 @@ class NumberSystemPlayerController extends Controller
         abort_if(app(ParentStudentAccessService::class)->isParentViewer(), 403);
         $school = $student->selectedSchool;
         $modules = app(SchoolToolModuleStatusService::class);
-        abort_unless($modules->allowsUserAccess($modules->userStatusForModule('teaching', $school)), 403);
+        abort_unless($modules->allowsUserAccess($modules->userStatusForModule('teaching', $school, $student)), 403);
         abort_unless(app(LicenceService::class)->toolAccessStatusForUser($student, $school, 'Lehrertool', ['student']) === 'active', 403);
         abort_unless(Schema::hasTable('number_system_game_runs'), 503, 'Das Zahlensysteme-Spiel ist noch nicht aktiviert.');
 

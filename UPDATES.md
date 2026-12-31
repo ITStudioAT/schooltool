@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.60.7
+
+- Die Lizenzverwaltung ordnet Schul- und Userlizenzen festen Schooltool-Modulen zu. Die Schulübersicht zeigt die Lizenzen und ihre Gültigkeit an einem Ort.
+- Die Funktionsfreigaben unterscheiden je nach Funktion zwischen öffentlichen Zugängen und Verwaltungsbereichen. Für Verwaltungsbereiche lassen sich zusätzliche Rollen festlegen.
+- In der Administration lassen sich zuletzt besuchte Bereiche schnell wieder öffnen.
+
 ## 3.60.6
 
 - Die Lizenzverwaltung unterscheidet Schul- und Userlizenzen. Nutzerkonten können eine eigene Lizenz erhalten, auch wenn ihre Schule keine Lizenz hat. Neue Funktionen lassen sich gezielt für Pilotgruppen freigeben.

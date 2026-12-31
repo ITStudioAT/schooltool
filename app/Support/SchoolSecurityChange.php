@@ -66,7 +66,7 @@ final class SchoolSecurityChange
             $input = $request->validate([
                 'target_id' => ['prohibited'],
                 'context' => ['required', 'array:action,data'],
-                'context.data' => ['required', 'array:long_name,short_name,email,upload_file,color,is_selectable'],
+                'context.data' => ['required', 'array:long_name,short_name,email,upload_file,color,is_selectable,initial_licence'],
                 ...self::prefixed('context.data.', self::createSchoolRules()),
             ])['context'];
 
@@ -109,6 +109,9 @@ final class SchoolSecurityChange
             'upload_file' => ['nullable', 'string', 'max:255'],
             'color' => ['sometimes', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
             'is_selectable' => ['boolean'],
+            'initial_licence' => ['sometimes', 'required', 'array:licence_id,valid_until', 'required_array_keys:licence_id'],
+            'initial_licence.licence_id' => ['integer', 'exists:licences,id'],
+            'initial_licence.valid_until' => ['nullable', 'date_format:Y-m-d'],
         ];
     }
 
@@ -123,6 +126,10 @@ final class SchoolSecurityChange
                 'upload_file' => $input['upload_file'] ?? null,
                 ...isset($input['color']) ? ['color' => $input['color']] : [],
                 ...isset($input['is_selectable']) ? ['is_selectable' => (bool) $input['is_selectable']] : [],
+                ...isset($input['initial_licence']) ? ['initial_licence' => [
+                    'licence_id' => (int) $input['initial_licence']['licence_id'],
+                    'valid_until' => $input['initial_licence']['valid_until'] ?? null,
+                ]] : [],
             ],
             'admin' => self::bootstrapAdmin(),
         ];

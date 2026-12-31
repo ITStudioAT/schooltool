@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Aba;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -39,9 +40,9 @@ beforeEach(function () {
 
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'aba_teacher', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
 
-    $this->abaLicence = Licence::firstOrCreate(
-        ['name' => 'ABA'],
+    $this->abaLicence = moduleLicenceForTests('ABA',
         [
             'long_name' => 'ABA',
             'is_selectable' => true,
@@ -77,9 +78,9 @@ function attachActiveAbaLicence(School $school, Licence $licence): void
     ]);
 }
 
-it('hides and denies aba for users without aba_teacher role', function () {
+it('hides and denies aba for a teacher without an ABA or admin role', function () {
     attachActiveAbaLicence($this->school, $this->abaLicence);
-    $user = createAbaUser($this->school, $this->schoolyearA, 'admin');
+    $user = createAbaUser($this->school, $this->schoolyearA, 'teacher');
 
     $this->actingAs($user);
 
@@ -217,13 +218,33 @@ it('rejects switching to a schoolyear from a different school', function () {
 
 it('denies aba schoolyear endpoints without aba access', function () {
     attachActiveAbaLicence($this->school, $this->abaLicence);
-    $userWithoutRole = createAbaUser($this->school, $this->schoolyearA, 'admin');
+    $userWithoutRole = createAbaUser($this->school, $this->schoolyearA, 'teacher');
 
     $this->actingAs($userWithoutRole, 'sanctum');
     $this->getJson('/api/admin/aba/schoolyears')->assertForbidden();
     $this->postJson('/api/admin/aba/schoolyears/set_active', [
         'schoolyear_id' => $this->schoolyearB->id,
     ])->assertForbidden();
+});
+
+it('keeps ABA records and school years scoped for a school admin', function () {
+    attachActiveAbaLicence($this->school, $this->abaLicence);
+    $admin = createAbaUser($this->school, $this->schoolyearA, 'admin');
+    $otherUser = createAbaUser($this->school, $this->schoolyearA, 'aba_teacher');
+
+    $own = Aba::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyearA->id, 'user_id' => $admin->id]);
+    $other = Aba::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyearA->id, 'user_id' => $otherUser->id]);
+
+    $this->actingAs($admin);
+
+    $this->getJson('/api/admin/abas')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $own->id);
+    $this->getJson("/api/admin/abas/{$own->id}")->assertOk();
+    $this->getJson("/api/admin/abas/{$other->id}")->assertForbidden();
+    $this->deleteJson("/api/admin/abas/{$other->id}")->assertForbidden();
+    $this->assertModelExists($other);
+    $this->postJson('/api/admin/aba/schoolyears/set_active', ['schoolyear_id' => $this->otherSchoolyear->id])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('schoolyear_id');
 });
 
 it('defines schoolyear switch button and persistent dialog in aba page', function () {
@@ -279,7 +300,7 @@ it('keeps aba router reduced to overview and detail page', function () {
 
     expect($routerContent)
         ->toContain("{ path: '/admin/aba', component: Aba, meta: { capability: 'aba' } }")
-        ->toContain("{ path: '/admin/aba/details/:abaId', component: AbaDetails, meta: { capability: 'aba' } }")
+        ->toContain("{ path: '/admin/aba/details/:abaId', component: AbaDetails, meta: { capability: 'aba'")
         ->not->toContain('/admin/aba/results/:abaId')
         ->not->toContain('/admin/aba/ai-settings');
 });

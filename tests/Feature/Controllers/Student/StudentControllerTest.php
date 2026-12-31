@@ -55,7 +55,7 @@ beforeEach(function () {
         'teaching_visible_user' => true,
     ]);
 
-    $licence = Licence::create([
+    $licence = moduleLicenceForTests('Lehrertool', [
         'name' => 'Lehrertool',
         'long_name' => 'Lehrertool',
         'is_selectable' => true,

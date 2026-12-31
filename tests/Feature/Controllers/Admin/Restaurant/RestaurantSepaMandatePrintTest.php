@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\RestaurantSepaMandate;
 use App\Models\School;
 use App\Models\SchoolLicence;
@@ -24,7 +23,7 @@ beforeEach(function (): void {
     });
 
     $this->school = School::factory()->create();
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Restaurant', [
         'name' => 'Restaurant',
         'long_name' => 'Restaurant',
     ]);

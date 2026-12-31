@@ -61,7 +61,7 @@ class PeerTutoringAdminController extends Controller
             'has_guardian' => $hasGuardian,
             'student_login_ready' => (bool) $actor->selectedSchool->schoolTool?->active_schoolyear_id
                 && $actor->selectedSchool->is_selectable
-                && $modules->allowsUserAccess($modules->userStatusForModule('teaching', $actor->selectedSchool))
+                && $modules->allowsUserAccess($modules->userStatusForModule('teaching', $actor->selectedSchool, $actor))
                 && app(LicenceService::class)->isLicenceValid($actor->selectedSchool, 'Lehrertool'),
             'can_assign' => $canAssign,
             'offers' => $offers,

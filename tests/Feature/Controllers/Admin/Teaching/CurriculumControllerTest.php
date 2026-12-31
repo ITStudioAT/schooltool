@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\MaterialCard;
 use App\Models\MaterialCardAttachment;
 use App\Models\MaterialCardClassification;
@@ -40,8 +39,7 @@ beforeEach(function () {
         'long_name' => 'Curriculum Test School',
     ]);
 
-    $teachingLicence = Licence::firstOrCreate(
-        ['name' => 'Lehrertool'],
+    $teachingLicence = moduleLicenceForTests('Lehrertool',
         ['long_name' => 'Lehrertool', 'is_selectable' => true]
     );
 

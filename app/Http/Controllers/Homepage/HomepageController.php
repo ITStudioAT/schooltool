@@ -22,7 +22,6 @@ use App\Http\Resources\Homepage\LicenceResource;
 use App\Http\Resources\Homepage\SchoolResource;
 use App\Http\Resources\Homepage\UserResource;
 use App\Models\Import116;
-use App\Models\Licence;
 use App\Models\PeerTutoringSetting;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -64,23 +63,22 @@ class HomepageController extends Controller
 
         // SPA entry on hard refresh (e.g. /homepage/student) without route params.
         // Avoid redirect loops by directly returning the homepage shell.
-        if (empty($validated['school']) && empty($validated['licence'])) {
+        if (empty($validated['school'])) {
             return view('homepage');
         }
 
-        $answer = $service->checkRoute($validated['school'] ?? null, $validated['licence'] ?? null);
+        $answer = $service->checkRoute(
+            $validated['school'],
+            $validated['licence'] ?? null,
+            isset($validated['licence_id']) ? (int) $validated['licence_id'] : null,
+        );
 
         if ($answer['status'] == 'error') {
             return redirect('/homepage/error?msg='.$answer['msg']);
         }
 
-        $redirectUrl = $answer['redirect'];
-
-        $parts = parse_url($redirectUrl);
-        parse_str($parts['query'] ?? '', $query);
-
-        $licence = $query['licence'] ?? null;
-        $school = $query['school'] ?? null;
+        $licence = $answer['tool_key'] ?? null;
+        $school = rawurlencode($answer['school'] ?? '');
 
         switch ($licence) {
             case 'Anmeldetool':
@@ -128,7 +126,7 @@ class HomepageController extends Controller
 
         return response()->json([
             'schools' => SchoolResource::collection($schools),
-            'homepage_design_enabled' => $moduleStatuses->versionFourFeatures()['homepage'],
+            'homepage_design_enabled' => $moduleStatuses->versionFourFeatureEnabled('homepage', Auth::user()),
         ]);
     }
 
@@ -289,14 +287,15 @@ class HomepageController extends Controller
         RestaurantSepaMandateService $restaurantSepaMandateService
     ) {
         $school_short = $request->query('school');
-        $app = $request->query('app');
+        $tool = $request->query('app');
+        $requestedLicence = is_string($tool) ? $licenceService->findToolLicence($tool) : null;
         $moduleStatusService = app(SchoolToolModuleStatusService::class);
 
         // Prüfen, ob Schule existiert
         $isSchoolValid = ($school = School::where('short_name', $school_short)->first()) != null;
 
         // Prüfen, ob App-Lizenz existiert bzw. gültig ist
-        $isLicenceValid = $licenceService->isLicenceValid($school, $app);
+        $isLicenceValid = $licenceService->schoolStatusForLicence($school, $requestedLicence) === 'active';
 
         // Laden aller auswählbaren Schulen
         $schools = School::selectables()->get();
@@ -309,14 +308,14 @@ class HomepageController extends Controller
                 $school = $schools->first();
                 $isSchoolValid = true;
                 $schoolLicences = $licenceService->selectableActiveLicencesForSchool($school);
-                $isLicenceValid = $licenceService->isLicenceValid($school, $app);
+                $isLicenceValid = $licenceService->schoolStatusForLicence($school, $requestedLicence) === 'active';
             } else {
                 $schoolLicences = collect();
             }
         }
 
         if ($isLicenceValid) {
-            $licence = Licence::where('name', $app)->first();
+            $licence = $requestedLicence;
         } else {
             if (count($schoolLicences) == 1) {
                 $licence = $schoolLicences->first();
@@ -326,12 +325,15 @@ class HomepageController extends Controller
             }
         }
 
-        $registerModuleStatus = $moduleStatusService->userStatusForModule('register', $school);
-        $teachingModuleStatus = $moduleStatusService->userStatusForModule('teaching', $school);
-        $materialsModuleStatus = $moduleStatusService->userStatusForModule('materials', $school);
-        $restaurantModuleStatus = $moduleStatusService->userStatusForModule('restaurant', $school);
-        $studentsTimetablesModuleStatus = $moduleStatusService->userStatusForModule('students_timetables', $school);
-        $restaurantAuthUser = $this->restaurantAuthUser($school);
+        $user = $request->user();
+        $registerUser = Auth::guard('register')->user() ?? $user;
+        $registerModuleStatus = $moduleStatusService->userStatusForModule('register', $school, $registerUser, pilotLogin: true);
+        $teachingModuleStatus = $moduleStatusService->userStatusForModule('teaching', $school, $user, pilotLogin: true);
+        $materialsModuleStatus = $moduleStatusService->userStatusForModule('materials', $school, $user);
+        $restaurantModuleStatus = $moduleStatusService->userStatusForModule('restaurant', $school, $user, pilotLogin: true);
+        $studentsTimetablesModuleStatus = $moduleStatusService->userStatusForModule('students_timetables', $school, $user, pilotLogin: true);
+        $restaurantReleased = $moduleStatusService->rolloutDecision('restaurant', $user, $school) !== false;
+        $restaurantAuthUser = $restaurantReleased ? $this->restaurantAuthUser($school) : null;
 
         $data = [
             'schooltool_logo' => config('schooltool.logo'),
@@ -341,7 +343,7 @@ class HomepageController extends Controller
             'title' => 'SchoolTool',
             'isSchoolValid' => $isSchoolValid,
             'school' => $isSchoolValid ? new SchoolResource($school) : null,
-            'peer_tutoring_enabled' => $isSchoolValid && PeerTutoringSetting::availableFor($school->id),
+            'peer_tutoring_enabled' => PeerTutoringSetting::availableFor($school, $user),
             'isLicenceValid' => $isLicenceValid,
             'licence' => $isLicenceValid ? new LicenceResource($licence) : null,
             'selectableSchools' => SchoolResource::collection($schools),
@@ -352,11 +354,11 @@ class HomepageController extends Controller
             'restaurant_active' => $moduleStatusService->allowsUserAccess($restaurantModuleStatus),
             'students_timetables_active' => $moduleStatusService->allowsUserAccess($studentsTimetablesModuleStatus),
             'tool_module_visibility' => [
-                'register' => $moduleStatusService->userVisibleForModule('register', $school),
-                'teaching' => $moduleStatusService->userVisibleForModule('teaching', $school),
-                'materials' => $moduleStatusService->userVisibleForModule('materials', $school),
-                'restaurant' => $moduleStatusService->userVisibleForModule('restaurant', $school),
-                'students_timetables' => $moduleStatusService->userVisibleForModule('students_timetables', $school),
+                'register' => $moduleStatusService->userVisibleForModule('register', $school, $registerUser, pilotLogin: true),
+                'teaching' => $moduleStatusService->userVisibleForModule('teaching', $school, $user, pilotLogin: true),
+                'materials' => $moduleStatusService->userVisibleForModule('materials', $school, $user),
+                'restaurant' => $moduleStatusService->userVisibleForModule('restaurant', $school, $user, pilotLogin: true),
+                'students_timetables' => $moduleStatusService->userVisibleForModule('students_timetables', $school, $user, pilotLogin: true),
             ],
             'tool_module_statuses' => [
                 'register' => $registerModuleStatus,
@@ -375,7 +377,7 @@ class HomepageController extends Controller
             'health' => [
                 'queue_working' => $this->isQueueWorking(),
             ],
-            'restaurant' => [
+            'restaurant' => $restaurantReleased ? [
                 'user_information_intro_html' => trim((string) ($school->schoolTool->restaurant_user_information_intro_html ?? '')),
                 'new_users_must_confirm_email' => (bool) ($school->schoolTool->restaurant_new_users_must_confirm_email ?? false),
                 ...$restaurantService->homepageSummaryForSchool($school),
@@ -383,7 +385,7 @@ class HomepageController extends Controller
                 'sepa_flow' => $restaurantAuthUser
                     ? $restaurantSepaMandateService->bootstrapFlow($restaurantAuthUser, 'login')
                     : null,
-            ],
+            ] : [],
         ];
 
         return response()->json($data, 200);
@@ -408,6 +410,7 @@ class HomepageController extends Controller
     {
         $schoolShort = $request->query('school');
         $school = $schoolShort ? School::where('short_name', $schoolShort)->first() : null;
+        abort_if(app(SchoolToolModuleStatusService::class)->rolloutDecision('restaurant', $request->user(), $school) === false, 403);
 
         $plans = $restaurantService->visibleMenuPlansForSchool($school);
 
@@ -423,6 +426,8 @@ class HomepageController extends Controller
         if (! $plan) {
             abort(404, 'Menüplan nicht gefunden.');
         }
+
+        abort_if(app(SchoolToolModuleStatusService::class)->rolloutDecision('restaurant', Auth::user(), $plan->school) === false, 404);
 
         $pdf = $pdfService->publicPdf($plan);
 

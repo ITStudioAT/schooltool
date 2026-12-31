@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\Licence;
 use App\Models\RestaurantCategory;
 use App\Models\RestaurantFood;
 use App\Models\RestaurantIngredientIcon;
@@ -29,7 +28,7 @@ beforeEach(function () {
 
     $this->school = School::factory()->create();
     $this->otherSchool = School::factory()->create();
-    $licence = Licence::query()->create([
+    $licence = moduleLicenceForTests('Restaurant', [
         'name' => 'Restaurant',
         'long_name' => 'Restaurant',
     ]);

@@ -13,7 +13,6 @@
  * database constraints in the test environment.
  */
 
-use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -521,10 +520,7 @@ test('authenticated config resolves dashboard licences with a bulk query', funct
         'StudentsTimetables',
         'ABA',
     ])->each(function (string $licenceName): void {
-        $licence = Licence::firstOrCreate(
-            ['name' => $licenceName],
-            ['long_name' => $licenceName]
-        );
+        $licence = moduleLicenceForTests($licenceName);
 
         $this->school->licences()->syncWithoutDetaching([
             $licence->id => ['valid_until' => now()->addYear()->toDateString()],

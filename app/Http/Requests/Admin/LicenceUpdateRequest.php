@@ -35,9 +35,11 @@ class LicenceUpdateRequest extends FormRequest
      */
     public function rules(): array
     {
+        $licence = $this->route('licence');
+
         return [
-            'id' => ['required', 'integer', 'exists:licences,id'],
-            'name' => ['required', 'string', 'max:255', 'unique:licences,name,'.$this->id],
+            'id' => ['required', 'integer', Rule::in([$licence->getKey()])],
+            'name' => ['required', 'string', 'max:255', Rule::unique('licences', 'name')->ignore($licence)],
             'long_name' => ['nullable', 'string', 'max:255'],
             'is_selectable' => ['boolean'],
             'price_per_year' => ['nullable', 'integer', 'min:1'],

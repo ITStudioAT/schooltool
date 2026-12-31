@@ -34,14 +34,18 @@ class LicenceController extends Controller
         $search_string = $validated['search_string'] ?? null;
 
         $licences = Licence::query()
-            ->when($auth_user->hasRole('super_admin'), fn (Builder $query): Builder => $query->withExists($this->usageRelations($service)))
+            ->when($auth_user->hasRole('super_admin'), fn (Builder $query): Builder => $query
+                ->with('moduleBinding')
+                ->withCount('schools')
+                ->withExists($this->usageRelations($service)))
             ->when($search_string, function ($query, $search_string) {
                 $query->where(function ($q) use ($search_string) {
                     $q->where('long_name', 'like', "%{$search_string}%")
                         ->orWhere('name', 'like', "%{$search_string}%");
                 });
             })
-            ->orderBy('long_name')
+            ->orderBy('name')
+            ->orderBy('id')
             ->paginate(config('schooltool.pagination'));
 
         return response()->json([
@@ -72,7 +76,7 @@ class LicenceController extends Controller
             }
 
             return $licence;
-        })->loadExists($this->usageRelations($service));
+        })->load('moduleBinding')->loadExists($this->usageRelations($service));
 
         return response()->json(new LicenceResource($licence), 200);
     }
@@ -130,7 +134,7 @@ class LicenceController extends Controller
             }
 
             return $lockedLicence;
-        })->loadExists($this->usageRelations($service));
+        })->load('moduleBinding')->loadExists($this->usageRelations($service));
 
         return response()->json(new LicenceResource($licence), 200);
     }
@@ -146,7 +150,7 @@ class LicenceController extends Controller
             Licence::query()->lockForUpdate()->findOrFail($licence->id),
             $validated['licence_model'],
         ));
-        $licence->loadExists($this->usageRelations($service));
+        $licence->load('moduleBinding')->loadExists($this->usageRelations($service));
 
         return response()->json(new LicenceResource($licence), 200);
     }
@@ -166,6 +170,8 @@ class LicenceController extends Controller
 
         abort_if($service->directLicenceTablesAvailable() && UserLicence::query()->where('licence_id', $licence->id)->exists(),
             409, 'Das Modul wird von einem Userlizenzmodell verwendet.');
+
+        abort_if($licence->moduleBinding()->exists(), 409, 'Die Lizenz ist einem Modul zugeordnet.');
 
         $licence->delete();
 
@@ -201,7 +207,7 @@ class LicenceController extends Controller
     /** @return list<string> */
     private function usageRelations(LicenceService $service): array
     {
-        $relations = ['schoolAssignments', 'schoolUserLicences'];
+        $relations = ['schoolAssignments', 'schoolUserLicences', 'schools', 'moduleBinding'];
 
         if ($service->directLicenceTablesAvailable()) {
             $relations[] = 'directUserLicences';

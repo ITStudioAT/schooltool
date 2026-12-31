@@ -98,6 +98,90 @@ it('requires fresh confirmation to create a school and gives its bootstrap accou
         ->and(Hash::check($created->json('setup_password'), $bootstrap->getAuthPassword()))->toBeTrue();
 });
 
+it('creates a school with the exact licence and validity date that were confirmed', function () {
+    $licence = Licence::create(['name' => 'Planning', 'long_name' => 'School Planning']);
+    $otherLicence = Licence::create(['name' => 'Courses', 'long_name' => 'School Courses']);
+    $data = [
+        'long_name' => 'School North',
+        'short_name' => 'SN',
+        'email' => 'north@example.test',
+        'initial_licence' => ['licence_id' => $licence->id, 'valid_until' => '2028-07-31'],
+    ];
+    $url = '/api/admin/schools';
+    confirmSensitiveAdminAction($this, $this->actor, ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE, context: [
+        'action' => 'create-school', 'data' => $data,
+    ]);
+
+    $this->postJson($url, array_replace($data, ['initial_licence' => ['licence_id' => $otherLicence->id, 'valid_until' => '2028-07-31']]))
+        ->assertStatus(428);
+    $this->postJson($url, array_replace($data, ['initial_licence' => ['licence_id' => $licence->id, 'valid_until' => null]]))
+        ->assertStatus(428);
+    $this->assertDatabaseMissing('schools', ['email' => $data['email']]);
+
+    $created = $this->postJson($url, $data)->assertOk()->assertJsonStructure(['setup_password', 'setup_account_email']);
+    $this->assertDatabaseHas('school_licences', [
+        'school_id' => $created->json('id'),
+        'licence_id' => $licence->id,
+        'valid_until' => '2028-07-31',
+    ]);
+});
+
+it('does not leave a school behind if the initial licence can no longer be assigned', function () {
+    $licence = Licence::create(['name' => 'Planning', 'long_name' => 'School Planning']);
+    $data = [
+        'long_name' => 'School South',
+        'short_name' => 'SS',
+        'email' => 'south@example.test',
+        'initial_licence' => ['licence_id' => $licence->id],
+    ];
+    confirmSensitiveAdminAction($this, $this->actor, ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE, context: [
+        'action' => 'create-school', 'data' => $data,
+    ]);
+    $licence->update(['school_licence_enabled' => false]);
+
+    $this->postJson('/api/admin/schools', $data)->assertStatus(409);
+
+    $this->assertDatabaseMissing('schools', ['email' => $data['email']]);
+    $this->assertDatabaseMissing('school_licences', ['licence_id' => $licence->id]);
+});
+
+it('rejects an initial licence without an id in the school confirmation step', function () {
+    $data = [
+        'long_name' => 'School South',
+        'short_name' => 'SS',
+        'email' => 'south@example.test',
+        'initial_licence' => ['valid_until' => '2028-07-31'],
+    ];
+
+    $this->postJson('/api/admin/users/confirm-security', [
+        'purpose' => ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE,
+        'password' => 'password',
+        'context' => ['action' => 'create-school', 'data' => $data],
+    ])->assertUnprocessable()->assertJsonValidationErrors('context.data.initial_licence');
+});
+
+it('uses the same licence in different schools without overwriting an existing assignment in add-only mode', function () {
+    $licence = Licence::create(['name' => 'Planning', 'long_name' => 'School Planning']);
+    SchoolLicence::create(['school_id' => $this->home->id, 'licence_id' => $licence->id, 'valid_until' => null]);
+    $url = '/api/admin/schools/add_licence';
+    $data = [
+        'school_id' => $this->other->id,
+        'licence_id' => $licence->id,
+        'valid_until' => '2028-07-31',
+        'only_unassigned' => true,
+    ];
+
+    $this->postJson($url, ['data' => $data])->assertOk();
+    $this->postJson($url, ['data' => array_replace($data, ['valid_until' => null])])->assertStatus(409);
+
+    expect(SchoolLicence::query()->where('licence_id', $licence->id)->count())->toBe(2);
+    $this->assertDatabaseHas('school_licences', [
+        'school_id' => $this->other->id,
+        'licence_id' => $licence->id,
+        'valid_until' => '2028-07-31',
+    ]);
+});
+
 it('revokes only the named roles and invalidates browser, remember and API sessions atomically', function () {
     $target = User::factory()->create(['school_id' => $this->other->id])->assignRole('admin', 'register_admin', 'teacher');
     $target->createToken('test-token');

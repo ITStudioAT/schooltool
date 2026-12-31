@@ -52,40 +52,30 @@
                             block
                             variant="text"
                             class="licence-nav__button text-none"
-                            :active="selectedPanel === item.key"
+                            :to="item.to"
+                            :active="activeItem.key === item.key"
                             :prepend-icon="item.icon"
-                            :aria-pressed="selectedPanel === item.key"
-                            @click="selectMobilePanel(item.key)">
+                            :aria-pressed="item.to ? undefined : activeItem.key === item.key"
+                            @click="selectNavigationItem(item)">
                             {{ item.label }}
                         </v-btn>
                     </div>
                 </template>
 
                 <v-btn-group
+                    v-else
                     divided
                     variant="text"
-                    class="licence-nav__buttons"
-                    :class="{ 'licence-nav__buttons--mobile': showMobileNavigation }">
-                    <template v-if="!showMobileNavigation">
-                        <v-btn
-                            v-for="item in subNavigationItems"
-                            :key="item.key"
-                            :active="selectedPanel === item.key"
-                            :prepend-icon="item.icon"
-                            :aria-pressed="selectedPanel === item.key"
-                            class="licence-nav__button text-none"
-                            @click="selectedPanel = item.key">
-                            {{ item.label }}
-                        </v-btn>
-                    </template>
+                    class="licence-nav__buttons">
                     <v-btn
-                        v-for="item in licenceAreaItems"
-                        :key="item.to"
+                        v-for="item in subNavigationItems"
+                        :key="item.key"
                         :to="item.to"
+                        :active="activeItem.key === item.key"
                         :prepend-icon="item.icon"
-                        :active="false"
+                        :aria-pressed="item.to ? undefined : activeItem.key === item.key"
                         class="licence-nav__button text-none"
-                        @click="mobileNavigationOpen = false">
+                        @click="selectNavigationItem(item)">
                         {{ item.label }}
                     </v-btn>
                 </v-btn-group>
@@ -100,7 +90,19 @@
                         <LicenceSchools scope="legacy-personal" />
                     </div>
 
-                    <div v-else-if="selectedPanel === 'assignments'" class="settings-licences-wrap">
+                    <div v-else-if="selectedPanel === 'school-licences'" class="settings-licences-wrap">
+                        <SchoolLicencesOverview />
+                    </div>
+
+                    <div v-else-if="selectedPanel === 'assignment-details'" class="settings-licences-wrap">
+                        <v-btn
+                            :to="urlForPanel('school-licences')"
+                            variant="text"
+                            prepend-icon="mdi-arrow-left"
+                            min-height="44"
+                            class="text-none mb-3">
+                            Zurück zu Schullizenzen
+                        </v-btn>
                         <LicenceSchools scope="school" />
                     </div>
 
@@ -133,9 +135,12 @@ import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vu
 const LicenceSchools = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/LicenceSchools.vue'))
 const Licences = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Licences.vue'))
 const Roles = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Roles.vue'))
+const SchoolLicencesOverview = defineAsyncComponent(() => import('./components/SchoolLicencesOverview.vue'))
 
 const defaultPanelKey = 'licences'
-const panelQueryKeys = [defaultPanelKey, 'assignments', 'roles', 'billing']
+const schoolLicencesPanelKey = 'school-licences'
+const assignmentDetailsPanelKey = 'assignment-details'
+const panelQueryKeys = [defaultPanelKey, schoolLicencesPanelKey, assignmentDetailsPanelKey, 'roles', 'billing']
 const licenceManagementPath = '/admin/lizenzverwaltung'
 
 export default {
@@ -145,6 +150,7 @@ export default {
         LicenceSchools,
         Licences,
         Roles,
+        SchoolLicencesOverview,
     },
 
     props: {
@@ -171,7 +177,7 @@ export default {
     computed: {
         ...mapState(useAdminStore, ['config']),
         pageTitle() {
-            return this.legacyOnly ? 'User-Lizenzen: Altbestand' : 'Schullizenzen'
+            return this.legacyOnly ? 'User-Lizenzen: Altbestand' : 'Lizenzverwaltung'
         },
         headerChips() {
             const chips = []
@@ -186,15 +192,10 @@ export default {
         subNavigationItems() {
             return [
                 { key: defaultPanelKey, label: 'Lizenzmodelle', icon: 'mdi-card-account-details' },
-                { key: 'assignments', label: 'Lizenzvergaben', icon: 'mdi-card-account-details-outline' },
+                { key: schoolLicencesPanelKey, label: 'Schullizenzen', icon: 'mdi-domain' },
+                { key: 'user-licences', label: 'User-Lizenzen', icon: 'mdi-account-key-outline', to: '/admin/userlizenzen' },
                 { key: 'roles', label: 'Rollen', icon: 'mdi-badge-account-horizontal-outline' },
                 { key: 'billing', label: 'Abrechnung', icon: 'mdi-receipt-text-outline' },
-            ]
-        },
-        licenceAreaItems() {
-            return [
-                { label: 'Schullizenzen', icon: 'mdi-domain', to: licenceManagementPath },
-                { label: 'User-Lizenzen', icon: 'mdi-account-key-outline', to: '/admin/userlizenzen' },
             ]
         },
         showMobileNavigation() {
@@ -203,6 +204,8 @@ export default {
         selectedPanel: {
             get() {
                 const panel = this.$route.query?.panel
+                if (panel === 'assignments') return schoolLicencesPanelKey
+
                 return panelQueryKeys.includes(panel) ? panel : defaultPanelKey
             },
             set(value) {
@@ -213,7 +216,9 @@ export default {
             },
         },
         activeItem() {
-            return this.subNavigationItems.find((item) => item.key === this.selectedPanel)
+            const menuKey = this.selectedPanel === assignmentDetailsPanelKey ? schoolLicencesPanelKey : this.selectedPanel
+
+            return this.subNavigationItems.find((item) => item.key === menuKey)
                 || this.subNavigationItems.find((item) => item.key === defaultPanelKey)
         },
         activeSubSection() {
@@ -227,9 +232,9 @@ export default {
     },
 
     methods: {
-        selectMobilePanel(panel) {
-            this.closeMobileNavigation()
-            this.selectedPanel = panel
+        selectNavigationItem(item) {
+            if (this.showMobileNavigation) this.closeMobileNavigation()
+            if (!item.to) this.selectedPanel = item.key
         },
         handleNavigationEscape(event) {
             if (!this.mobileNavigationOpen) return
@@ -251,7 +256,9 @@ export default {
             if (this.legacyOnly) return
 
             const panel = this.$route.query?.panel
-            if (panel !== undefined && !panelQueryKeys.includes(panel)) {
+            if (panel === 'assignments') {
+                this.$router.replace(this.urlForPanel(schoolLicencesPanelKey))
+            } else if (panel !== undefined && !panelQueryKeys.includes(panel)) {
                 this.$router.replace(licenceManagementPath)
             }
         },
@@ -386,7 +393,7 @@ export default {
 }
 
 @media (max-width: 480px) {
-    .licence-nav__buttons:not(.licence-nav__buttons--mobile) {
+    .licence-nav__buttons {
         grid-template-columns: minmax(0, 1fr);
     }
 

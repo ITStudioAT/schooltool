@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Licence;
+use App\Models\LicenceModule;
 use App\Models\LicenceUserPlan;
 use App\Models\School;
 use App\Models\SchoolLicence;
@@ -18,6 +19,30 @@ use Illuminate\Support\Str;
 
 class LicenceService
 {
+    public function findToolLicence(?string $moduleKey): ?Licence
+    {
+        if (! in_array($moduleKey, LicenceModule::KEYS, true)) {
+            return null;
+        }
+
+        return $this->licencesByModule([$moduleKey])->get($moduleKey);
+    }
+
+    /**
+     * @param  list<string>  $moduleKeys
+     * @return Collection<string, Licence>
+     */
+    public function licencesByModule(array $moduleKeys = LicenceModule::KEYS): Collection
+    {
+        return LicenceModule::query()
+            ->whereKey(array_values(array_intersect($moduleKeys, LicenceModule::KEYS)))
+            ->with('licence')
+            ->get()
+            ->mapWithKeys(fn (LicenceModule $binding): array => [
+                $binding->module_key => $binding->licence->setRelation('moduleBinding', $binding),
+            ]);
+    }
+
     private ?bool $directLicenceTablesAvailable = null;
 
     public function selectableSchoolLicences($school)
@@ -25,21 +50,19 @@ class LicenceService
         return SchoolLicence::where('school_id', $school->id)->get();
     }
 
-    public function isLicenceValid($school, $app): bool
-    // $school: School-Objekt
-    // $app: String mit dem App-Namen
+    public function isLicenceValid(?School $school, ?string $moduleKey): bool
     {
-        return $this->licenceStatus($school, $app) === 'active';
+        return $this->licenceStatus($school, $moduleKey) === 'active';
     }
 
-    public function licenceStatus($school, $app): string
+    public function licenceStatus(?School $school, ?string $moduleKey): string
     {
-        if (! $school) {
-            return 'missing';
-        }
+        return $school ? $this->schoolStatusForLicence($school, $this->findToolLicence($moduleKey)) : 'missing';
+    }
 
-        $licence = Licence::where('name', $app)->first();
-        if (! $licence) {
+    public function schoolStatusForLicence(?School $school, ?Licence $licence): string
+    {
+        if (! $school || ! $licence) {
             return 'missing';
         }
 
@@ -72,7 +95,7 @@ class LicenceService
             return 'missing';
         }
 
-        $licence = Licence::where('name', $app)->first();
+        $licence = $this->findToolLicence($app);
         if (! $licence) {
             return 'missing';
         }
@@ -129,10 +152,7 @@ class LicenceService
             return $statuses;
         }
 
-        $licences = Licence::query()
-            ->whereIn('name', array_keys($appsWithCandidateRoles))
-            ->get()
-            ->keyBy('name');
+        $licences = $this->licencesByModule(array_keys($appsWithCandidateRoles));
 
         if ($licences->isEmpty()) {
             return $statuses;
@@ -323,7 +343,7 @@ class LicenceService
 
     public function selectableSchoolLicenceOverview(string $app): array
     {
-        $licence = Licence::where('name', $app)->first();
+        $licence = $this->findToolLicence($app);
         $schools = School::selectables()->get();
 
         if (! $licence) {
@@ -414,6 +434,7 @@ class LicenceService
 
         return Licence::query()
             ->where('is_selectable', true)
+            ->with('moduleBinding')
             ->get()
             ->filter(function (Licence $licence) use ($school, $schoolLicences) {
                 if ($licence->configuredLicenceType() === Licence::TYPE_USER) {
@@ -447,16 +468,39 @@ class LicenceService
             ->values();
     }
 
-    public function schoolAddLicence($school, $data): SchoolLicence
+    public function isAssignableSchoolLicence(Licence $licence): bool
     {
-        return DB::transaction(function () use ($school, $data): SchoolLicence {
+        return $licence->configuredLicenceType() !== Licence::TYPE_USER
+            && $licence->school_licence_enabled
+            && $this->normalizeLicenceModel($licence->licence_model)['school_licence_required'];
+    }
+
+    public function schoolAddLicence($school, $data, bool $newSchoolLicenceOnly = false): SchoolLicence
+    {
+        return DB::transaction(function () use ($school, $data, $newSchoolLicenceOnly): SchoolLicence {
             $licence = Licence::query()->lockForUpdate()->findOrFail((int) $data['licence_id']);
             abort_if($licence->configuredLicenceType() === Licence::TYPE_USER, 409, 'Eine User-Lizenz kann nicht an eine Schule vergeben werden.');
+            abort_if($newSchoolLicenceOnly && ! $this->isAssignableSchoolLicence($licence), 409, 'Diese Lizenz ist nicht mehr als Schullizenz verfügbar.');
+
+            if (isset($data['school_licence_id'])) {
+                $schoolLicence = $licence->schoolAssignments()
+                    ->where('school_id', $school['id'])
+                    ->lockForUpdate()
+                    ->find($data['school_licence_id']);
+
+                abort_if($newSchoolLicenceOnly || ! $schoolLicence, 409, 'Diese Lizenzzuweisung ist nicht mehr verfügbar. Lade die Übersicht neu.');
+
+                $schoolLicence->valid_until = $data['valid_until'] ?? null;
+                $schoolLicence->save();
+
+                return $schoolLicence;
+            }
 
             $templateModel = $this->normalizeLicenceModel($licence->licence_model);
             $schoolLicence = $licence->schoolAssignments()->where('school_id', $school['id'])->first();
 
             if ($schoolLicence) {
+                abort_if($newSchoolLicenceOnly, 409, 'Diese Lizenz ist der Schule bereits zugewiesen.');
                 $schoolLicence->valid_until = $data['valid_until'];
                 if ($schoolLicence->licence_model === null) {
                     $schoolLicence->licence_model = $templateModel;
@@ -469,7 +513,7 @@ class LicenceService
             return SchoolLicence::create([
                 'school_id' => $school['id'],
                 'licence_id' => $licence->id,
-                'valid_until' => $data['valid_until'],
+                'valid_until' => $data['valid_until'] ?? null,
                 'licence_model' => $templateModel,
             ]);
         });
@@ -512,12 +556,14 @@ class LicenceService
         abort_if($this->directLicenceTablesAvailable() && UserLicence::query()->whereIn('licence_id', $ids)->exists(),
             409, 'Mindestens ein Modul wird von einem Userlizenzmodell verwendet.');
 
+        abort_if(LicenceModule::query()->whereIn('licence_id', $ids)->exists(),
+            409, 'Mindestens eine Lizenz ist einem Modul zugeordnet.');
+
         Licence::whereIn('id', $ids)->delete();
     }
 
-    public function checkLicence($school, $licence_load)
+    public function checkLicence(School $school, ?Licence $licence): array
     {
-        $licence = Licence::where('name', $licence_load)->first();
         if (! $licence) {
             return ['status' => 'error', 'msg' => 'Die Lizenz konnte nicht gefunden werden.'];
         }
@@ -527,11 +573,11 @@ class LicenceService
             return ['status' => 'error', 'msg' => 'Die Schule hat für die App keine Lizenz.'];
         }
 
-        if ($this->licenceStatus($school, $licence_load) !== 'active') {
+        if ($this->schoolStatusForLicence($school, $licence) !== 'active') {
             return ['status' => 'error', 'msg' => 'Die Lizenz für die App ist abgelaufen.'];
         }
 
-        return ['status' => 'ok', 'redirect' => '&licence='.$licence_load];
+        return ['status' => 'ok'];
     }
 
     public function saveLicenceModel(Licence $licence, array $licenceModel): Licence

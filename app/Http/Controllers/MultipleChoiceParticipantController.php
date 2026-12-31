@@ -186,7 +186,7 @@ class MultipleChoiceParticipantController extends Controller
     {
         $school = $student->selectedSchool;
         $modules = app(SchoolToolModuleStatusService::class);
-        abort_unless($modules->allowsUserAccess($modules->userStatusForModule('teaching', $school)), 403, 'Das Unterrichtstool ist derzeit nicht freigegeben.');
+        abort_unless($modules->allowsUserAccess($modules->userStatusForModule('teaching', $school, Auth::guard('web')->user())), 403, 'Das Unterrichtstool ist derzeit nicht freigegeben.');
         abort_unless(app(LicenceService::class)->toolAccessStatusForUser($student, $school, 'Lehrertool', ['student']) === 'active', 403, 'Der Unterrichtszugang ist derzeit nicht freigegeben.');
     }
 
