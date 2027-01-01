@@ -3,6 +3,7 @@
 use App\Jobs\CreateTeachingAssessment;
 use App\Jobs\RunOvhStorageTest;
 use App\Services\OvhStorageTest;
+use App\Services\WebUntisStoffDispatch;
 use Illuminate\Contracts\Queue\Queue as QueueContract;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -81,6 +82,33 @@ it('reports a running Horizon supervisor', function (): void {
         ->expectsOutputToContain('Horizon laeuft.')
         ->assertExitCode(0);
 });
+
+it('requires the WebUntis worker only when its production supervisor is configured', function (bool $configured, bool $running): void {
+    app()->instance('env', 'production');
+    config(['horizon.environments.production.supervisor-webuntis-stoff' => $configured ? ['maxProcesses' => 1] : null]);
+
+    $masters = Mockery::mock(MasterSupervisorRepository::class);
+    $masters->shouldReceive('all')->once()->andReturn([(object) ['status' => 'running']]);
+    app()->instance(MasterSupervisorRepository::class, $masters);
+
+    $queues = ['critical', 'notifications', 'default', 'imports', 'materials', 'maintenance', CreateTeachingAssessment::QUEUE];
+    if ($running) {
+        $queues[] = WebUntisStoffDispatch::QUEUE;
+    }
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->once()->andReturn([(object) [
+        'status' => 'running',
+        'options' => ['queue' => implode(',', $queues)],
+    ]]);
+    app()->instance(SupervisorRepository::class, $supervisors);
+
+    $command = $this->artisan('queue:health-check');
+    if ($configured && ! $running) {
+        $command->expectsOutputToContain('Fehlende Queues: '.WebUntisStoffDispatch::QUEUE)->assertExitCode(3);
+    } else {
+        $command->assertSuccessful();
+    }
+})->with([[false, false], [true, false], [true, true]]);
 
 it('expects the dedicated OVH queue when the online test is configured', function (bool $hasOvhWorker, int $exitCode): void {
     $storageTest = Mockery::mock(OvhStorageTest::class);

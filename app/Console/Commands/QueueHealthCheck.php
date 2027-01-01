@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Jobs\RunOvhStorageTest;
 use App\Services\OvhStorageTest;
+use App\Services\WebUntisStoffDispatch;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -134,8 +135,12 @@ class QueueHealthCheck extends Command
             ->flatMap(fn (array $supervisor): array => $supervisor['queue'] ?? [])
             ->filter(fn (mixed $queue): bool => is_string($queue) && $queue !== '')
             ->unique()
-            ->reject(fn (string $queue): bool => $queue === RunOvhStorageTest::ONLINE_QUEUE
-                && ! app(OvhStorageTest::class)->onlineConfigured())
+            ->reject(fn (string $queue): bool => match ($queue) {
+                RunOvhStorageTest::ONLINE_QUEUE => ! app(OvhStorageTest::class)->onlineConfigured(),
+                WebUntisStoffDispatch::QUEUE => ! app()->isProduction()
+                    || ! config('horizon.environments.production.supervisor-webuntis-stoff.maxProcesses'),
+                default => false,
+            })
             ->values()
             ->all();
     }
