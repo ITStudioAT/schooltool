@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.9
+
+- Sicherheitsupdates für die Bibliotheken zur Verarbeitung von Excel-Dateien und zur Passkey-Anmeldung.
+
 ## 3.60.8
 
 - In der Unterrichtstabelle speichert „Speichern + Webuntis“ den Stoff in Schooltool und überträgt ihn anschließend ins WebUntis-Klassenbuch. Bei Bedarf öffnet sich die Anmeldung im Stoffdialog. Solange die Sitzung gültig ist, wird sie für weitere Übertragungen wiederverwendet.
