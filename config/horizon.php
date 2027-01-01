@@ -271,6 +271,17 @@ return [
             'timeout' => 1770,
             'nice' => 15,
         ],
+        'supervisor-webuntis-stoff' => [
+            'connection' => 'redis',
+            'queue' => ['webuntis-stoff'],
+            'balance' => 'simple',
+            'maxProcesses' => 1,
+            'maxTime' => 3600,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 175,
+            'nice' => 10,
+        ],
     ],
 
     'environments' => [
@@ -300,6 +311,7 @@ return [
                 'balanceCooldown' => 5,
             ],
             ...(is_file(storage_path(OvhStorageTest::ONLINE_VAULT)) ? ['supervisor-ovh-storage-tests' => ['maxProcesses' => 1]] : []),
+            ...(is_file(storage_path('app/private/webuntis-browser-runtime/ready')) ? ['supervisor-webuntis-stoff' => ['maxProcesses' => 1]] : []),
         ],
 
         'local' => [

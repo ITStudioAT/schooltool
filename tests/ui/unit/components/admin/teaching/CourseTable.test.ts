@@ -32,6 +32,7 @@ import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStuden
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { clearWorkDropboxStates, confirmCreatedWorkExercise, loadWorkExercise, workDropboxBinding, workDropboxStates } from '@/helpers/workDropbox'
 import { hasFixedSignScale, hasUnlistedGradeValue, teachingSignScaleItems } from '@/helpers/teachingSignScale'
 
@@ -3558,6 +3559,61 @@ describe('CourseTable hourly cancellation dialog', () => {
         return { wrapper, dates, courses, date }
     }
 
+    it.each([[17, [5]], [24, [5, 6]], [428, [6]]])('offers WebUntis in the normal browser for course %s', async (courseId, hours) => {
+        vi.stubGlobal('location', new URL(`http://localhost:8000/admin/teaching?panel=table&course=${courseId}`))
+        let confirmTransfer = () => {}
+        const post = vi.mocked(axios.post).mockImplementationOnce(() => new Promise(resolve => {
+            confirmTransfer = () => resolve({ data: { ok: true } })
+        }))
+        const { wrapper, courses, dates, date } = mountCancellationTable()
+        const table = wrapper.vm as { openContentDialog: (lesson: unknown) => void }
+        const lesson = { ...date, hours, content: '<p>Entwurf</p>' }
+        const saved = { ...lesson, content: '<p>Synthetischer Stoff</p>' }
+        courses.selected_course = {
+            id: courseId, school_id: 1, title: 'Beispielkurs', details_loaded: true, course_dates: [lesson],
+        } as never
+        vi.mocked(dates.update).mockResolvedValue(saved)
+        vi.mocked(courses.index).mockImplementation(async () => {
+            courses.selected_course = { ...courses.selected_course, details_loaded: false }
+            return true
+        })
+        const notice = useNotificationStore()
+
+        try {
+            table.openContentDialog(lesson)
+            await flushPromises()
+            const dialog = wrapper.get('[data-testid="course-table-content-dialog"]')
+            const actions = dialog.findAll('v-card-actions v-btn')
+            expect(actions.map(action => action.text())).toEqual(['Abbrechen', 'Speichern', 'Speichern + Webuntis'])
+            expect(actions[2].attributes('disabled')).toBe('false')
+            await actions[2].trigger('click')
+            await flushPromises()
+
+            expect(dates.update).toHaveBeenCalledExactlyOnceWith({
+                id: lesson.id, date: lesson.date, content: lesson.content,
+            })
+            expect(post).toHaveBeenCalledExactlyOnceWith(
+                `/admin/teaching/course-dates/${lesson.id}/webuntis-stoff`, { savedContent: saved.content },
+            )
+            expect(courses.index).not.toHaveBeenCalled()
+            expect(courses.selected_course?.details_loaded).toBe(true)
+            expect(courses.selected_course?.course_dates[0].content).toBe(saved.content)
+            expect(dialog.get('[role="status"]').text()).toContain('WebUntis wird aktualisiert.')
+            expect(notice.notify).not.toHaveBeenCalled()
+
+            confirmTransfer()
+            await flushPromises()
+
+            expect(wrapper.find('[data-testid="course-table-content-dialog"]').exists()).toBe(false)
+            expect(notice.notify).toHaveBeenCalledExactlyOnceWith({
+                type: 'success', message: 'Stoff in Schooltool und WebUntis gespeichert.',
+            })
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('shows configured lesson start and end times in the date header and refreshes when times load', async () => {
         const { wrapper, courses } = mountCancellationTable([5])
         const date = (courses.selected_course as any).course_dates[0]
@@ -6109,6 +6165,76 @@ describe('CourseTable', () => {
         expect(ctx.courseStore.index).toHaveBeenCalledTimes(1)
         expect(ctx.closeContentDialog).toHaveBeenCalledTimes(1)
         expect(ctx.contentSaving).toBe(false)
+    })
+
+    it('sends confirmed Schooltool content and retries only WebUntis after an external failure', async () => {
+        const methods = (CourseTable as any).methods
+        const courseDate = { id: 7, date: '2026-05-16', hours: [2], content: null }
+        const draft = '<p>Teil 1 &amp; 2<br>Neue Zeile</p><p><strong>Zweiter Absatz</strong></p>'
+        const saved = { ...courseDate, content: draft }
+        const transfer = vi.mocked(axios.post)
+            .mockResolvedValueOnce({ data: { ok: false, message: 'Bitte anmelden.' } })
+            .mockResolvedValueOnce({ data: { ok: true } })
+        const ctx = {
+            contentDialog: { content: draft, courseDate, open: true, webUntisError: '' },
+            contentSaving: false,
+            showWebUntisContentAction: true,
+            isFreeCourseDate: methods.isFreeCourseDate,
+            selected_course: { id: 123, school_id: 456, title: 'Beispielkurs', course_dates: [saved] },
+            courseDateStore: { update: vi.fn().mockResolvedValue(saved) },
+            courseStore: { index: vi.fn() },
+            applyUpdatedCourseDate: vi.fn(),
+            notificationStore: { notify: vi.fn() },
+            closeContentDialog: vi.fn(),
+        }
+
+        try {
+            expect(await methods.saveContentDialog.call(ctx, true, true)).toBe(false)
+            expect(ctx.contentDialog.webUntisError).toContain('In Schooltool gespeichert. Bitte anmelden.')
+            expect(ctx.closeContentDialog).not.toHaveBeenCalled()
+            expect(transfer).toHaveBeenCalledExactlyOnceWith(
+                '/admin/teaching/course-dates/7/webuntis-stoff', { savedContent: draft },
+            )
+
+            expect(await methods.saveContentDialog.call(ctx, true, true)).toBe(true)
+            expect(ctx.courseDateStore.update).toHaveBeenCalledTimes(1)
+            expect(ctx.applyUpdatedCourseDate).toHaveBeenCalledExactlyOnceWith(saved, true)
+            expect(transfer).toHaveBeenCalledTimes(2)
+            expect(ctx.closeContentDialog).toHaveBeenCalledTimes(1)
+        } finally {
+            transfer.mockReset()
+        }
+    })
+
+    it('does not send anything to WebUntis when Schooltool refuses the save or confirms a different date', async () => {
+        const methods = (CourseTable as any).methods
+        const draft = '<p>Neuer Stoff</p>'
+        const courseDate = { id: 7, date: '2026-05-16', content: '<p>Anderer Stoff</p>' }
+        const transfer = vi.mocked(axios.post)
+        const ctx = {
+            contentDialog: { content: draft, courseDate, open: true, webUntisError: '' },
+            contentSaving: false,
+            showWebUntisContentAction: true,
+            selected_course: { id: 123, school_id: 456, course_dates: [courseDate] },
+            courseDateStore: {
+                update: vi.fn().mockResolvedValueOnce(false)
+                    .mockResolvedValueOnce({ ...courseDate, date: '2026-05-17', content: draft }),
+            },
+            courseStore: { index: vi.fn().mockResolvedValue(true) },
+            closeContentDialog: vi.fn(),
+        }
+
+        try {
+            expect(await methods.saveContentDialog.call(ctx, true, true)).toBe(false)
+            expect(ctx.courseStore.index).not.toHaveBeenCalled()
+            expect(await methods.saveContentDialog.call(ctx, true, true)).toBe(false)
+
+            expect(transfer).not.toHaveBeenCalled()
+            expect(ctx.closeContentDialog).not.toHaveBeenCalled()
+            expect(ctx.contentDialog.webUntisError).toContain('konnte nicht bestätigt werden')
+        } finally {
+            transfer.mockReset()
+        }
     })
 
     it('changes the work date from the dialog header', () => {

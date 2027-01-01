@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/** @property string $content */
 class TeachingCourseDate extends Model
 {
     use HasFactory;
@@ -32,6 +33,7 @@ class TeachingCourseDate extends Model
         'attendance_checked' => 'boolean',
     ];
 
+    /** @return BelongsTo<TeachingCourse, $this> */
     public function teachingCourse(): BelongsTo
     {
         return $this->belongsTo(TeachingCourse::class);

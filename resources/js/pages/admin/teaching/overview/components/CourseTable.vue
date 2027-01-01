@@ -1149,8 +1149,22 @@
                         </v-card-text>
                     </v-card>
                     <ItsRichTextEditor v-model="contentDialog.content" :disabled="contentSaving" />
+                    <WebUntisOnlineStatus
+                        v-if="showWebUntisContentAction && !webUntisLocal"
+                        :key="contentDialog.courseDate.id"
+                        :course-date-id="Number(contentDialog.courseDate.id)"
+                        :started="contentDialog.webUntisTransfer" />
+                    <v-alert v-if="contentDialog.webUntisError" type="warning" variant="tonal" role="alert">
+                        {{ contentDialog.webUntisError }}
+                    </v-alert>
+                    <p v-else-if="contentSavingToWebUntis" class="text-body-2 text-medium-emphasis" role="status">
+                        WebUntis wird aktualisiert. Falls sich ein Anmeldefenster öffnet, bitte dort anmelden.
+                    </p>
+                    <p v-else-if="webUntisContentHint" class="text-body-2 text-medium-emphasis">
+                        {{ webUntisContentHint }}
+                    </p>
                 </v-card-text>
-                <v-card-actions>
+                <v-card-actions class="flex-wrap ga-2">
                     <v-spacer />
                     <v-btn
                         color="warning"
@@ -1165,9 +1179,19 @@
                         variant="flat"
                         prepend-icon="mdi-content-save"
                         :disabled="contentSaving"
-                        :loading="contentSaving"
+                        :loading="contentSaving && !contentSavingToWebUntis"
                         @click="saveContentDialog()">
                         Speichern
+                    </v-btn>
+                    <v-btn
+                        v-if="showWebUntisContentAction"
+                        color="primary"
+                        variant="flat"
+                        min-height="44"
+                        :disabled="contentSaving || Boolean(webUntisContentHint)"
+                        :loading="contentSavingToWebUntis"
+                        @click="saveContentDialog(true, true)">
+                        Speichern + Webuntis
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -3013,6 +3037,8 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
+import { webuntisStoff } from '@/routes/admin/teaching'
+import WebUntisOnlineStatus from './WebUntisOnlineStatus.vue'
 import { activeCourseDateHours, courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
@@ -3020,6 +3046,7 @@ import { index as categoryEvaluationsIndex } from '@/actions/App/Http/Controller
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import WorkEvaluationImport from './WorkEvaluationImport.vue'
 import WorkImportActions from './WorkImportActions.vue'
 import WorkExerciseExport from './WorkExerciseExport.vue'
@@ -3161,7 +3188,7 @@ export default {
         })
     },
 
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseDateCellAction, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
+    components: { ItsRichTextEditor, WebUntisOnlineStatus, CourseStudentNotes, CourseGamesRow, CourseDateCellAction, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
     emits: ['update:activeSemester', 'change-view', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -3255,6 +3282,7 @@ export default {
                 open: false,
             },
             contentSaving: false,
+            contentSavingToWebUntis: false,
             deleteEntryDialog: {
                 entry: null,
                 open: false,
@@ -3386,6 +3414,7 @@ export default {
         this.curriculumStore = useCurriculumStore()
         this.entryStore = useCourseStudentEntryStore()
         this.courseWorkStore = useCourseWorkStore()
+        this.notificationStore = useNotificationStore()
     },
 
     async mounted() {
@@ -3710,6 +3739,23 @@ export default {
         },
         contentDialogCurriculumContent() {
             return this.curriculumContentForCourseDate(this.contentDialog.courseDate)
+        },
+        showWebUntisContentAction() {
+            return Boolean(this.contentDialog.courseDate?.id)
+                && (this.webUntisLocal || window.location.protocol === 'https:')
+        },
+        webUntisLocal() {
+            return ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+        },
+        webUntisContentHint() {
+            if (!this.showWebUntisContentAction) return ''
+
+            const courseDate = this.contentDialog.courseDate
+            if (this.isFreeCourseDate(courseDate) || !activeCourseDateHours(courseDate).length) {
+                return 'WebUntis ist für reguläre Unterrichtsstunden verfügbar.'
+            }
+
+            return ''
         },
         contentDialogCourseDateIndex() {
             if (!this.contentDialog.courseDate) return -1
@@ -5748,7 +5794,8 @@ export default {
             if (!targetCourseDate) return
 
             const currentContent = String(this.contentDialog.content ?? '')
-            const savedContent = String(this.contentDialog.courseDate?.content ?? '')
+            const savedContent = this.contentDialog.webUntisSaved?.draft
+                ?? String(this.contentDialog.courseDate?.content ?? '')
 
             if (currentContent !== savedContent) {
                 const wasSaved = await this.saveContentDialog(false)
@@ -5757,25 +5804,69 @@ export default {
 
             this.openContentDialog(targetCourseDate)
         },
-        async saveContentDialog(closeAfterSave = true) {
+        async saveContentDialog(closeAfterSave = true, saveToWebUntis = false) {
             const courseDate = this.contentDialog.courseDate
+            const course = this.selected_course
             if (this.contentSaving || !courseDate?.id || !this.courseDateStore || !this.courseStore) return false
+            if (saveToWebUntis && (!course?.id || !this.showWebUntisContentAction || this.webUntisContentHint)) return false
 
+            const draft = this.contentDialog.content ?? ''
             this.contentSaving = true
+            this.contentSavingToWebUntis = saveToWebUntis
+            this.contentDialog.webUntisError = ''
             let wasSaved = false
 
             try {
-                const response = await this.courseDateStore.update({
-                    id: courseDate.id,
-                    date: courseDate.date,
-                    content: this.contentDialog.content ?? '',
+                const previousSave = saveToWebUntis && this.contentDialog.webUntisSaved?.draft === draft
+                    ? this.contentDialog.webUntisSaved.courseDate
+                    : null
+                const saved = previousSave ?? await this.courseDateStore.update({
+                    id: courseDate.id, date: courseDate.date, content: draft,
                 })
-                if (!response) return false
+                if (!saved) return false
+
+                if (saveToWebUntis) {
+                    if (String(saved.id) !== String(courseDate.id) || saved.date !== courseDate.date
+                        || !Object.hasOwn(saved, 'content') || this.selected_course?.id !== course.id
+                        || this.selected_course?.school_id !== course.school_id) {
+                        this.contentDialog.webUntisError = 'Der gespeicherte Termin konnte nicht bestätigt werden. Bitte den Stoff in Schooltool prüfen.'
+                        return false
+                    }
+                    if (!previousSave) {
+                        this.applyUpdatedCourseDate(saved, true)
+                        this.contentDialog.webUntisSaved = { draft, courseDate: saved }
+                    }
+
+                    if (this.isFreeCourseDate(saved) || !activeCourseDateHours(saved).length) {
+                        this.contentDialog.webUntisError = 'In Schooltool gespeichert. Der Termin ist in Schooltool entfallen.'
+                        return false
+                    }
+
+                    try {
+                        const { data: result } = await axios.post(webuntisStoff.url(saved.id), {
+                            savedContent: saved.content,
+                        })
+                        if (result?.id && result?.state) {
+                            this.contentDialog.webUntisTransfer = result
+                            return true
+                        }
+                        if (result?.ok !== true) {
+                            this.contentDialog.webUntisError = `In Schooltool gespeichert. ${result?.message || 'WebUntis konnte nicht bestätigt werden.'}`
+                            return false
+                        }
+                    } catch (error) {
+                        this.contentDialog.webUntisError = `In Schooltool gespeichert. ${error.response?.data?.message || 'WebUntis konnte nicht bestätigt werden.'}`
+                        return false
+                    }
+                    this.notificationStore.notify({ type: 'success', message: 'Stoff in Schooltool und WebUntis gespeichert.' })
+                } else {
+                    await this.courseStore.index()
+                }
 
                 wasSaved = true
-                await this.courseStore.index()
             } finally {
                 this.contentSaving = false
+                this.contentSavingToWebUntis = false
             }
 
             if (wasSaved && closeAfterSave) this.closeContentDialog()

@@ -185,6 +185,7 @@ class TeachingCourse extends Model
             ->all();
     }
 
+    /** @return BelongsTo<School, $this> */
     public function school(): BelongsTo
     {
         return $this->belongsTo(School::class);

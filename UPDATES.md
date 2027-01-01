@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.8
+
+- In der Unterrichtstabelle speichert „Speichern + Webuntis“ den Stoff in Schooltool und überträgt ihn anschließend ins WebUntis-Klassenbuch. Bei Bedarf öffnet sich die Anmeldung im Stoffdialog. Solange die Sitzung gültig ist, wird sie für weitere Übertragungen wiederverwendet.
+
 ## 3.60.7
 
 - Die Lizenzverwaltung ordnet Schul- und Userlizenzen festen Schooltool-Modulen zu. Die Schulübersicht zeigt die Lizenzen und ihre Gültigkeit an einem Ort.

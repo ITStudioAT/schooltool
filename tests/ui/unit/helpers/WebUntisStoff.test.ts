@@ -1,0 +1,263 @@
+// @vitest-environment node
+
+import assert from 'node:assert/strict';
+import { constants, generateKeyPairSync, publicEncrypt } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'vitest';
+
+const require = createRequire(import.meta.url);
+const {
+    connectToWebUntis, findLessonTargets, loadPlaywright, loginAction, rememberOnlineSession, restoreOnlineSession,
+    transferTopic, validateTransfer, weekStartFromLabel, weeksToPress,
+} = require('../../../../scripts/local-webuntis-stoff.cjs');
+
+test('calculates the arrow direction across the end of the year and rejects invalid weeks and dates', () => {
+    assert.equal(weekStartFromLabel('28. 12. - 03. 01. 2027'), '2026-12-28');
+    assert.equal(weeksToPress('2027-01-04', '2027-01-10'), 0);
+    assert.equal(weeksToPress('2027-01-04', '2027-01-11'), 1);
+    assert.equal(weeksToPress('2027-01-04', '2027-01-03'), -1);
+    assert.throws(() => weeksToPress('2027-01-04', '2027-02-29'));
+    assert.throws(() => weeksToPress('2027-01-05', '2027-01-11'));
+});
+
+
+const samplePayload = {
+    title: 'FACH - 1X - 2', classes: ['1-X'], date: '2027-01-12',
+    periods: [{ hour: 2, start: '08:40', end: '09:30' }],
+    text: 'Synthetischer Stoff\nZweite Zeile',
+};
+const sampleSchool = 'https://sample.webuntis.com/WebUntis/?school=example';
+const mockTarget = {
+    ...validateTransfer(samplePayload, sampleSchool),
+    origin: 'https://untis-fixture.invalid',
+    loginUrl: 'https://untis-fixture.invalid/WebUntis/?school=example',
+};
+const sampleClass = { current: { type: 'CLASS', displayName: '1X' } };
+const sampleEntry = {
+    ids: [42], type: 'NORMAL_TEACHING_PERIOD', status: 'REGULAR', statusDetail: 'CONFIRMED',
+    duration: { start: '2027-01-12T07:40:00Z', end: '2027-01-12T08:30:00Z' },
+    position1: [{ current: { type: 'SUBJECT', displayName: 'FACH' } }],
+    position2: [sampleClass],
+};
+const entriesFor = (...entries) => ({ days: [{ date: mockTarget.date, gridEntries: entries }] });
+
+test('matches any course by its classes, subject, date and hours and rejects unsafe alternatives', () => {
+    const differentClass = {
+        ...sampleEntry, ids: [37], position2: [{ current: { type: 'CLASS', displayName: '1XY' } }],
+    };
+    assert.deepEqual(findLessonTargets(entriesFor(differentClass, sampleEntry), mockTarget), [
+        { ids: [42], start: '08:40', end: '09:30' },
+    ]);
+    for (const unsafe of [
+        [],
+        [differentClass],
+        [sampleEntry, { ...sampleEntry, ids: [43] }],
+        [{ ...sampleEntry, ids: [42, 43] }],
+        [{ ...sampleEntry, status: 'CANCELLED' }],
+        [{ ...sampleEntry, duration: { ...sampleEntry.duration, end: '2027-01-12T09:30:00Z' } }],
+        [{ ...sampleEntry, position2: [...sampleEntry.position2, ...differentClass.position2] }],
+    ]) {
+        assert.throws(() => findLessonTargets(entriesFor(...unsafe), mockTarget), /nicht eindeutig/);
+    }
+
+    assert.throws(() => validateTransfer(samplePayload, 'https://webuntis.example.invalid/WebUntis/?school=example'), /kein WebUntis-Ziel/);
+    assert.throws(() => validateTransfer({ ...samplePayload, classes: [] }, sampleSchool), /fehlen/);
+});
+
+const secondPeriod = { hour: 3, start: '09:35', end: '10:25' };
+const secondEntry = {
+    ...sampleEntry, ids: [43], duration: { start: '2027-01-12T08:35:00Z', end: '2027-01-12T09:25:00Z' },
+};
+const combinedEntry = {
+    ...sampleEntry, ids: [42, 43], duration: { ...sampleEntry.duration, end: secondEntry.duration.end },
+};
+
+test('accepts a double period as either one grouped entry or two distinct entries', () => {
+    const target = { ...mockTarget, periods: [...mockTarget.periods, secondPeriod] };
+    assert.deepEqual(findLessonTargets(entriesFor(sampleEntry, secondEntry), target), [
+        { ids: [42], start: '08:40', end: '09:30' }, { ids: [43], start: '09:35', end: '10:25' },
+    ]);
+    assert.deepEqual(findLessonTargets(entriesFor(combinedEntry), target), [
+        { ids: [42, 43], start: '08:40', end: '10:25' },
+    ]);
+    assert.throws(() => findLessonTargets(entriesFor(combinedEntry, sampleEntry), target), /nicht eindeutig/);
+    assert.throws(() => findLessonTargets(entriesFor(sampleEntry), target), /nicht eindeutig/);
+    assert.throws(() => findLessonTargets(entriesFor(combinedEntry), {
+        ...target, periods: [mockTarget.periods[0], { ...secondPeriod, hour: 4 }],
+    }), /nicht eindeutig/);
+});
+
+test('asks for an interactive WebUntis login only when the isolated profile is signed out', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const context = await browser.newContext();
+    let signedIn = false;
+    await context.route(mockTarget.origin + '/WebUntis/**', (route) => route.fulfill({
+        contentType: 'text/html',
+        body: signedIn ? '<button>Abmelden</button>' : '<input type="password">',
+    }));
+
+    try {
+        assert.equal(await connectToWebUntis(context, mockTarget, false), null);
+        signedIn = true;
+        const page = await connectToWebUntis(context, mockTarget, false);
+        assert.equal(new URL(page.url()).origin, mockTarget.origin);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('relays encrypted login input and carries a session cookie into the next browser context', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const directory = await mkdtemp(join(tmpdir(), 'schooltool-webuntis-test-'));
+    const sessionFile = join(directory, 'session.json');
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const encrypted = publicEncrypt({ key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        Buffer.from('Beispiel-Ä!')).toString('base64');
+    const mockLogin = context => context.route(mockTarget.origin + '/WebUntis/**', route => route.fulfill({
+        contentType: 'text/html',
+        body: route.request().headers().cookie?.includes('fixture=session')
+            ? '<button>Abmelden</button>' : '<input type="password" autofocus>',
+    }));
+
+    try {
+        const firstContext = await browser.newContext();
+        await mockLogin(firstContext);
+        const login = await firstContext.newPage();
+        await login.goto(mockTarget.loginUrl);
+        await login.locator('input').focus();
+        assert.equal(await loginAction(login, { origin: 'https://other.invalid' }, privateKey, { type: 'text', encrypted }), false);
+        assert.equal(await login.locator('input').inputValue(), '');
+        assert.equal(await loginAction(login, mockTarget, privateKey, { type: 'text', encrypted }), true);
+        assert.equal(await login.locator('input').inputValue(), 'Beispiel-Ä!');
+        await firstContext.addCookies([{ name: 'fixture', value: 'session', url: mockTarget.loginUrl }]);
+        await rememberOnlineSession(firstContext, mockTarget, sessionFile);
+        await firstContext.close();
+
+        const nextContext = await browser.newContext();
+        await mockLogin(nextContext);
+        assert.equal(await connectToWebUntis(nextContext, mockTarget, false), null);
+        await restoreOnlineSession(nextContext, sessionFile);
+        assert.ok(await connectToWebUntis(nextContext, mockTarget, false));
+    } finally {
+        await browser.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test.each(['direktes Feld', 'nachgeladener Dialog'])('saves and confirms only Lehrstoff in the block (%s)', async (editor) => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const target = { ...mockTarget, periods: [...mockTarget.periods, secondPeriod] };
+    const lessonPath = '/timetable/my-teacher/lessonDetails/42/7/2/2027-01-12T08:40:00/2027-01-12T10:25:00/true';
+    const dialogEditor = editor === 'nachgeladener Dialog';
+    const state = { arrowPresses: 0, submitted: [], homeworkEdits: 0, text: 'Alter synthetischer Text', rejectWrite: false };
+
+    await context.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== mockTarget.origin) return route.abort();
+        if (url.pathname === '/timetable/my-teacher') return route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html>
+                <button data-testid="date-picker-with-arrows-next">Weiter</button>
+                <span data-testid="date-picker-with-arrows-date-text">04. 01. - 10. 01. 2027</span>
+                <button data-testid="timetable-grid-card-42-43" hidden>Stunde</button>
+                <script>
+                    const button = document.querySelector('[data-testid="timetable-grid-card-42-43"]');
+                    document.querySelector('[data-testid="date-picker-with-arrows-next"]').onclick = async () => {
+                        document.querySelector('span').textContent = '11. 01. - 17. 01. 2027';
+                        await fetch('/WebUntis/api/rest/view/v1/timetable/entries?start=2027-01-11&end=2027-01-17&timetableType=MY_TIMETABLE');
+                        button.hidden = false;
+                    };
+                    button.onclick = () => { location.href = ${JSON.stringify(lessonPath)}; };
+                </script>`,
+        });
+        if (url.pathname === '/WebUntis/api/rest/view/v1/timetable/entries') {
+            state.arrowPresses++;
+            return route.fulfill({ json: entriesFor(combinedEntry) });
+        }
+        if (url.pathname === lessonPath) return route.fulfill({
+            contentType: 'text/html', body: '<iframe id="wu-page-iframe" src="/WebUntis/embedded.do"></iframe>',
+        });
+        if (url.pathname === '/WebUntis/embedded.do') return route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html>
+                ${dialogEditor ? `
+                    <section class="lesson-topic-section">
+                        <div>Lehrstoff
+                            <button id="open-topic" aria-label="Bearbeiten" hidden></button>
+                        </div>
+                        <div class="lesson-topic-content"></div>
+                    </section>
+                    <div id="topic-dialog" role="dialog" aria-label="Lehrstoff" hidden>
+                        <input type="search" aria-label="Vorlage suchen">
+                        <form id="lessonTopicForm"><textarea name="topic" id="topic"></textarea></form>
+                        <button id="save-topic" aria-label="Speichern"></button>
+                    </div>
+                ` : `
+                    <section>
+                        <label for="topic">Lehrstoff</label><textarea id="topic"></textarea>
+                        <button id="save-topic">Speichern</button>
+                    </section>
+                `}
+                <section class="homework-section">
+                    <label for="notes">Hausaufgaben</label><textarea id="notes">Bleibt bestehen</textarea>
+                    <button id="open-homework" aria-label="Bearbeiten"></button>
+                </section>
+                <script>
+                    document.getElementById('topic').value = ${JSON.stringify(state.text)};
+                    document.getElementById('open-homework').onclick = () => fetch('/unexpected-homework-edit', { method: 'PUT' });
+                    const openTopic = document.getElementById('open-topic');
+                    const topicDialog = document.getElementById('topic-dialog');
+                    if (openTopic) {
+                        openTopic.onclick = () => { topicDialog.hidden = false; };
+                        setTimeout(() => { openTopic.hidden = false; }, 250);
+                    }
+                    document.getElementById('save-topic').onclick = async (event) => {
+                        const button = event.currentTarget;
+                        await fetch('/topic', { method: 'PUT', body: document.getElementById('topic').value });
+                        if (topicDialog) topicDialog.hidden = true;
+                        else button.hidden = true;
+                    };
+                </script>`,
+        });
+        if (url.pathname === '/unexpected-homework-edit') {
+            state.homeworkEdits++;
+            return route.fulfill({ status: 204 });
+        }
+        if (url.pathname === '/topic' && route.request().method() === 'PUT') {
+            const text = route.request().postData();
+            state.submitted.push(text);
+            if (state.rejectWrite) return route.fulfill({ status: 500, body: '' });
+            state.text = text;
+            return route.fulfill({ status: 204 });
+        }
+        return route.abort();
+    });
+
+    try {
+        assert.equal(await transferTopic(page, target, true), 1);
+        assert.deepEqual(state.submitted, []);
+        assert.equal(state.arrowPresses, 1);
+        await transferTopic(page, target);
+        await transferTopic(page, target);
+        assert.deepEqual(state.submitted, [mockTarget.text]);
+        assert.equal(state.homeworkEdits, 0);
+        assert.equal(await page.frameLocator('#wu-page-iframe').getByLabel('Hausaufgaben').inputValue(), 'Bleibt bestehen');
+
+        state.rejectWrite = true;
+        await assert.rejects(transferTopic(page, { ...target, text: 'Anderer Text' }), /nicht bestätigt/);
+        assert.equal(state.text, mockTarget.text);
+        state.rejectWrite = false;
+        await transferTopic(page, { ...target, text: 'Anderer Text' });
+        assert.equal(state.text, 'Anderer Text');
+    } finally {
+        await browser.close();
+    }
+});

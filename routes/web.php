@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\Teaching\CourseStudentEntryController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
 use App\Http\Controllers\Admin\Teaching\DatabaseLabPilotController;
+use App\Http\Controllers\Admin\Teaching\WebUntisStoffController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
 use App\Http\Controllers\Homepage\HomepageController;
@@ -207,6 +208,16 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
                 ->whereIn('folder', TeachingStudentFiles::WarningFolders)
                 ->where('filename', TeachingStudentFiles::WarningDocumentId.'(?:\.pdf)?')->name('course-student-files.direct-warning');
         });
+
+    Route::post('/admin/teaching/course-dates/{courseDate}/webuntis-stoff', WebUntisStoffController::class)
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:6,1,local-webuntis-stoff'])
+        ->name('admin.teaching.webuntis-stoff');
+    Route::get('/admin/teaching/course-dates/{courseDate}/webuntis-stoff', [WebUntisStoffController::class, 'status'])
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:90,1,webuntis-stoff-status'])
+        ->name('admin.teaching.webuntis-stoff-status');
+    Route::post('/admin/teaching/course-dates/{courseDate}/webuntis-stoff/input', [WebUntisStoffController::class, 'input'])
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:240,1,webuntis-stoff-input'])
+        ->name('admin.teaching.webuntis-stoff-input');
 
     Route::get('/admin/teaching/{any?}', function () {
         return view('spa::admin');

@@ -1,0 +1,641 @@
+'use strict';
+
+
+const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const { constants, generateKeyPairSync, privateDecrypt } = require('node:crypto');
+const { createServer } = require('node:http');
+const { isAbsolute, join } = require('node:path');
+
+const TIMETABLE = '/timetable/my-teacher';
+const ENTRIES = '/WebUntis/api/rest/view/v1/timetable/entries';
+const DAY = 86_400_000;
+const MAX_WEEK_CHANGES = 53;
+const LOGIN_WIDTH = 1024;
+const LOGIN_HEIGHT = 768;
+const LOGIN_KEYS = new Set([
+    'Tab', 'Shift+Tab', 'Enter', 'Escape', 'Backspace', 'Delete', 'Home', 'End',
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ControlOrMeta+a',
+]);
+const EDITOR = 'textarea:visible, [contenteditable="true"]:visible';
+const viennaTime = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+class TransferError extends Error {}
+
+function parseIsoDate(date) {
+    const instant = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date) : null;
+    if (!instant || !Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== date) {
+        throw new TransferError('Das Unterrichtsdatum ist ungültig.');
+    }
+
+    return instant;
+}
+
+function weeksToPress(weekStart, targetDate) {
+    const start = parseIsoDate(weekStart);
+    if (start.getUTCDay() !== 1) {
+        throw new TransferError('WebUntis zeigt keinen eindeutigen Wochenstundenplan an.');
+    }
+
+    return Math.floor((parseIsoDate(targetDate) - start) / (7 * DAY));
+}
+
+function weekStartFromLabel(label) {
+    const dates = label.trim().match(/^(\d{2})\.\s*(\d{2})\.\s*[-–]\s*(\d{2})\.\s*(\d{2})\.\s*(\d{4})$/);
+    if (!dates) throw new TransferError('Der WebUntis-Wochenzeitraum konnte nicht gelesen werden.');
+
+    const [, firstDay, firstMonth, lastDay, lastMonth, year] = dates;
+    const sunday = parseIsoDate(`${year}-${lastMonth}-${lastDay}`);
+    const monday = new Date(sunday.getTime() - 6 * DAY).toISOString().slice(0, 10);
+    if (sunday.getUTCDay() !== 0 || !monday.endsWith(`-${firstMonth}-${firstDay}`)) {
+        throw new TransferError('Der WebUntis-Wochenzeitraum ist nicht eindeutig.');
+    }
+
+    return monday;
+}
+
+
+function normalizeLabel(label) {
+    return typeof label === 'string'
+        ? label.normalize('NFKC').toLocaleUpperCase('de-AT').replace(/[\s\u2010-\u2015-]+/g, '')
+        : '';
+}
+
+function validateTransfer(payload, schoolUrl) {
+    const login = URL.canParse(schoolUrl) ? new URL(schoolUrl) : null;
+    if (!login || login.protocol !== 'https:' || !/^[a-z0-9-]+\.webuntis\.com$/.test(login.hostname)
+        || login.port || login.username || login.password || login.pathname !== '/WebUntis/'
+        || !/^[a-z0-9-]+$/i.test(login.searchParams.get('school') || '')) {
+        throw new TransferError('Für diese Schule ist kein WebUntis-Ziel eingerichtet.');
+    }
+
+    parseIsoDate(payload?.date);
+    const subject = normalizeLabel(typeof payload.title === 'string' ? payload.title.split(/\s+[-–—]\s+/, 1)[0] : '');
+    const classes = new Set(Array.isArray(payload.classes) ? payload.classes.map(normalizeLabel) : []);
+    if (!subject || classes.size === 0 || classes.has('')) {
+        throw new TransferError('Für diesen Kurs fehlen das Fachkürzel oder die Klassen in Schooltool.');
+    }
+
+    const periods = Array.isArray(payload.periods) ? payload.periods : [];
+    const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if (periods.length === 0 || periods.length > 24 || periods.some((period, index) => {
+        const previous = periods[index - 1];
+        return !Number.isInteger(period?.hour) || period.hour < 0
+            || typeof period.start !== 'string' || typeof period.end !== 'string'
+            || !clock.test(period.start) || !clock.test(period.end) || period.start >= period.end
+            || (previous && (previous.hour >= period.hour || previous.end > period.start));
+    })) {
+        throw new TransferError('Die Schulzeiten dieses Termins sind nicht eindeutig hinterlegt.');
+    }
+    if (typeof payload.text !== 'string' || [...payload.text].length > 4096) {
+        throw new TransferError('Der Stofftext kann nicht übertragen werden.');
+    }
+
+    return { origin: login.origin, loginUrl: login.href, subject, classes, date: payload.date, periods, text: payload.text };
+}
+
+function timetableDateTime(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+        const instant = new Date(value);
+        return Number.isFinite(instant.getTime()) ? viennaTime.format(instant) : null;
+    }
+
+    return value.slice(0, 16).replace('T', ' ');
+}
+
+
+function resourceLabels(resources, type) {
+    return new Set(resources.filter((resource) => resource.type === type).map((resource) => normalizeLabel(resource.displayName)));
+}
+
+function findLessonTargets(entries, target) {
+    const days = entries?.days?.filter((day) => day.date === target.date);
+    if (!days || days.length !== 1 || !Array.isArray(days[0].gridEntries)) {
+        throw new TransferError('Für dieses Datum wurde kein eindeutiger Stundenplan geladen.');
+    }
+
+    const matches = days[0].gridEntries.filter((entry) => {
+        const resources = Array.from({ length: 7 }, (_, index) => entry['position' + (index + 1)])
+            .flatMap((position) => Array.isArray(position) ? position.map(({ current }) => current) : [])
+            .filter(Boolean);
+        const classes = resourceLabels(resources, 'CLASS');
+        const subjects = resourceLabels(resources, 'SUBJECT');
+
+        return classes.size === target.classes.size && [...classes].every((label) => target.classes.has(label))
+            && subjects.size === 1 && subjects.has(target.subject);
+    });
+
+    const lessons = [];
+    for (let index = 0; index < target.periods.length;) {
+        const period = target.periods[index];
+        const possibleEnds = new Map();
+        for (let last = index; last < target.periods.length; last++) {
+            if (last > index && target.periods[last].hour !== target.periods[last - 1].hour + 1) break;
+            possibleEnds.set(target.date + ' ' + target.periods[last].end, last);
+        }
+
+        const candidates = matches.filter((entry) => timetableDateTime(entry.duration?.start) === target.date + ' ' + period.start
+            && possibleEnds.has(timetableDateTime(entry.duration?.end)));
+        const entry = candidates.length === 1 ? candidates[0] : null;
+        const last = possibleEnds.get(timetableDateTime(entry?.duration?.end));
+        const ids = entry?.ids;
+        if (entry?.type !== 'NORMAL_TEACHING_PERIOD' || entry.status !== 'REGULAR'
+            || (entry.statusDetail && entry.statusDetail !== 'CONFIRMED')
+            || !Array.isArray(ids) || (ids.length !== 1 && ids.length !== last - index + 1)
+            || new Set(ids).size !== ids.length
+            || ids.some((id) => !Number.isSafeInteger(id) || id < 1 || lessons.some((lesson) => lesson.ids.includes(id)))) {
+            throw new TransferError('Die Stunden für diesen Kurs sind in WebUntis nicht eindeutig zuordenbar.');
+        }
+
+        lessons.push({ ids, start: period.start, end: target.periods[last].end });
+        index = last + 1;
+    }
+
+    return lessons;
+}
+
+function matchesTimetableResponse(response, target) {
+    const url = new URL(response.url());
+    const start = url.searchParams.get('start');
+    const end = url.searchParams.get('end');
+
+    return url.origin === target.origin && [ENTRIES, ENTRIES.slice('/WebUntis'.length)].includes(url.pathname)
+        && response.request().method() === 'GET'
+        && url.searchParams.get('timetableType') === 'MY_TIMETABLE'
+        && response.ok() && start && end && start <= target.date && end >= target.date;
+}
+
+function isLessonView(url, target, lesson) {
+    const prefix = `${TIMETABLE}/lessonDetails/`;
+    if (url.origin !== target.origin || !url.pathname.startsWith(prefix)) return false;
+    const [id, , , start, end, grouped] = url.pathname.slice(prefix.length).split('/');
+
+    return /^\d+$/.test(id) && lesson.ids.includes(Number(id)) && grouped === String(lesson.ids.length > 1)
+        && timetableDateTime(start) === `${target.date} ${target.start}`
+        && timetableDateTime(end) === `${target.date} ${target.end}`;
+}
+
+async function readTimetable(page, target) {
+    let responseForDate;
+    const rememberResponse = (response) => {
+        if (matchesTimetableResponse(response, target)) responseForDate = response;
+    };
+
+    page.on('response', rememberResponse);
+    try {
+        const timetable = new URL(TIMETABLE, target.origin);
+        timetable.searchParams.set('date', target.date);
+        await page.goto(timetable.href, { waitUntil: 'domcontentloaded' });
+
+        const weekLabel = page.getByTestId('date-picker-with-arrows-date-text').filter({ visible: true });
+        const login = page.locator('input[type="password"]:visible');
+        await weekLabel.or(login).first().waitFor({ timeout: 12_000 }).catch(() => null);
+        const view = new URL(page.url());
+        if (await login.count() || view.origin !== target.origin || view.pathname.startsWith('/WebUntis/')) {
+            throw new TransferError('Die Anmeldung bei WebUntis ist abgelaufen. Bitte erneut versuchen.');
+        }
+        if (view.pathname !== TIMETABLE || await weekLabel.count() !== 1) {
+            throw new TransferError('Der persönliche Wochenstundenplan ist in WebUntis nicht verfügbar.');
+        }
+
+        let currentWeek = weekStartFromLabel(await weekLabel.innerText());
+        for (let count = 0; weeksToPress(currentWeek, target.date) !== 0; count++) {
+            const distance = weeksToPress(currentWeek, target.date);
+            if (count >= MAX_WEEK_CHANGES || Math.abs(distance) > MAX_WEEK_CHANGES) {
+                throw new TransferError('Das Datum ist mit den Stundenplanpfeilen nicht erreichbar.');
+            }
+
+            const direction = distance > 0 ? 'next' : 'previous';
+            const previousLabel = await weekLabel.innerText();
+            await page.getByTestId(`date-picker-with-arrows-${direction}`).click({ timeout: 4_000 });
+            await page.waitForFunction((previous) => {
+                const label = document.querySelector('[data-testid="date-picker-with-arrows-date-text"]');
+                return label && label.innerText !== previous;
+            }, previousLabel, { timeout: 5_000 });
+            currentWeek = weekStartFromLabel(await weekLabel.innerText());
+            if (Math.abs(weeksToPress(currentWeek, target.date)) >= Math.abs(distance)) {
+                throw new TransferError('Der Stundenplan hat die gewünschte Woche nicht erreicht.');
+            }
+        }
+
+        const response = responseForDate ?? await page.waitForResponse(
+            (item) => matchesTimetableResponse(item, target), { timeout: 10_000 },
+        );
+        const lessons = findLessonTargets(await response.json(), target);
+        if (new URL(page.url()).origin !== target.origin || new URL(page.url()).pathname !== TIMETABLE) {
+            throw new TransferError('Der Stundenplan wurde zwischenzeitlich gewechselt.');
+        }
+        return lessons;
+    } finally {
+        page.off('response', rememberResponse);
+    }
+}
+
+
+async function openLesson(page, target, lesson) {
+    await page.getByTestId('timetable-grid-card-' + lesson.ids.join('-')).click({ timeout: 8_000 });
+    await page.waitForURL((url) => isLessonView(url, target, lesson), { timeout: 8_000 });
+}
+
+async function lessonFrame(page, target, lesson) {
+    if (!isLessonView(new URL(page.url()), target, lesson)) {
+        throw new TransferError('Die geöffnete WebUntis-Stunde stimmt nicht mehr mit der Auswahl überein.');
+    }
+
+    const element = await page.locator('iframe#wu-page-iframe:visible').elementHandle({ timeout: 10_000 });
+    const frame = await element?.contentFrame();
+    await frame?.waitForURL((url) => url.origin === target.origin && url.pathname === '/WebUntis/embedded.do',
+        { timeout: 10_000 });
+    if (!frame) {
+        throw new TransferError('Das Klassenbuch der ausgewählten Schule ist nicht verfügbar.');
+    }
+
+    return frame;
+}
+
+async function topicField(frame) {
+    const section = frame.locator('.lesson-topic-section:visible');
+    const labelled = frame.getByRole('textbox', { name: 'Lehrstoff', exact: true })
+        .or(frame.getByPlaceholder(/^Lehrstoff(?: eingeben)?[.…]*$/i)).filter({ visible: true });
+    const heading = frame.getByText('Lehrstoff', { exact: true }).filter({ visible: true });
+    await section.or(labelled).or(heading).first().waitFor({ timeout: 10_000 });
+
+    const sectionCount = await section.count();
+    if (sectionCount === 1) {
+        const dialog = frame.getByRole('dialog', { name: 'Lehrstoff', exact: true }).filter({ visible: true });
+        const field = dialog.locator('form#lessonTopicForm textarea[name="topic"]:visible');
+        const edit = section.getByRole('button', { name: 'Bearbeiten', exact: true }).filter({ visible: true });
+        const inlineField = section.locator(EDITOR);
+
+        await field.or(edit).or(inlineField).first().waitFor({ timeout: 10_000 }).catch(() => {});
+        if (await field.count() === 1) return field;
+        if (await inlineField.count() === 1) return inlineField;
+        if (await edit.count() === 1) {
+            await edit.click({ timeout: 5_000 });
+            await field.first().waitFor({ timeout: 10_000 }).catch(() => {});
+            if (await field.count() === 1) return field;
+        }
+
+        throw new TransferError('Im Lehrstoff-Abschnitt konnte kein eindeutiger Editor geöffnet werden.');
+    }
+
+    if (sectionCount > 1) {
+        throw new TransferError('Im Klassenbuch wurden mehrere Lehrstoff-Abschnitte gefunden.');
+    }
+    if (await labelled.count() === 1) return labelled;
+
+    await heading.waitFor({ timeout: 10_000 });
+    if (await labelled.count() === 1) return labelled;
+
+    let region = heading;
+    for (let depth = 0; depth < 4; depth++) {
+        region = region.locator('..');
+        const otherSection = region.getByText(
+            /^(Hausaufgaben?|Abwesenheiten|Abwesende Schüler.*|Klassenbucheinträge|Anmerkung|Notiz|Unterricht)$/i,
+        ).filter({ visible: true });
+        if (await otherSection.count() > 0) break;
+        const candidates = region.locator(EDITOR);
+        if (await candidates.count() > 1) break;
+        if (await candidates.count() === 1) return candidates;
+    }
+
+    const openEditor = frame.getByRole('button', { name: /^Lehrstoff(?: bearbeiten| eintragen)?$/i })
+        .or(heading.locator('../..').getByRole('button', { name: /^Bearbeiten$|^Eintragen$/i }))
+        .filter({ visible: true });
+    if (await openEditor.count() === 1) {
+        await openEditor.click({ timeout: 4_000 });
+        const field = frame.getByRole('dialog').filter({ hasText: /Lehrstoff/, visible: true }).locator(EDITOR);
+        await field.waitFor({ timeout: 4_000 });
+        return field;
+    }
+
+    throw new TransferError('Im Klassenbuch konnte kein eindeutiges Lehrstoff-Feld gefunden werden.');
+}
+
+async function fieldText(field) {
+    return field.evaluate((element) => (element.value ?? element.innerText).replace(/\r\n/g, '\n'));
+}
+
+async function topicSaveButton(field) {
+    const topicForm = field.locator('xpath=ancestor::form[@id="lessonTopicForm"][1]');
+    if (await topicForm.count() === 1) {
+        const dialog = topicForm.locator('xpath=ancestor::*[@role="dialog"][1]');
+        const save = dialog.getByRole('button', { name: 'Speichern', exact: true }).filter({ visible: true });
+        await save.first().waitFor({ timeout: 8_000 }).catch(() => {});
+        if (await save.count() === 1) return save;
+
+        throw new TransferError('Im Lehrstoff-Dialog wurde kein eindeutiger Speichern-Button gefunden.');
+    }
+
+    let region = field;
+    for (let depth = 0; depth < 6; depth++) {
+        region = region.locator('..');
+        if (await region.locator(EDITOR).count() !== 1) break;
+        if (await region.getByText(/^(Hausaufgaben?|Abwesenheiten|Klassenbucheinträge)$/i).count() > 0) break;
+        const buttons = region.getByRole('button', { name: 'Speichern', exact: true }).filter({ visible: true });
+        if (await buttons.count() > 1) break;
+        if (await buttons.count() === 1) return buttons;
+    }
+
+    throw new TransferError('Für dieses Lehrstoff-Feld wurde kein eindeutiger Speichern-Button gefunden.');
+}
+
+async function writeTopic(page, target, lesson) {
+    const frame = await lessonFrame(page, target, lesson);
+    const field = await topicField(frame);
+    if (await fieldText(field) === target.text) return;
+    if (!await field.isEditable()) throw new TransferError('Diese Stunde erlaubt keine Lehrstoffänderung.');
+
+    await field.fill(target.text);
+    const save = await topicSaveButton(field);
+    if (await fieldText(field) !== target.text || !isLessonView(new URL(page.url()), target, lesson)
+        || new URL(frame.url()).origin !== target.origin) {
+        throw new TransferError('Eingabe oder Zielstunde konnte vor dem Speichern nicht bestätigt werden.');
+    }
+
+    try {
+        const acknowledged = page.waitForEvent('requestfinished', {
+            predicate: (request) => {
+                if (!['POST', 'PUT', 'PATCH'].includes(request.method())) return false;
+                if (new URL(request.url()).origin !== target.origin) return false;
+                return request.frame() === frame;
+            },
+            timeout: 8_000,
+        }).then(() => true, () => false);
+        const closed = save.waitFor({ state: 'hidden', timeout: 8_000 }).then(() => true, () => false);
+        await save.click({ timeout: 5_000 });
+        if (!await acknowledged && !await closed) {
+            throw new TransferError('Die Antwort von WebUntis steht noch aus.');
+        }
+        // Even a success message is not sufficient: re-read after loading the lesson again.
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForURL((url) => isLessonView(url, target, lesson), { timeout: 8_000 });
+        const persisted = await topicField(await lessonFrame(page, target, lesson));
+        if (await fieldText(persisted) === target.text) return;
+    } catch {
+        // A timeout may happen after a write. The next click re-reads before attempting another save.
+    }
+
+    throw new TransferError('WebUntis hat die Speicherung nicht bestätigt. Bitte prüfen oder erneut versuchen.');
+}
+
+
+function loadPlaywright() {
+    return require(process.env.SCHOOLTOOL_WEBUNTIS_PLAYWRIGHT || 'playwright');
+}
+
+async function openProfile(profile, headless, online) {
+    const defaultProfile = join(profile, 'Default');
+    const preferences = join(defaultProfile, 'Preferences');
+    if (!existsSync(preferences)) {
+        mkdirSync(defaultProfile, { recursive: true, mode: 0o700 });
+        writeFileSync(preferences, JSON.stringify({
+            credentials_enable_service: false,
+            profile: { password_manager_enabled: false },
+        }), { flag: 'wx', mode: 0o600 });
+    }
+
+    const { chromium } = loadPlaywright();
+    const options = {
+        headless, chromiumSandbox: true, timeout: 10_000, locale: 'de-AT', timezoneId: 'Europe/Vienna',
+        serviceWorkers: 'block', acceptDownloads: false,
+        viewport: online ? { width: LOGIN_WIDTH, height: LOGIN_HEIGHT } : { width: 1366, height: 900 },
+        args: ['--disable-sync', '--no-first-run', '--restore-last-session'],
+    };
+
+    for (const channel of online ? [undefined] : ['msedge', 'chrome', undefined]) {
+        try {
+            return await chromium.launchPersistentContext(profile, { ...options, channel });
+        } catch (error) {
+            if (!/executable doesn't exist|distribution .* is not found/i.test(error.message)) throw error;
+        }
+    }
+
+    throw new TransferError('Für Playwright wird Microsoft Edge, Google Chrome oder Chromium benötigt.');
+}
+
+async function connectToWebUntis(context, target, interactive) {
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto(target.loginUrl, {
+        waitUntil: 'domcontentloaded', timeout: 18_000,
+    });
+    const signedIn = page.getByText('Abmelden', { exact: true }).filter({ visible: true });
+    const password = page.locator('input[type="password"]:visible');
+
+    if (!interactive) {
+        await signedIn.or(password).first().waitFor({ timeout: 8_000 }).catch(() => {});
+        return new URL(page.url()).origin === target.origin && await signedIn.count() === 1 ? page : null;
+    }
+
+    await page.bringToFront();
+    try {
+        await signedIn.waitFor({ timeout: 90_000 });
+    } catch {
+        throw new TransferError('Die Anmeldung bei WebUntis wurde nicht abgeschlossen. Bitte erneut versuchen.');
+    }
+    if (new URL(page.url()).origin !== target.origin) {
+        throw new TransferError('Die Anmeldung bei der ausgewählten Schule konnte nicht bestätigt werden.');
+    }
+
+    return page;
+}
+
+async function restoreOnlineSession(context, sessionFile) {
+    if (!existsSync(sessionFile)) return;
+    const cookies = JSON.parse(readFileSync(sessionFile, 'utf8'));
+    await context.addCookies(cookies.filter(cookie => cookie.expires === -1 || cookie.expires > Date.now() / 1000));
+}
+
+async function rememberOnlineSession(context, target, sessionFile) {
+    const cookies = await context.cookies(target.loginUrl);
+    const temporaryFile = `${sessionFile}.tmp`;
+    writeFileSync(temporaryFile, JSON.stringify(cookies), { mode: 0o600 });
+    renameSync(temporaryFile, sessionFile);
+}
+
+function allowedLoginOrigin(origin, schoolOrigin) {
+    return origin === schoolOrigin || origin === 'https://login.microsoftonline.com';
+}
+
+async function loginAction(page, target, privateKey, action) {
+    if (!allowedLoginOrigin(new URL(page.url()).origin, target.origin)) return false;
+    if (action?.type === 'click' && Number.isInteger(action.x) && Number.isInteger(action.y)
+        && action.x >= 0 && action.x < LOGIN_WIDTH && action.y >= 0 && action.y < LOGIN_HEIGHT) {
+        await page.mouse.click(action.x, action.y);
+    } else if (action?.type === 'key' && LOGIN_KEYS.has(action.key)) {
+        await page.keyboard.press(action.key);
+    } else if (action?.type === 'text' && typeof action.encrypted === 'string') {
+        const encrypted = Buffer.from(action.encrypted, 'base64');
+        if (encrypted.length !== 256) return false;
+        const text = privateDecrypt({
+            key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
+        }, encrypted);
+        try {
+            await page.keyboard.insertText(text.toString('utf8'));
+        } finally {
+            text.fill(0);
+        }
+    } else {
+        return false;
+    }
+
+    return true;
+}
+
+async function waitForOnlineLogin(page, target, socketPath) {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    let handling = false;
+    const server = createServer(async (request, response) => {
+        response.setHeader('content-type', 'application/json');
+        response.setHeader('cache-control', 'no-store');
+        if (handling) {
+            response.writeHead(409).end('{}');
+            return;
+        }
+        handling = true;
+        try {
+            if (request.method === 'GET' && request.url === '/frame'
+                && allowedLoginOrigin(new URL(page.url()).origin, target.origin)) {
+                const image = await page.screenshot({ type: 'jpeg', quality: 48, timeout: 3500 });
+                response.end(JSON.stringify({ image: image.toString('base64'), key, width: LOGIN_WIDTH, height: LOGIN_HEIGHT }));
+            } else if (request.method === 'POST' && request.url === '/input') {
+                let body = '';
+                for await (const chunk of request) {
+                    body += chunk;
+                    if (body.length > 1024) {
+                        response.writeHead(413).end('{}');
+                        return;
+                    }
+                }
+                response.writeHead(await loginAction(page, target, privateKey, JSON.parse(body)) ? 200 : 400).end('{}');
+            } else {
+                response.writeHead(404).end('{}');
+            }
+        } catch {
+            if (!response.headersSent) response.writeHead(409);
+            response.end('{}');
+        } finally {
+            handling = false;
+        }
+    });
+
+    try {
+        await new Promise((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(socketPath, resolve);
+        });
+        const authenticated = page.getByText('Abmelden', { exact: true }).filter({ visible: true });
+        await authenticated.waitFor({ timeout: 110_000 }).catch(() => {});
+        return new URL(page.url()).origin === target.origin && await authenticated.count() === 1;
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+}
+
+async function transferTopic(page, target, check = false) {
+    const lessons = await readTimetable(page, target);
+    let confirmed = 0;
+    for (const lesson of lessons) {
+        try {
+            if (confirmed > 0) {
+                const current = await readTimetable(page, target);
+                if (JSON.stringify(current) !== JSON.stringify(lessons)) {
+                    throw new TransferError('Der WebUntis-Stundenplan hat sich während der Übertragung geändert.');
+                }
+            }
+
+            const lessonTarget = { ...target, start: lesson.start, end: lesson.end };
+            await openLesson(page, lessonTarget, lesson);
+            if (check) {
+                const field = await topicField(await lessonFrame(page, lessonTarget, lesson));
+                await topicSaveButton(field);
+            } else {
+                await writeTopic(page, lessonTarget, lesson);
+            }
+            confirmed++;
+        } catch (error) {
+            if (confirmed > 0 && !check) {
+                throw new TransferError('WebUntis hat ' + confirmed + ' von ' + lessons.length
+                    + ' Einträgen bestätigt. Bitte erneut versuchen.');
+            }
+            throw error;
+        }
+    }
+
+    return confirmed;
+}
+
+async function main() {
+    const [schoolUrl, profile, checkFlag, socketPath] = process.argv.slice(2);
+    if (!profile || !isAbsolute(profile)) throw new TransferError('Das lokale WebUntis-Profil ist nicht verfügbar.');
+
+    let input = '';
+    for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
+    const target = validateTransfer(JSON.parse(input), schoolUrl);
+    const check = checkFlag === '--check';
+    const online = ['--online-prepare', '--online-transfer'].includes(checkFlag);
+    if (online) process.umask(0o077);
+    const sessionFile = join(profile, 'webuntis-session.json');
+    let context = await openProfile(profile, true, online);
+
+    try {
+        if (online) {
+            await restoreOnlineSession(context, sessionFile);
+            await context.route('**/*', async (route) => {
+                const request = route.request();
+                if (request.isNavigationRequest() && !allowedLoginOrigin(new URL(request.url()).origin, target.origin)) {
+                    await route.abort();
+                    return;
+                }
+                await route.continue();
+            });
+            await context.routeWebSocket('**/*', (socket) => socket.close());
+        }
+        let page = await connectToWebUntis(context, target, false);
+        if (checkFlag === '--online-prepare') {
+            if (!socketPath || !isAbsolute(socketPath)) throw new TransferError('Die Anmeldeansicht ist nicht verfügbar.');
+            const ready = Boolean(page) || await waitForOnlineLogin(context.pages()[0], target, socketPath);
+            if (ready) await rememberOnlineSession(context, target, sessionFile);
+            return ready ? { ok: true } : {
+                ok: false, status: 'login_required', message: 'Die Anmeldung bei WebUntis wurde nicht abgeschlossen.',
+            };
+        }
+        if (!page) {
+            if (check) throw new TransferError('Im lokalen WebUntis-Profil ist eine Anmeldung erforderlich.');
+            if (online) {
+                return { ok: false, status: 'login_required', message: 'Bitte erneut bei WebUntis anmelden.' };
+            }
+
+            await context.close();
+            context = await openProfile(profile, false);
+            page = await connectToWebUntis(context, target, true);
+        }
+        if (online) await rememberOnlineSession(context, target, sessionFile);
+        const count = await transferTopic(page, target, check);
+        return check ? { ok: true, count } : { ok: true };
+    } finally {
+        await context.close();
+    }
+}
+
+if (require.main === module) {
+    main().then(result => console.log(JSON.stringify(result))).catch((error) => {
+        console.log(JSON.stringify({
+            ok: false,
+            message: error instanceof TransferError
+                ? error.message
+                : 'WebUntis konnte nicht sicher aktualisiert werden. Bitte erneut versuchen.',
+        }));
+        process.exitCode = 1;
+    });
+}
+
+module.exports = {
+    connectToWebUntis, findLessonTargets, loadPlaywright, loginAction, readTimetable, rememberOnlineSession, restoreOnlineSession,
+    transferTopic, validateTransfer, waitForOnlineLogin, weekStartFromLabel, weeksToPress, writeTopic,
+};

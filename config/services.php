@@ -42,6 +42,14 @@ return [
         'worker_ping_url' => env('HEALTHCHECK_WORKER_PING_URL'),
     ],
 
+    'webuntis' => [
+        'schools' => [
+            'cdgym' => 'https://cdgym.webuntis.com/WebUntis/?school=cdgym',
+            'bgz' => 'https://euterpe.webuntis.com/WebUntis/?school=bgzaunergasse',
+            'bfb' => 'https://gfb-salzburg.webuntis.com/WebUntis/?school=gfb-salzburg',
+        ],
+    ],
+
     'dropbox' => [
         'client_id' => env('DROPBOX_CLIENT_ID'),
         'client_secret' => env('DROPBOX_CLIENT_SECRET'),
