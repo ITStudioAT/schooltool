@@ -44,6 +44,23 @@ const sampleEntry = {
 };
 const entriesFor = (...entries) => ({ days: [{ date: mockTarget.date, gridEntries: entries }] });
 
+test('prefers the WebUntis subject for the course group and excludes another group', () => {
+    const groupEntry = (group: number, id: number) => ({
+        ...sampleEntry, ids: [id], position1: [{ current: { type: 'SUBJECT', displayName: 'FACH' + group } }],
+    });
+    const firstGroup = groupEntry(1, 41);
+    const secondGroup = groupEntry(2, 43);
+    const expected = [{ ids: [43], start: '08:40', end: '09:30' }];
+
+    assert.deepEqual(findLessonTargets(entriesFor(secondGroup), mockTarget), expected);
+    assert.deepEqual(findLessonTargets(entriesFor(firstGroup, sampleEntry, secondGroup), mockTarget), expected);
+    assert.throws(() => findLessonTargets(entriesFor(firstGroup), mockTarget), /nicht eindeutig/);
+    assert.throws(() => findLessonTargets(entriesFor(secondGroup, groupEntry(2, 44)), mockTarget), /nicht eindeutig/);
+    assert.throws(() => findLessonTargets(entriesFor(sampleEntry, {
+        ...secondGroup, status: 'CANCELLED',
+    }), mockTarget), /nicht eindeutig/);
+});
+
 test('matches any course by its classes, subject, date and hours and rejects unsafe alternatives', () => {
     const differentClass = {
         ...sampleEntry, ids: [37], position2: [{ current: { type: 'CLASS', displayName: '1XY' } }],

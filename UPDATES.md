@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.16
+
+- Die Stoffübertragung findet WebUntis-Stunden auch dann, wenn das Fachkürzel die Kursgruppe enthält, etwa DGB2 für DGB Gruppe 2.
+
 ## 3.60.15
 
 - Klassenvorstände finden unter Verwaltung → WebUntis die Elternkontakte ihrer KV- und Unterrichtsklassen. In den KV-Klassen können sie Fehlzeiten bearbeiten und manuell erfasste Einträge löschen.

@@ -80,7 +80,10 @@ function webUntisTarget(schoolUrl) {
 function validateTransfer(payload, schoolUrl) {
     const target = webUntisTarget(schoolUrl);
     parseIsoDate(payload?.date);
-    const subject = normalizeLabel(typeof payload.title === 'string' ? payload.title.split(/\s+[-–—]\s+/, 1)[0] : '');
+    const titleParts = typeof payload.title === 'string' ? payload.title.split(/\s+[-–—]\s+/) : [];
+    const subject = normalizeLabel(titleParts[0]);
+    const group = titleParts.length > 2 ? titleParts.at(-1).trim() : '';
+    const groupedSubject = /^[1-9]\d*$/.test(group) ? subject + group : null;
     const classes = new Set(Array.isArray(payload.classes) ? payload.classes.map(normalizeLabel) : []);
     if (!subject || classes.size === 0 || classes.has('')) {
         throw new TransferError('Für diesen Kurs fehlen das Fachkürzel oder die Klassen in Schooltool.');
@@ -101,7 +104,7 @@ function validateTransfer(payload, schoolUrl) {
         throw new TransferError('Der Stofftext kann nicht übertragen werden.');
     }
 
-    return { ...target, subject, classes, date: payload.date, periods, text: payload.text };
+    return { ...target, subject, groupedSubject, classes, date: payload.date, periods, text: payload.text };
 }
 
 function timetableDateTime(value) {
@@ -125,15 +128,19 @@ function findLessonTargets(entries, target) {
         throw new TransferError('Für dieses Datum wurde kein eindeutiger Stundenplan geladen.');
     }
 
-    const matches = days[0].gridEntries.filter((entry) => {
+    const matches = days[0].gridEntries.flatMap((entry) => {
         const resources = Array.from({ length: 7 }, (_, index) => entry['position' + (index + 1)])
             .flatMap((position) => Array.isArray(position) ? position.map(({ current }) => current) : [])
             .filter(Boolean);
         const classes = resourceLabels(resources, 'CLASS');
         const subjects = resourceLabels(resources, 'SUBJECT');
 
-        return classes.size === target.classes.size && [...classes].every((label) => target.classes.has(label))
-            && subjects.size === 1 && subjects.has(target.subject);
+        const [subject] = subjects;
+        const matchesClass = classes.size === target.classes.size
+            && [...classes].every((label) => target.classes.has(label));
+        return matchesClass && subjects.size === 1 && (subject === target.subject || subject === target.groupedSubject)
+            ? [{ entry, subject }]
+            : [];
     });
 
     const lessons = [];
@@ -145,9 +152,11 @@ function findLessonTargets(entries, target) {
             possibleEnds.set(target.date + ' ' + target.periods[last].end, last);
         }
 
-        const candidates = matches.filter((entry) => timetableDateTime(entry.duration?.start) === target.date + ' ' + period.start
+        const candidates = matches.filter(({ entry }) => timetableDateTime(entry.duration?.start) === target.date + ' ' + period.start
             && possibleEnds.has(timetableDateTime(entry.duration?.end)));
-        const entry = candidates.length === 1 ? candidates[0] : null;
+        const groupedCandidates = candidates.filter(({ subject }) => subject === target.groupedSubject);
+        const bestCandidates = groupedCandidates.length ? groupedCandidates : candidates;
+        const entry = bestCandidates.length === 1 ? bestCandidates[0].entry : null;
         const last = possibleEnds.get(timetableDateTime(entry?.duration?.end));
         const ids = entry?.ids;
         if (entry?.type !== 'NORMAL_TEACHING_PERIOD' || entry.status !== 'REGULAR'
