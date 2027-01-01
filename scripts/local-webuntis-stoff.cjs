@@ -12,6 +12,7 @@ const DAY = 86_400_000;
 const MAX_WEEK_CHANGES = 53;
 const LOGIN_WIDTH = 1024;
 const LOGIN_HEIGHT = 768;
+const LOGIN_RESULT_WAIT = 8_000;
 const LOGIN_KEYS = new Set([
     'Tab', 'Shift+Tab', 'Enter', 'Escape', 'Backspace', 'Delete', 'Home', 'End',
     'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ControlOrMeta+a',
@@ -460,19 +461,56 @@ function allowedLoginOrigin(origin, schoolOrigin) {
     return origin === schoolOrigin || origin === 'https://login.microsoftonline.com';
 }
 
+async function nativeLoginFields(page, target) {
+    if (new URL(page.url()).origin !== target.origin) return null;
+
+    const form = page.locator('form').filter({ has: page.locator('input[type="password"]:visible') });
+    const username = form.locator('input[type="text"]:visible, input[type="email"]:visible');
+    const password = form.locator('input[type="password"]:visible');
+    const submit = form.locator('button[type="submit"]:visible').filter({ hasText: /^(Login|Anmelden|Sign in)$/i });
+    const counts = await Promise.all([form.count(), username.count(), password.count(), submit.count()]);
+
+    return counts.every(count => count === 1) ? { username, password, submit } : null;
+}
+
+function decryptLoginText(privateKey, value) {
+    const encrypted = Buffer.from(value, 'base64');
+    if (encrypted.length !== 256) throw new TransferError('Die verschlüsselte Anmeldeeingabe ist ungültig.');
+
+    return privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, encrypted);
+}
+
+async function fillLoginField(field, privateKey, ciphertexts) {
+    const parts = [];
+    let text;
+    try {
+        for (const ciphertext of ciphertexts) parts.push(decryptLoginText(privateKey, ciphertext));
+        text = Buffer.concat(parts);
+        await field.fill(text.toString('utf8'), { timeout: 1_000 });
+    } finally {
+        for (const part of parts) part.fill(0);
+        text?.fill(0);
+    }
+}
+
 async function loginAction(page, target, privateKey, action) {
     if (!allowedLoginOrigin(new URL(page.url()).origin, target.origin)) return false;
-    if (action?.type === 'click' && Number.isInteger(action.x) && Number.isInteger(action.y)
+    if (action?.type === 'credentials') {
+        const fields = await nativeLoginFields(page, target);
+        if (!fields) return false;
+
+        await fillLoginField(fields.username, privateKey, action.encryptedUsername);
+        if (new URL(page.url()).origin !== target.origin) return false;
+        await fillLoginField(fields.password, privateKey, action.encryptedPassword);
+        if (new URL(page.url()).origin !== target.origin) return false;
+        await fields.submit.click({ timeout: 1_000 });
+    } else if (action?.type === 'click' && Number.isInteger(action.x) && Number.isInteger(action.y)
         && action.x >= 0 && action.x < LOGIN_WIDTH && action.y >= 0 && action.y < LOGIN_HEIGHT) {
         await page.mouse.click(action.x, action.y);
     } else if (action?.type === 'key' && LOGIN_KEYS.has(action.key)) {
         await page.keyboard.press(action.key);
     } else if (action?.type === 'text' && typeof action.encrypted === 'string') {
-        const encrypted = Buffer.from(action.encrypted, 'base64');
-        if (encrypted.length !== 256) return false;
-        const text = privateDecrypt({
-            key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
-        }, encrypted);
+        const text = decryptLoginText(privateKey, action.encrypted);
         try {
             await page.keyboard.insertText(text.toString('utf8'));
         } finally {
@@ -489,6 +527,8 @@ async function waitForOnlineLogin(page, target, socketPath) {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
     let handling = false;
+    let submittedAt = 0;
+    let inputComplete = Promise.resolve();
     const server = createServer(async (request, response) => {
         response.setHeader('content-type', 'application/json');
         response.setHeader('cache-control', 'no-store');
@@ -498,20 +538,36 @@ async function waitForOnlineLogin(page, target, socketPath) {
         }
         handling = true;
         try {
-            if (request.method === 'GET' && request.url === '/frame'
+            if (request.method === 'GET' && (request.url === '/frame' || request.url === '/form')
                 && allowedLoginOrigin(new URL(page.url()).origin, target.origin)) {
-                const image = await page.screenshot({ type: 'jpeg', quality: 48, timeout: 3500 });
-                response.end(JSON.stringify({ image: image.toString('base64'), key, width: LOGIN_WIDTH, height: LOGIN_HEIGHT }));
+                if (request.url === '/form' && await nativeLoginFields(page, target)) {
+                    const pending = submittedAt > 0 && Date.now() - submittedAt < LOGIN_RESULT_WAIT;
+                    response.end(JSON.stringify({ form: true, key, pending, retry: submittedAt > 0 && !pending }));
+                } else {
+                    const image = await page.screenshot({ type: 'jpeg', quality: 48, timeout: 3500 });
+                    response.end(JSON.stringify({ image: image.toString('base64'), key, width: LOGIN_WIDTH, height: LOGIN_HEIGHT }));
+                }
             } else if (request.method === 'POST' && request.url === '/input') {
+                inputComplete = new Promise(resolve => {
+                    response.once('finish', resolve);
+                    response.once('close', resolve);
+                });
                 let body = '';
                 for await (const chunk of request) {
                     body += chunk;
-                    if (body.length > 1024) {
+                    if (body.length > 8192) {
                         response.writeHead(413).end('{}');
                         return;
                     }
                 }
-                response.writeHead(await loginAction(page, target, privateKey, JSON.parse(body)) ? 200 : 400).end('{}');
+                const action = JSON.parse(body);
+                if (action?.type === 'credentials' && Date.now() - submittedAt < LOGIN_RESULT_WAIT) {
+                    response.writeHead(409).end('{}');
+                    return;
+                }
+                const accepted = await loginAction(page, target, privateKey, action);
+                if (accepted && action.type === 'credentials') submittedAt = Date.now();
+                response.writeHead(accepted ? 200 : 400).end('{}');
             } else {
                 response.writeHead(404).end('{}');
             }
@@ -530,6 +586,7 @@ async function waitForOnlineLogin(page, target, socketPath) {
         });
         const authenticated = page.getByText('Abmelden', { exact: true }).filter({ visible: true });
         await authenticated.waitFor({ timeout: 110_000 }).catch(() => {});
+        await inputComplete;
         return new URL(page.url()).origin === target.origin && await authenticated.count() === 1;
     } finally {
         server.close();

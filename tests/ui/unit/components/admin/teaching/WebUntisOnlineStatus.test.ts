@@ -1,9 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import axios from 'axios'
+import { constants, generateKeyPairSync, privateDecrypt, webcrypto } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebUntisOnlineStatus from '@/pages/admin/teaching/overview/components/WebUntisOnlineStatus.vue'
 
-vi.mock('axios', () => ({ default: { get: vi.fn() } }))
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
 const operation = '37f54376-1973-4767-bc9f-bcdc54871b20'
 const checking = { id: operation, state: 'checking', message: 'Die WebUntis-Anmeldung wird geprüft.', loginReady: false }
@@ -12,6 +13,8 @@ afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.mocked(axios.get).mockReset()
+    vi.mocked(axios.post).mockReset()
+    vi.unstubAllGlobals()
 })
 
 describe('WebUntisOnlineStatus', () => {
@@ -50,10 +53,40 @@ describe('WebUntisOnlineStatus', () => {
         const wrapper = mount(WebUntisOnlineStatus, { props: { courseDateId: 321, operation } })
         await flushPromises()
 
-        expect(axios.get).toHaveBeenCalledWith('/admin/teaching/course-dates/321/webuntis-stoff', { params: { frame: 1 } })
+        expect(axios.get).toHaveBeenCalledWith('/admin/teaching/course-dates/321/webuntis-stoff', { params: { frame: 1, preferForm: 1 } })
         expect(wrapper.get('img').attributes('alt')).toBe('WebUntis-Anmeldeansicht')
-        await vi.advanceTimersByTimeAsync(750)
+        await vi.advanceTimersByTimeAsync(1000)
         expect(wrapper.find('img').exists()).toBe(false)
         expect(wrapper.text()).toContain('Die Stoffübertragung ist eingereiht.')
+    })
+
+    it('types into native fields and sends both credentials in one encrypted request on submit', async () => {
+        vi.stubGlobal('crypto', webcrypto)
+        const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+        const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: { ...checking, loginReady: true, login: { form: true, key } } })
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { ok: true } })
+        const wrapper = mount(WebUntisOnlineStatus, { props: { courseDateId: 321, operation } })
+        await flushPromises()
+
+        const username = wrapper.get('input[name="webuntis-username"]')
+        const password = wrapper.get<HTMLInputElement>('input[type="password"]')
+        await username.setValue('Synthetischer Benutzer')
+        await password.setValue('x'.repeat(159) + 'Ä🔐')
+        expect(wrapper.find('img').exists()).toBe(false)
+        expect(axios.post).not.toHaveBeenCalled()
+
+        await wrapper.get('form').trigger('submit')
+        await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+        expect(password.element.value).toBe('')
+
+        const [url, request] = vi.mocked(axios.post).mock.calls[0]
+        const decrypt = (parts: string[]) => Buffer.concat(parts.map(part => privateDecrypt({
+            key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
+        }, Buffer.from(part, 'base64')))).toString()
+        expect(url).toBe('/admin/teaching/course-dates/321/webuntis-stoff/input')
+        expect(request).toMatchObject({ type: 'credentials', id: operation })
+        expect(decrypt(request.encryptedUsername)).toBe('Synthetischer Benutzer')
+        expect(decrypt(request.encryptedPassword)).toBe('x'.repeat(159) + 'Ä🔐')
     })
 })

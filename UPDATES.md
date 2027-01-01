@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.12
+
+- Die normale WebUntis-Anmeldung hat direkte Eingabefelder für Benutzername und Passwort. Eingaben erscheinen sofort, der Textcursor ist sichtbar und die Daten werden erst beim Anmelden verschlüsselt übertragen.
+
 ## 3.60.11
 
 - Die WebUntis-Anmeldung lässt sich in einem eigenen, vergrößerbaren Fenster öffnen. Während Schooltool die Anmeldung prüft, bleibt das Ladesymbol im Stoffdialog sichtbar.

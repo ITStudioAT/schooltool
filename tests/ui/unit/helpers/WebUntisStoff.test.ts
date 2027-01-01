@@ -116,12 +116,34 @@ test('relays encrypted login input and carries a session cookie into the next br
     const directory = await mkdtemp(join(tmpdir(), 'schooltool-webuntis-test-'));
     const sessionFile = join(directory, 'session.json');
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const encrypted = publicEncrypt({ key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-        Buffer.from('Beispiel-Ä!')).toString('base64');
-    const mockLogin = context => context.route(mockTarget.origin + '/WebUntis/**', route => route.fulfill({
+    const encrypt = value => publicEncrypt({ key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        value).toString('base64');
+    const encrypted = encrypt(Buffer.from('Beispiel-Ä!'));
+    const password = Buffer.from('Synthetisch-Ä🔐');
+    const credentials = {
+        type: 'credentials', encryptedUsername: [encrypt(Buffer.from('Testperson'))],
+        encryptedPassword: [encrypt(password.subarray(0, 13)), encrypt(password.subarray(13))],
+    };
+    const mockLogin = context => context.route(mockTarget.origin + '/WebUntis/**', async route => route.fulfill({
         contentType: 'text/html',
-        body: route.request().headers().cookie?.includes('fixture=session')
-            ? '<button>Abmelden</button>' : '<input type="password" autofocus>',
+        body: (await route.request().allHeaders()).cookie?.includes('fixture=session')
+            ? '<button>Abmelden</button>' : `<!doctype html><meta charset="utf-8">
+                <input type="text" id="unrelated">
+                <form>
+                    <label>Benutzername <input id="username" type="text"></label>
+                    <label>Passwort <input id="password" type="password" autofocus></label>
+                    <button type="submit">Login</button>
+                </form>
+                <script>
+                    document.querySelector('form').onsubmit = event => {
+                        event.preventDefault();
+                        if (document.getElementById('username').value === 'Testperson'
+                            && document.getElementById('password').value === 'Synthetisch-Ä🔐') {
+                            document.cookie = 'fixture=session; Secure; Path=/';
+                            document.body.innerHTML = '<button>Abmelden</button>';
+                        }
+                    };
+                </script>`,
     }));
 
     try {
@@ -129,12 +151,15 @@ test('relays encrypted login input and carries a session cookie into the next br
         await mockLogin(firstContext);
         const login = await firstContext.newPage();
         await login.goto(mockTarget.loginUrl);
-        await login.locator('input').focus();
+        const passwordField = login.getByLabel('Passwort');
+        await passwordField.focus();
         assert.equal(await loginAction(login, { origin: 'https://other.invalid' }, privateKey, { type: 'text', encrypted }), false);
-        assert.equal(await login.locator('input').inputValue(), '');
+        assert.equal(await passwordField.inputValue(), '');
         assert.equal(await loginAction(login, mockTarget, privateKey, { type: 'text', encrypted }), true);
-        assert.equal(await login.locator('input').inputValue(), 'Beispiel-Ä!');
-        await firstContext.addCookies([{ name: 'fixture', value: 'session', url: mockTarget.loginUrl }]);
+        assert.equal(await passwordField.inputValue(), 'Beispiel-Ä!');
+        assert.equal(await loginAction(login, { origin: 'https://other.invalid' }, privateKey, credentials), false);
+        assert.equal(await loginAction(login, mockTarget, privateKey, credentials), true);
+        await login.getByRole('button', { name: 'Abmelden' }).waitFor({ timeout: 3000 });
         await rememberOnlineSession(firstContext, mockTarget, sessionFile);
         await firstContext.close();
 

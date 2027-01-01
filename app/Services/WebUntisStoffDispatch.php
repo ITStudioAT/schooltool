@@ -142,7 +142,7 @@ class WebUntisStoffDispatch
         $this->finish($job->userId, $job->dateId, $job->operation, $job->revision, $state, $message);
     }
 
-    public function status(int $userId, int $dateId, bool $frame = false): array
+    public function status(int $userId, int $dateId, bool $frame = false, bool $preferForm = false): array
     {
         $status = $this->read($this->key($userId, $dateId));
         if (! $status) {
@@ -154,7 +154,7 @@ class WebUntisStoffDispatch
             $socket = $this->activeSocket($status['id']);
             $public['loginReady'] = $socket !== null;
             if ($frame) {
-                $public['login'] = $socket === null ? null : $this->relay($socket, null);
+                $public['login'] = $socket === null ? null : $this->relay($socket, $preferForm ? 'form' : 'frame');
             }
         }
 
@@ -168,7 +168,7 @@ class WebUntisStoffDispatch
 
         $socket = $this->activeSocket($id);
 
-        return $socket !== null && $this->relay($socket, $action) !== null;
+        return $socket !== null && $this->relay($socket, 'input', $action) !== null;
     }
 
     public function finish(int $userId, int $dateId, string $id, string $revision, string $state, string $message): void
@@ -214,9 +214,9 @@ class WebUntisStoffDispatch
         return file_exists($socket) && filetype($socket) === 'socket' ? $socket : null;
     }
 
-    private function relay(string $socket, ?array $action): ?array
+    private function relay(string $socket, string $endpoint, ?array $action = null): ?array
     {
-        $curl = curl_init('http://localhost/'.($action === null ? 'frame' : 'input'));
+        $curl = curl_init('http://localhost/'.$endpoint);
         $options = [
             CURLOPT_UNIX_SOCKET_PATH => $socket,
             CURLOPT_RETURNTRANSFER => true,

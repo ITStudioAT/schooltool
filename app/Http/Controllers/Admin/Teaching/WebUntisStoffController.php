@@ -41,7 +41,9 @@ class WebUntisStoffController extends Controller
     {
         $user = $this->actor($request, $courseDate, $impersonation);
 
-        return response()->json($dispatch->status($user->id, $courseDate->id, $request->boolean('frame')), headers: ['Cache-Control' => 'private, no-store']);
+        return response()->json($dispatch->status(
+            $user->id, $courseDate->id, $request->boolean('frame'), $request->boolean('preferForm'),
+        ), headers: ['Cache-Control' => 'private, no-store']);
     }
 
     public function login(Request $request, TeachingCourseDate $courseDate, ImpersonateManager $impersonation, WebUntisStoffDispatch $dispatch): Response
@@ -60,13 +62,18 @@ class WebUntisStoffController extends Controller
     {
         $user = $this->actor($request, $courseDate, $impersonation);
         abort_unless(WebUntisStoffService::onlineAvailable(), 404);
+        $ciphertext = ['string', 'size:344', 'regex:/\A[A-Za-z0-9+\/]+={0,2}\z/'];
         $validated = $request->validate([
             'id' => ['required', 'uuid'],
-            'type' => ['required', 'in:click,key,text'],
+            'type' => ['required', 'in:click,key,text,credentials'],
             'x' => ['required_if:type,click', 'integer', 'between:0,1023'],
             'y' => ['required_if:type,click', 'integer', 'between:0,767'],
             'key' => ['required_if:type,key', 'string', 'in:Tab,Shift+Tab,Enter,Escape,Backspace,Delete,Home,End,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Space,ControlOrMeta+a'],
-            'encrypted' => ['required_if:type,text', 'string', 'size:344', 'regex:/\A[A-Za-z0-9+\/]+={0,2}\z/'],
+            'encrypted' => ['required_if:type,text', ...$ciphertext],
+            'encryptedUsername' => ['required_if:type,credentials', 'array', 'list', 'min:1', 'max:10'],
+            'encryptedUsername.*' => ['required', ...$ciphertext],
+            'encryptedPassword' => ['required_if:type,credentials', 'array', 'list', 'min:1', 'max:10'],
+            'encryptedPassword.*' => ['required', ...$ciphertext],
         ]);
         $id = $validated['id'];
         unset($validated['id']);
