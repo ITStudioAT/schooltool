@@ -63,7 +63,7 @@ const props = defineProps({
     started: { type: Object, default: null },
     operation: { type: String, default: '' },
 })
-const emit = defineEmits(['checking'])
+const emit = defineEmits(['busy', 'saved'])
 
 const loginWindow = computed(() => Boolean(props.operation))
 const status = ref(initialStatus())
@@ -72,7 +72,8 @@ const inputError = ref('')
 const username = ref('')
 const sendingCredentials = ref(false)
 const credentialPending = computed(() => sendingCredentials.value || Boolean(status.value.login?.pending))
-const checking = computed(() => status.value.state === 'checking' && !status.value.loginReady)
+const busy = computed(() => ['queued', 'running'].includes(status.value.state)
+    || (status.value.state === 'checking' && !status.value.loginReady))
 const loginUrl = computed(() => {
     if (loginWindow.value || status.value.state !== 'checking' || !status.value.loginReady || !status.value.id) return ''
     return webuntisStoffLogin.url(props.courseDateId, { query: { operation: status.value.id } })
@@ -139,6 +140,9 @@ async function refresh(revision) {
         status.value = loginWindow.value && data.id !== props.operation
             ? { state: 'failed', message: 'Diese WebUntis-Anmeldung ist nicht mehr aktiv.' }
             : data
+        if (!loginWindow.value && data.state === 'saved' && data.id && data.id === props.started?.id) {
+            emit('saved', data.id)
+        }
     } catch {
         if (generation !== revision) return
     }
@@ -258,7 +262,7 @@ function pasteText(event) {
 
 onMounted(() => startPolling(props.started))
 watch(() => props.started, startPolling)
-watch(checking, active => emit('checking', active), { immediate: true })
+watch(busy, active => emit('busy', active), { immediate: true })
 onUnmounted(() => {
     generation++
     clearTimeout(timer)

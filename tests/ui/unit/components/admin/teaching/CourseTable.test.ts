@@ -3614,6 +3614,62 @@ describe('CourseTable hourly cancellation dialog', () => {
         }
     })
 
+    it.each([
+        { state: 'saved', edited: false, closes: true },
+        { state: 'saved', edited: true, closes: false },
+        { state: 'failed', edited: false, closes: false },
+    ])('only closes a confirmed WebUntis transfer without newer edits (%o)', async ({ state, edited, closes }) => {
+        vi.stubGlobal('location', new URL('https://schooltool.test/admin/teaching?panel=table&course=18'))
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const { wrapper, dates, date } = mountCancellationTable()
+        const table = wrapper.vm as unknown as {
+            openContentDialog: (lesson: unknown) => void
+            contentDialog: { content: string }
+        }
+        const notice = useNotificationStore()
+        const operation = { id: 'synthetic-transfer', state: 'queued', message: 'Die Stoffübertragung ist eingereiht.' }
+        const statusUrl = `/admin/teaching/course-dates/${date.id}/webuntis-stoff`
+        let status: Record<string, string> = { state: 'idle' }
+        const get = vi.mocked(axios.get).mockImplementation(async (url) => ({ data: url === statusUrl ? status : null }))
+        const post = vi.mocked(axios.post).mockResolvedValueOnce({ data: operation })
+        const lesson = { ...date, content: '<p>Beispielstoff</p>' }
+        vi.mocked(dates.update).mockResolvedValue(lesson)
+
+        try {
+            table.openContentDialog(lesson)
+            await flushPromises()
+            const dialog = wrapper.get('[data-testid="course-table-content-dialog"]')
+            status = operation
+            await dialog.findAll('v-card-actions v-btn')[2].trigger('click')
+            await flushPromises()
+            expect(dialog.get('[role="status"]').text()).toContain(operation.message)
+            expect(dialog.findAll('v-card-actions v-btn')[2].attributes('loading')).toBe('true')
+            expect(notice.notify).not.toHaveBeenCalled()
+
+            if (edited) table.contentDialog.content = '<p>Neuer ungespeicherter Text</p>'
+            status = { ...operation, state, message: state === 'saved' ? 'Gespeichert.' : 'WebUntis meldet einen Fehler.' }
+            await vi.advanceTimersByTimeAsync(1500)
+            await flushPromises()
+
+            expect(wrapper.find('[data-testid="course-table-content-dialog"]').exists()).toBe(!closes)
+            if (state === 'saved') {
+                expect(notice.notify).toHaveBeenCalledExactlyOnceWith({
+                    type: 'success', message: 'Stoff in Schooltool und WebUntis gespeichert.',
+                })
+            } else {
+                expect(notice.notify).not.toHaveBeenCalled()
+                expect(dialog.text()).toContain(status.message)
+            }
+            if (edited) expect(table.contentDialog.content).toBe('<p>Neuer ungespeicherter Text</p>')
+        } finally {
+            wrapper.unmount()
+            get.mockReset()
+            post.mockReset()
+            vi.useRealTimers()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('shows configured lesson start and end times in the date header and refreshes when times load', async () => {
         const { wrapper, courses } = mountCancellationTable([5])
         const date = (courses.selected_course as any).course_dates[0]

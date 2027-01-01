@@ -16,14 +16,14 @@ describe('homepage index visibility', () => {
             const notifyToolUnavailable = vi.fn()
             const context: Record<string, any> = {
                 ...component.methods,
-                config: { auth_check: authenticated },
-                schoolLicenceNames: ['Restaurant'],
+                config: { auth_check: authenticated, schoolLicences: [{ tool_key: 'Restaurant' }] },
                 selected_login_school: { short_name: 'TEST' },
                 toolStatuses: { Restaurant: 'active' },
                 restaurantModuleStatus: status,
                 $router: { push },
                 notifyToolUnavailable,
             }
+            context.licensedToolKeys = component.computed.licensedToolKeys.call(context)
             context.hasRestaurantHomepageAccess = component.computed.hasRestaurantHomepageAccess.call(context)
             context.canShowRestaurant = component.computed.canShowRestaurant.call(context)
 
@@ -51,7 +51,7 @@ describe('homepage index visibility', () => {
         const component = HomepageIndex as any
         const context = {
             ...component.methods,
-            schoolLicenceNames: ['StudentsTimetables'],
+            licensedToolKeys: ['StudentsTimetables'],
             studentsTimetablesModuleStatus: status,
             studentsTimetablesStatus: 'active',
         }
@@ -67,7 +67,7 @@ describe('homepage index visibility', () => {
         function visibleCardKeys(status: string) {
             const context = {
                 ...component.methods,
-                schoolLicenceNames: ['Anmeldetool', 'Lehrertool', 'Nachhilfetool', 'Restaurant'],
+                licensedToolKeys: ['Anmeldetool', 'Lehrertool', 'Nachhilfetool', 'Restaurant'],
                 registerModuleStatus: status,
                 teachingModuleStatus: status,
                 restaurantModuleStatus: status,

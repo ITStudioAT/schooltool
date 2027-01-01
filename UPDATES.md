@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.60.13
+
+- Nach bestätigter WebUntis-Übertragung schließt sich der Stoffdialog automatisch und Schooltool zeigt eine Erfolgsmeldung. Bei einem Fehler oder ungespeicherten Änderungen bleibt der Dialog geöffnet.
+- Die CI-Tests berücksichtigen die aktuellen Lizenzzuordnungen und die englischen SEPP-Weiterleitungen. Der WebUntis-Browsertest hat mehr Zeit für das nachgeladene Lehrstofffeld.
+
 ## 3.60.12
 
 - Die normale WebUntis-Anmeldung hat direkte Eingabefelder für Benutzername und Passwort. Eingaben erscheinen sofort, der Textcursor ist sichtbar und die Daten werden erst beim Anmelden verschlüsselt übertragen.

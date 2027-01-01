@@ -544,15 +544,12 @@ test('authenticated config resolves dashboard licences with a bulk query', funct
         ->assertSuccessful()
         ->assertJsonPath('is_auth', true);
 
-    $queries = collect(DB::getQueryLog())
-        ->pluck('query')
-        ->map(fn (string $query): string => strtolower($query));
+    $moduleLookups = collect(DB::getQueryLog())->filter(fn (array $entry): bool => str_contains(str_replace(['"', '`'], '', strtolower($entry['query'])), 'from licence_modules'));
 
-    $licenceQueries = $queries->filter(fn (string $query): bool => str_contains($query, 'from "licences"') || str_contains($query, 'from `licences`'));
-    $singleLicenceLookupQueries = $licenceQueries->filter(fn (string $query): bool => str_contains($query, '"name" =') || str_contains($query, '`name` ='));
-
-    expect($singleLicenceLookupQueries)->toHaveCount(0)
-        ->and($licenceQueries->contains(fn (string $query): bool => str_contains($query, '"name" in') || str_contains($query, '`name` in')))->toBeTrue();
+    expect($moduleLookups)->toHaveCount(1)
+        ->and($moduleLookups->first()['bindings'])->toEqualCanonicalizing([
+            'Anmeldetool', 'Lehrertool', 'Materialientool', 'Restaurant', 'StudentsTimetables', 'ABA',
+        ]);
 });
 
 test('config returns selected school when user has one', function () {

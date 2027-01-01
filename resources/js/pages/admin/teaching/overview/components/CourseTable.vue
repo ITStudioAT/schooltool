@@ -1154,7 +1154,8 @@
                         :key="contentDialog.courseDate.id"
                         :course-date-id="Number(contentDialog.courseDate.id)"
                         :started="contentDialog.webUntisTransfer"
-                        @checking="contentDialog.webUntisChecking = $event" />
+                        @busy="contentDialog.webUntisBusy = $event"
+                        @saved="finishWebUntisContentTransfer" />
                     <v-alert v-if="contentDialog.webUntisError" type="warning" variant="tonal" role="alert">
                         {{ contentDialog.webUntisError }}
                     </v-alert>
@@ -1189,8 +1190,8 @@
                         color="primary"
                         variant="flat"
                         min-height="44"
-                        :disabled="contentSaving || contentDialog.webUntisChecking || Boolean(webUntisContentHint)"
-                        :loading="contentSavingToWebUntis || contentDialog.webUntisChecking"
+                        :disabled="contentSaving || contentDialog.webUntisBusy || Boolean(webUntisContentHint)"
+                        :loading="contentSavingToWebUntis || contentDialog.webUntisBusy"
                         @click="saveContentDialog(true, true)">
                         Speichern + Webuntis
                     </v-btn>
@@ -5788,6 +5789,15 @@ export default {
                 open: false,
             }
         },
+        finishWebUntisContentTransfer(operation) {
+            if (this.contentDialog.webUntisTransfer?.id !== operation) return
+
+            const savedDraft = this.contentDialog.webUntisSaved?.draft
+            this.contentDialog.webUntisTransfer = null
+            this.contentDialog.webUntisBusy = false
+            this.notificationStore.notify({ type: 'success', message: 'Stoff in Schooltool und WebUntis gespeichert.' })
+            if ((this.contentDialog.content ?? '') === savedDraft) this.closeContentDialog()
+        },
         async navigateContentDialogDate(offset) {
             if (this.contentSaving || ![-1, 1].includes(Number(offset))) return
 
@@ -5849,7 +5859,9 @@ export default {
                         })
                         if (result?.id && result?.state) {
                             this.contentDialog.webUntisTransfer = result
-                            this.contentDialog.webUntisChecking = result.state === 'checking' && !result.loginReady
+                            this.contentDialog.webUntisBusy = result.state === 'checking'
+                                ? !result.loginReady
+                                : ['queued', 'running'].includes(result.state)
                             return true
                         }
                         if (result?.ok !== true) {

@@ -26,10 +26,10 @@ describe('WebUntisOnlineStatus', () => {
         const wrapper = mount(WebUntisOnlineStatus, { props: { courseDateId: 321, started: checking } })
         await flushPromises()
 
-        expect(wrapper.emitted('checking')?.at(-1)).toEqual([true])
+        expect(wrapper.emitted('busy')?.at(-1)).toEqual([true])
         expect(wrapper.find('v-btn').exists()).toBe(false)
         await vi.advanceTimersByTimeAsync(1500)
-        expect(wrapper.emitted('checking')?.at(-1)).toEqual([false])
+        expect(wrapper.emitted('busy')?.at(-1)).toEqual([false])
         expect(wrapper.find('img').exists()).toBe(false)
         expect(axios.get).toHaveBeenLastCalledWith('/admin/teaching/course-dates/321/webuntis-stoff', { params: { frame: 0 } })
 

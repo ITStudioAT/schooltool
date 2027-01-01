@@ -285,4 +285,4 @@ test.each(['direktes Feld', 'nachgeladener Dialog'])('saves and confirms only Le
     } finally {
         await browser.close();
     }
-});
+}, 15_000);

@@ -80,9 +80,9 @@ describe('release changelog', () => {
         expect(page.querySelector('#weitere-informationen')).not.toBeNull()
     })
 
-    it.each(['', 'en/'])('publishes the SEPP documentation name and description for locale %s', (locale) => {
+    it('publishes the SEPP name and description in the German instructions', () => {
         const documentationRoot = resolve('public/documentation')
-        const moduleRoot = join(documentationRoot, locale, 'schuelerstundenplaene')
+        const moduleRoot = join(documentationRoot, 'schuelerstundenplaene')
         const landingPage = readFileSync(join(moduleRoot, 'index.html'), 'utf8')
 
         expect(landingPage).toContain('<h1>SEPP</h1>')
@@ -96,8 +96,25 @@ describe('release changelog', () => {
             expect(html).not.toContain('Schülerstundenpläne')
         }
 
+    })
+
+    it('redirects each English SEPP documentation entry to the corresponding German instructions', () => {
+        const moduleRoot = resolve('public/documentation/en/schuelerstundenplaene')
+        const pages = readdirSync(moduleRoot, { recursive: true }).filter((path) => String(path).endsWith('index.html'))
+        expect(pages.length).toBeGreaterThan(1)
+
+        for (const path of pages) {
+            const target = `/documentation/schuelerstundenplaene/${String(path).replaceAll('\\', '/').replace(/index\.html$/, '')}`
+            const html = readFileSync(join(moduleRoot, String(path)), 'utf8')
+            expect(html).toContain('<h1>SEPP documentation</h1>')
+            expect(html).toContain(`http-equiv="refresh" content="0; url=${target}"`)
+            expect(html).toContain(`href="${target}" hreflang="de"`)
+        }
+    })
+
+    it.each(['', 'en/'])('uses the SEPP navigation label for locale %s', (locale) => {
         for (const path of ['index.html', 'releases/index.html']) {
-            const html = readFileSync(join(documentationRoot, locale, path), 'utf8')
+            const html = readFileSync(resolve('public/documentation', locale, path), 'utf8')
             expect(html).toContain('>SEPP</a>')
             expect(html).not.toContain('Schülerstundenpläne')
         }
