@@ -45,25 +45,25 @@ class RunLocalAbsenceWorkflow implements ShouldBeEncrypted, ShouldQueue
         $includeOutlook = $this->includeOutlook ?? true;
         abort_unless(app()->isLocal() && ! $owner->isExplicitlyInactive()
             && array_diff($classes, $administration->headClasses($owner)) === [], 403);
-        if ($includeOutlook) {
-            abort_unless($owner->hasAnyRole($access->roleNamesForScope('admin_or_super_admin_access')), 403);
-            abort_unless(hash_equals($this->accountFingerprint, hash('sha256', json_encode($outlook->accounts($owner), JSON_THROW_ON_ERROR))), 409);
-        }
+
+        $recordStep = function (?string $step) use ($workflow, $owner, &$state): void {
+            if (($state['action'] ?? null) === $step) {
+                return;
+            }
+            $state['action'] = $step;
+            $workflow->save($owner, $state);
+        };
 
         $state['stage'] = 'webuntis';
-        $workflow->save($owner, $state);
         foreach ($classes as $index => $className) {
             $state['active_class'] = $className;
-            $state['action'] = 'prepare';
-            $workflow->save($owner, $state);
+            $recordStep('prepare');
             $state['import'] = $webUntis->run($owner, $className,
-                progress: function (string $step) use ($workflow, $owner, &$state): void {
-                    $state['action'] = $step;
-                    $workflow->save($owner, $state);
-                },
+                progress: $recordStep,
                 includeInbox: $index === array_key_last($classes),
             );
             abort_if(isset($state['import']['login']), 409);
+            $recordStep(null);
             $state['completed'][] = 'Fehlzeiten für '.$className.' aktualisiert.';
             $workflow->save($owner, $state);
         }
@@ -78,13 +78,32 @@ class RunLocalAbsenceWorkflow implements ShouldBeEncrypted, ShouldQueue
 
             return;
         }
+        if (! $owner->hasAnyRole($access->roleNamesForScope('admin_or_super_admin_access'))
+            || ! hash_equals($this->accountFingerprint, hash('sha256', json_encode($outlook->accounts($owner), JSON_THROW_ON_ERROR)))) {
+            $state['stage'] = 'done';
+            $state['completed'][] = 'Die Outlook-Einstellungen haben sich geändert. Starte den E-Mail-Abruf bei Bedarf unter E-Mails.';
+            $workflow->save($owner, $state);
+
+            return;
+        }
+
         $state['stage'] = 'outlook';
-        $workflow->save($owner, $state);
-        abort_unless(hash_equals($this->accountFingerprint, hash('sha256', json_encode($outlook->accounts($owner), JSON_THROW_ON_ERROR))), 409);
-        $state['mailboxes'] = $outlook->parentMailForAll($owner, $administration, $classes);
+        $recordStep('outlook_prepare');
+        $state['mailboxes'] = $outlook->parentMailForAll($owner, $administration, $classes, $recordStep);
+        $recordStep(null);
+        $openedSlots = array_column(array_filter($state['mailboxes'], fn (array $mailbox): bool => $mailbox['status'] === 'opened'), 'slot');
+        if ($openedSlots !== []) {
+            $postfach = count($openedSlots) === 1 ? 'Outlook-Postfach '.$openedSlots[0] : 'Outlook-Postfächer '.implode(', ', $openedSlots);
+            $state['message'] = 'Offene Fehlzeiten sind gespeichert. Bitte melde dich für '.$postfach.' im Microsoft-Fenster an und starte den E-Mail-Abruf erneut.';
+        }
+        if (in_array('login_required', array_column($state['mailboxes'], 'status'), true)) {
+            $state['message'] = trim(($state['message'] ?? '').' Weitere Anmeldungen kannst du unter E-Mails öffnen.');
+        }
         foreach ($state['mailboxes'] as $mailbox) {
             $state['completed'][] = match ($mailbox['status']) {
                 'ready' => 'Outlook-Postfach '.$mailbox['slot'].' ausgewertet.',
+                'opened' => 'Microsoft-Anmeldung für Outlook-Postfach '.$mailbox['slot'].' geöffnet.',
+                'login_required' => 'Outlook-Postfach '.$mailbox['slot'].': Bitte unter E-Mails bei Microsoft anmelden.',
                 'partial' => 'Outlook-Postfach '.$mailbox['slot'].' teilweise gespeichert. Der Abrufzeitpunkt bleibt gespeichert.',
                 'no_open_absences' => 'Outlook-Postfach '.$mailbox['slot'].': keine offenen Fehlzeiten in den geprüften Klassen.',
                 default => 'Outlook-Postfach '.$mailbox['slot'].' konnte nicht vollständig ausgewertet werden.',

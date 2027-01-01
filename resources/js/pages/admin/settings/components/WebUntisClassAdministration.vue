@@ -33,26 +33,23 @@
         <p v-if="notice || (importStep && !loginDialogOpen)" class="mb-3" role="status">
             {{ importStep && !loginDialogOpen ? importStep : notice }}
         </p>
-        <div v-if="workflow || accessChecks.length" class="mb-3" aria-live="polite">
-            <p v-if="workflow">{{ workflowAction }}</p>
-            <details v-if="workflow?.completed.length" class="mt-1">
-                <summary>Abgeschlossene Schritte</summary>
-                <ul class="ps-5">
-                    <li v-for="step in workflow.completed" :key="step">{{ step }}</li>
-                </ul>
-            </details>
-            <ul v-if="accessChecks.length" class="ps-5">
-                <li v-for="check in accessChecks" :key="check.slot">
-                    Outlook-Postfach {{ check.slot }} · {{ accessLabels[check.status] || 'Zugriff fehlgeschlagen' }}
-                </li>
-            </ul>
-            <p v-if="workflow?.message" role="alert">{{ workflow.message }}</p>
-        </div>
+        <v-card v-if="workflow" variant="outlined" class="kv-webuntis__workflow mb-3 pa-4"
+            aria-label="Abrufstatus" aria-live="polite">
+            <p class="font-weight-medium">{{ workflowAction }}</p>
+            <p v-if="workflow.message" class="mt-2" role="alert">{{ workflow.message }}</p>
+        </v-card>
         <template v-if="section === 'overview'">
             <dl class="kv-webuntis__counts mb-4">
                 <div><dt>Fehlzeiten</dt><dd>{{ overview ? sortedAbsences.length : '–' }}</dd></div>
                 <div><dt>Nachrichten</dt><dd>{{ overview ? overview.archived_messages.length : '–' }}</dd></div>
                 <div v-if="canShowEmails"><dt>E-Mails</dt><dd>{{ emailCount ?? '–' }}</dd></div>
+                <div>
+                    <dt>Prüfdatum</dt>
+                    <dd class="kv-webuntis__check-date">
+                        {{ checkDate ? formatMessageDate(checkDate) : '–' }}
+                    </dd>
+                    <small v-if="checkDate">Nachrichten und E-Mails ab diesem Zeitpunkt prüfen</small>
+                </div>
             </dl>
             <v-btn color="primary" prepend-icon="mdi-refresh" class="text-none"
                 :loading="(importing && !applyingDecisions) || workflowRunning" :disabled="loading || importing || !overview || saving || loginDialogOpen"
@@ -136,7 +133,7 @@
                 </div>
                 <v-table v-if="completedAbsences.length" density="compact" class="kv-webuntis__table">
                     <thead>
-                        <tr><th>Datum</th><th>Zeitraum</th><th>Klasse</th><th>Schüler/in</th><th>Status in Schooltool</th><th>Quelle</th><th>Prüfergebnis</th><th>Notiz</th><th>Aktion</th></tr>
+                        <tr><th>Datum</th><th>Zeitraum</th><th>Klasse</th><th>Schüler/in</th><th>Status in Schooltool</th><th>Status in WebUntis</th><th>Eingelesen am</th><th>Eltern informiert</th><th>Prüfergebnis</th><th>Notiz</th><th>Aktion</th></tr>
                     </thead>
                     <tbody>
                         <tr v-for="absence in completedAbsences" :key="absence.id">
@@ -145,7 +142,9 @@
                             <td>{{ absence.class_name }}</td>
                             <td>{{ absence.student_name }}</td>
                             <td>{{ reviewLabels[reviewStatus(absence)] }}</td>
-                            <td>{{ absence.webuntis_open === null ? 'Manuell' : absence.webuntis_open ? 'WebUntis · offen' : 'WebUntis · nicht mehr offen gemeldet' }}</td>
+                            <td>{{ absence.webuntis_open === null ? '–' : statusLabels[absence.webuntis_status] || 'Nicht bestätigt' }}</td>
+                            <td>{{ absence.webuntis_imported_at ? formatMessageDate(absence.webuntis_imported_at) : '–' }}</td>
+                            <td>{{ parentNotificationLabel(absence.webuntis_parent_notification) }}</td>
                             <td>
                                 <AbsenceEvidenceReview v-if="absence.evidence_review" :review="absence.evidence_review" />
                                 <span v-else>–</span>
@@ -237,7 +236,7 @@
                                 item-title="label" item-value="id" :disabled="saving || !overview.webuntis_reasons?.length"
                                 :error-messages="errors.webuntis_reason_id" />
                             <p v-if="!overview.webuntis_reasons?.length" class="text-body-2 mb-3">
-                                Die Kategorien werden beim nächsten erfolgreichen WebUntis-Abruf geladen.
+                                Starte „Neues herunterladen“, um die WebUntis-Kategorien zu laden.
                             </p>
                             <p class="text-caption mb-3">Die Entscheidung wird in Schooltool gespeichert.</p>
                         </template>
@@ -318,6 +317,7 @@ const messageDateFormatter = new Intl.DateTimeFormat('de-AT', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Vienna',
 })
 const overview = ref(null)
+const checkDate = computed(() => overview.value?.review_date)
 const lastDownloadAt = ref(null)
 const loading = ref(false)
 const saving = ref(false)
@@ -336,33 +336,30 @@ const importSteps = {
     validate: 'Der Fehlzeitenbericht wird geprüft …',
     save: 'Die Fehlzeiten werden zugeordnet und gespeichert …',
     webuntis_access_ok: 'WebUntis-Zugang geprüft.',
-    outlook_access: 'WebUntis-Zugang geprüft. Outlook-Postfächer werden geprüft …',
-    outlook_access_only: 'Outlook-Postfächer werden geprüft …',
+    outlook_prepare: 'Outlook-Postfächer und Suchzeitraum werden ermittelt …',
+    outlook_contacts: 'Elternkontakte für die E-Mail-Suche werden ermittelt …',
+    outlook_search: 'Die Outlook-Postfächer werden parallel durchsucht …',
+    outlook_review: 'Outlook-Treffer werden den Fehlzeiten zugeordnet …',
+    outlook_save: 'Passende E-Mails werden gespeichert …',
 }
 const workflowLabels = {
-    queued: 'Zugänge geprüft. Der Auftrag wartet in der Warteschlange.',
+    queued: 'WebUntis-Zugang geprüft. Der Abruf startet im Hintergrund.',
     webuntis: 'Offene Fehlzeiten werden aus WebUntis übernommen …',
     outlook: 'Outlook wird nach E-Mails zu offenen Fehlzeiten durchsucht …',
     done: 'Hintergrundauftrag beendet.',
     failed: 'Hintergrundauftrag abgebrochen.',
 }
-const accessLabels = {
-    ready: 'Zugang geprüft',
-    opened: 'Bei Microsoft im geöffneten Fenster anmelden und danach erneut starten',
-    login_required: 'Anmeldung im Microsoft-Fenster abschließen',
-    restart_required: 'Das frühere Outlook-Fenster schließen und erneut starten',
-    account_unverified: 'Konto konnte nicht bestätigt werden',
-}
 const workflow = ref(null)
-const accessChecks = ref([])
 const workflowRunning = computed(() => ['queued', 'webuntis', 'outlook'].includes(workflow.value?.stage))
 const workflowAction = computed(() => {
     const state = workflow.value
-    if (state?.stage === 'webuntis' && state.active_class) {
-        return [`Klasse ${state.active_class}`, importSteps[state.action] ?? workflowLabels.webuntis].join(' · ')
+    const currentAction = importSteps[state?.action]
+    if (state?.stage === 'failed' && currentAction) {
+        return `Hintergrundauftrag abgebrochen bei: ${currentAction}`
     }
+    const label = currentAction ?? workflowLabels[state?.stage]
 
-    return workflowLabels[state?.stage]
+    return state?.active_class ? `Klasse ${state.active_class} · ${label}` : label
 })
 const refreshAllClasses = ref(false)
 const loginDialogOpen = ref(false)
@@ -413,6 +410,15 @@ function formatMessageDate(date) {
     return messageDateFormatter.format(new Date(date))
 }
 
+function parentNotificationLabel(notification) {
+    if (!notification) return '-'
+    if (!notification.notified) return 'Nein'
+    if (!notification.at) return 'Ja'
+    return notification.at.length === 10
+        ? dateFormatter.format(parseLocalDate(notification.at))
+        : formatMessageDate(notification.at)
+}
+
 async function load(className) {
     loadRequest?.abort()
     const request = new AbortController()
@@ -444,7 +450,6 @@ async function refreshAll() {
     if (!overview.value || importing.value || workflowRunning.value || loading.value) return
     applyingDecisions.value = false
     workflow.value = null
-    accessChecks.value = []
     refreshAllClasses.value = true
     if (overview.value.can_import) {
         await loadFromWebUntis(null, true)
@@ -506,11 +511,12 @@ async function monitorWorkflow() {
     try {
         const { data } = await axios.get(workflowStatus.url(), { signal: lifetime.signal })
         const wasRunning = workflowRunning.value
-        if (!workflow.value && !['queued', 'webuntis', 'outlook'].includes(data.workflow?.stage)) return
+        const outlookStarted = workflow.value?.stage !== 'outlook' && data.workflow?.stage === 'outlook'
         workflow.value = data.workflow
         if (workflowRunning.value) {
-            workflowTimer = setTimeout(monitorWorkflow, 1500)
-        } else if (wasRunning) {
+            workflowTimer = setTimeout(monitorWorkflow, 1000)
+        }
+        if (outlookStarted || (wasRunning && !workflowRunning.value)) {
             await load(overview.value?.class_name)
             emit('refreshed')
         }
@@ -526,7 +532,6 @@ async function loadFromWebUntis(login = null, downloadStarted = false) {
         || importing.value || saving.value || workflowRunning.value) return
     importing.value = true
     notice.value = ''
-    accessChecks.value = []
     importStep.value = applyingDecisions.value ? importSteps.decisions : 'Der WebUntis-Abruf wird gestartet …'
     const className = refreshAllClasses.value ? overview.value.head_classes[0] : overview.value.class_name
     try {
@@ -541,7 +546,6 @@ async function loadFromWebUntis(login = null, downloadStarted = false) {
         const data = await streamWebUntisImport(request)
         if (data.last_download_at) lastDownloadAt.value = data.last_download_at
         if (data.login) {
-            accessChecks.value = data.access_checks ?? []
             loginChallenge.value = data.login
             loginError.value = login ? data.message : ''
             loginDialogOpen.value = true
@@ -550,13 +554,15 @@ async function loadFromWebUntis(login = null, downloadStarted = false) {
         }
         loginDialogOpen.value = false
         loginChallenge.value = null
+        if ((data.workflow || data.access_failed) && !overview.value?.webuntis_reasons?.length) {
+            await load(overview.value?.class_name)
+        }
         if (data.workflow) {
             workflow.value = data.workflow
             void monitorWorkflow()
             return
         }
         if (data.access_failed) {
-            accessChecks.value = data.access_failed
             notice.value = data.message
             return
         }
@@ -729,6 +735,11 @@ onBeforeUnmount(() => {
     border-radius: 12px;
 }
 
+.kv-webuntis__workflow {
+    border-color: var(--v4-line, var(--admin-page-border));
+    border-radius: 8px;
+}
+
 .kv-webuntis__class {
     flex: 0 1 270px;
     min-width: 180px;
@@ -756,5 +767,9 @@ onBeforeUnmount(() => {
     font-size: 1.8rem;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
+}
+
+.kv-webuntis__counts .kv-webuntis__check-date {
+    font-size: 1.15rem;
 }
 </style>

@@ -8,7 +8,7 @@ import { expect, it } from 'vitest'
 const require = createRequire(import.meta.url)
 const {
     browserError, isOutlookInbox, latestSubjects, readAccountsTogether, readFromOpenWindow, readInboxResponse,
-    readStartup, rememberLoginFromResult, rememberedLoginName, serveOpenWindow,
+    readStartup, rememberLoginFromResult, rememberedLoginName, serveOpenWindow, waitForOutlookSignIn,
 } = require('../../../../scripts/local-outlook-pilot.cjs')
 const { bodyQueries, loadMatchedContents, parentMailRequest, readParentMail } = require('../../../../scripts/outlook-parent-mail.cjs')
 
@@ -295,4 +295,34 @@ it('returns the five latest subjects while keeping distinct messages with the sa
 
     expect(latestSubjects(messages)).toEqual(['Repeated subject', 'Repeated subject', 'Synthetic 6', 'Synthetic 5', 'Synthetic 4'])
     expect(latestSubjects([{ id: 'without-date', subject: 'Unknown', received: '' }])).toBeNull()
+})
+
+it('uses a saved Outlook session after Microsoft silently redirects to the inbox', async () => {
+    let url = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+    const page = {
+        isClosed: () => false,
+        url: () => url,
+        locator: () => ({
+            filter: () => ({
+                first: () => ({
+                    isVisible: async () => {
+                        url = 'https://outlook.cloud.microsoft/mail/0/inbox/'
+                        return false
+                    },
+                }),
+            }),
+        }),
+    }
+
+    await expect(waitForOutlookSignIn(page)).resolves.toBe('ready')
+})
+
+it('requires a new Outlook login when Microsoft continues to show an interactive form', async () => {
+    const page = {
+        isClosed: () => false,
+        url: () => 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+        locator: () => ({ filter: () => ({ first: () => ({ isVisible: async () => true }) }) }),
+    }
+
+    await expect(waitForOutlookSignIn(page)).resolves.toBe('login_required')
 })

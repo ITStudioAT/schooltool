@@ -180,27 +180,20 @@ it('archives complete Outlook content and advances the date only for complete po
     }
 })->skip(PHP_OS_FAMILY !== 'Windows', 'The Outlook pilot uses local Windows profiles.');
 
-it('queues the coordinated run only after successful WebUntis and Outlook checks', function () {
+it('queues all selected WebUntis classes without waiting for Outlook sign-in', function () {
     Queue::fake();
     $owner = new User;
     $owner->forceFill(['id' => random_int(100000, 900000), 'school_id' => 40, 'schoolyear_id' => 17]);
     $webUntis = Mockery::mock(WebUntisOpenAbsenceImport::class);
     $classes = ['3A', '3B'];
-    $webUntis->shouldReceive('run')->twice()->with($owner, '3A', null, null, true, $classes)->andReturn(['ok' => true]);
+    $webUntis->shouldReceive('run')->once()->with($owner, '3A', null, null, true, $classes)->andReturn(['ok' => true]);
     $outlook = Mockery::mock(LocalOutlookPilot::class);
     $outlook->shouldReceive('accounts')->andReturn(['example@cdgym.at', 'example@bildung.gv.at']);
-    $outlook->shouldReceive('checkAccounts')->once()->with($owner)->andReturn([
-        ['slot' => 1, 'status' => 'ready'], ['slot' => 2, 'status' => 'login_required'],
-    ]);
-    $outlook->shouldReceive('checkAccounts')->once()->with($owner)->andReturn([
-        ['slot' => 1, 'status' => 'ready'], ['slot' => 2, 'status' => 'ready'],
-    ]);
+    $outlook->shouldNotReceive('checkAccounts');
     $workflow = new LocalAbsenceWorkflow($webUntis, $outlook);
     try {
-        expect($workflow->start($owner, '3A', null, null, $classes)['access_failed'][1]['status'])->toBe('login_required');
-        Queue::assertNothingPushed();
         $state = $workflow->start($owner, '3A', null, null, $classes)['workflow'];
-        expect($state['stage'])->toBe('queued')->and($state['completed'])->toHaveCount(3);
+        expect($state['stage'])->toBe('queued')->and($state['completed'])->toBe(['WebUntis-Zugang geprüft.']);
         Queue::assertPushedOn('default', RunLocalAbsenceWorkflow::class,
             fn ($job) => $job->runId === $state['id'] && $job->classes === $classes);
     } finally {

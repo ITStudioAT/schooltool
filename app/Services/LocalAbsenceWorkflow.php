@@ -42,28 +42,21 @@ class LocalAbsenceWorkflow
             if ($webUntis['ok'] ?? false) {
                 $progress?->__invoke('webuntis_access_ok');
             }
-            if ($includeOutlook) {
-                $progress?->__invoke(($webUntis['ok'] ?? false) ? 'outlook_access' : 'outlook_access_only');
-            }
-            $accounts = $includeOutlook ? $this->outlook->accounts($owner) : [];
-            $checks = $includeOutlook ? $this->outlook->checkAccounts($owner) : [];
             if (isset($webUntis['login'])) {
-                return [...$webUntis, 'access_checks' => $checks];
+                return $webUntis;
             }
             if ($webUntisIssue !== null) {
-                return ['access_failed' => $checks, 'message' => $webUntisIssue];
+                return ['access_failed' => [], 'message' => $webUntisIssue];
             }
-            if (in_array(true, array_map(fn (array $mailbox): bool => $mailbox['status'] !== 'ready', $checks), true)) {
-                return ['access_failed' => $checks, 'message' => 'Outlook-Anmeldung oder Zugriff für die angegebenen Postfächer prüfen.'];
-            }
-            abort_if($includeOutlook && $accounts !== $this->outlook->accounts($owner), 409, 'Die gespeicherten Postfächer wurden während der Zugangsprüfung geändert.');
+
+            $accounts = $includeOutlook ? $this->outlook->accounts($owner) : [];
 
             $state = [
                 'id' => (string) Str::uuid(),
                 'class_name' => $className,
                 'classes' => $classes,
                 'stage' => 'queued',
-                'completed' => ['WebUntis-Zugang geprüft.', ...array_map(fn (array $check): string => 'Outlook-Postfach '.$check['slot'].' geprüft.', $checks)],
+                'completed' => ['WebUntis-Zugang geprüft.'],
             ];
             $this->save($owner, $state);
             try {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import absenceReport from '../../../../scripts/webuntis-absence-report.cjs'
 import reportDownload from '../../../../scripts/local-webuntis-download.cjs'
 import messages from '../../../../scripts/webuntis-inbox.cjs'
 import absenceDecisions from '../../../../scripts/webuntis-absence-decisions.cjs'
@@ -30,6 +31,15 @@ it('allows exactly the selected WebUntis interval and submitted decision values'
     }
     body.append('absenceId', '42')
     expect(isAllowed(body)).toBe(false)
+})
+
+it('recognizes WebUntis status abbreviations and explicit parental notifications', () => {
+    expect(absenceDecisions.rowStatusIs('entsch. / 360267', 'entschuldigt')).toBe(true)
+    expect(absenceDecisions.rowStatusIs('nicht entsch. / 360267', 'entschuldigt')).toBe(false)
+    expect(absenceDecisions.parentNotification('Nein')).toEqual({ notified: false, at: null })
+    expect(absenceDecisions.parentNotification('Ja')).toEqual({ notified: true, at: null })
+    expect(absenceDecisions.parentNotification('Ja, 02.01.2027, 08:15')).toEqual({ notified: true, at: '2027-01-02T08:15' })
+    expect(absenceDecisions.parentNotification('–')).toBeNull()
 })
 
 it('preserves the full WebUntis message when the same item occurs in the confirmation list', () => {
@@ -64,6 +74,23 @@ function csvResponse(body = currentCsv) {
 }
 
 describe('WebUntis report download', () => {
+    it('clears a previously selected student using the decorated all-students option', async () => {
+        const selectOption = vi.fn()
+        const frame = {
+            locator: () => ({
+                evaluate: async () => [
+                    { label: '- Alle -', value: '-3', disabled: false },
+                    { label: 'Testperson', value: '42', disabled: false },
+                ],
+                inputValue: async () => '42',
+                selectOption,
+            }),
+        }
+
+        await expect(absenceReport.selectAll(frame, 'studentId')).resolves.toBe('-3')
+        expect(selectOption).toHaveBeenCalledWith('-3')
+    })
+
     it('downloads the completed report identified by the current request', async () => {
         const started = jsonResponse({ finished: false, messageId: 42 })
         const status = jsonResponse({ pollingJobs: [

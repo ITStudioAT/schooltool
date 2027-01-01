@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\RunLocalAbsenceWorkflow;
 use App\Models\AbsenceCorrespondence;
 use App\Models\Import116;
 use App\Models\School;
@@ -10,11 +11,15 @@ use App\Models\User;
 use App\Models\WebUntisAbsence;
 use App\Models\WebUntisInboxCheck;
 use App\Services\AbsenceEvidenceReview;
+use App\Services\LocalOutlookPilot;
 use App\Services\WebUntisAbsenceReasons;
 use App\Services\WebUntisInbox;
+use App\Services\WebUntisOpenAbsenceImport;
 use App\Services\WebUntisStoffService;
+use App\Support\LocalAbsenceStartDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
@@ -335,6 +340,20 @@ it('reviews original intervals with earlier evidence and exposes relevant attach
     $this->actingAs($other, 'web')->get($url)->assertNotFound();
 });
 
+it('makes the WebUntis categories available after the access check', function () {
+    [$head] = webUntisFixture();
+    $this->travelTo(now('Europe/Vienna')->setDate(2027, 1, 5));
+    config(['cache.stores.file' => ['driver' => 'array']]);
+    $categories = [['id' => '21', 'label' => 'Krankheit']];
+    $this->mock(WebUntisStoffService::class)->shouldReceive('readAbsences')->once()
+        ->withArgs(fn (...$args): bool => ($args[2]['loadReasons'] ?? false) && ($args[5] ?? false))
+        ->andReturn(['ok' => true, 'reasons' => $categories]);
+
+    expect(app(WebUntisOpenAbsenceImport::class)->run($head, '3A', checkOnly: true))->toBe(['ok' => true]);
+    $this->actingAs($head, 'web')->getJson('/admin/verwaltung/webuntis')
+        ->assertOk()->assertJsonPath('webuntis_reasons', $categories);
+});
+
 it('retains a manual decision and validates its WebUntis category against the school catalogue', function () {
     config(['cache.stores.file' => ['driver' => 'array']]);
     [$head, , , $student] = webUntisFixture();
@@ -366,10 +385,60 @@ it('retains a manual decision and validates its WebUntis category against the sc
     expect($absence->fresh()->decided_at)->not->toBeNull();
 });
 
+it('saves the open WebUntis absence before reporting that Outlook needs a login', function () {
+    Queue::fake();
+    config(['app.url' => 'http://localhost:8000', 'cache.stores.file' => ['driver' => 'array']]);
+    $this->travelTo(CarbonImmutable::parse('2027-01-08 13:15:00', 'Europe/Vienna'));
+    [$head, , , $student] = webUntisFixture();
+    $head->assignRole(Role::findOrCreate('admin', 'web'));
+    $this->actingAs($head, 'web')->withServerVariables(['REMOTE_ADDR' => '127.0.0.1', 'SERVER_ADDR' => '127.0.0.1']);
+    $url = 'http://localhost:8000/admin/verwaltung/webuntis/fehlzeiten/importieren';
+
+    $browser = $this->mock(WebUntisStoffService::class);
+    $browser->shouldReceive('readAbsences')->once()->withArgs(fn (...$args): bool => $args[5] === true)
+        ->andReturn(['ok' => true]);
+    $browser->shouldReceive('readAbsences')->once()->withArgs(fn (...$args): bool => $args[5] === false)
+        ->andReturnUsing(function ($user, $url, $scope, $login, $progress): array {
+            $progress('report');
+            $progress('download');
+
+            return [
+                'ok' => true,
+                'csv' => "Langname\tVorname\tKlasse\tBeginndatum\tBeginnzeit\tEnddatum\tEndzeit\tStatus\n"
+                    ."Beispiel\tAva\t3A\t21.10.2026\t07:45\t21.10.2026\t07:52\t[offen]\n",
+            ];
+        });
+    $outlook = $this->mock(LocalOutlookPilot::class);
+    $outlook->shouldReceive('accounts')->andReturn(['example@cdgym.at']);
+    $outlook->shouldReceive('parentMailForAll')->once()->andReturnUsing(function ($user, $administration, $classes, $progress) use ($student): array {
+        $progress('outlook_search');
+        expect(WebUntisAbsence::query()->where('student_code', $student->student_code)->where('webuntis_open', true)->exists())->toBeTrue();
+
+        return [['slot' => 2, 'status' => 'opened']];
+    });
+
+    $this->postJson($url, ['class_name' => '3A', 'queued' => true, 'all_classes' => true, 'download_started' => true])
+        ->assertOk()->assertJsonPath('workflow.stage', 'queued');
+
+    app()->instance('env', 'local');
+    try {
+        $this->app->call([Queue::pushed(RunLocalAbsenceWorkflow::class)->sole(), 'handle']);
+    } finally {
+        app()->instance('env', 'testing');
+    }
+    $this->getJson('http://localhost:8000/admin/verwaltung/webuntis/abrufstatus')->assertOk()
+        ->assertJsonPath('workflow.stage', 'done')
+        ->assertJsonPath('workflow.import.added', 1)
+        ->assertJsonPath('workflow.action', null)
+        ->assertJsonPath('workflow.message', 'Offene Fehlzeiten sind gespeichert. Bitte melde dich für Outlook-Postfach 2 im Microsoft-Fenster an und starte den E-Mail-Abruf erneut.');
+});
+
 it('keeps the download timestamp separate from confirmed WebUntis decisions', function () {
     config(['app.url' => 'http://localhost:8000', 'cache.stores.file' => ['driver' => 'array']]);
     $this->travelTo(CarbonImmutable::parse('2027-01-08 13:15:00', 'Europe/Vienna'));
     [$head, , , $student] = webUntisFixture();
+    $initialDate = '2026-12-19T23:00:00.000000Z';
+    app(LocalAbsenceStartDate::class)->setReviewDate($head, CarbonImmutable::parse($initialDate));
     $values = [
         'school_id' => $head->school_id, 'schoolyear_id' => $head->schoolyear_id, 'class_name' => '3A',
         'student_code' => $student->student_code, 'student_name' => 'Ava Beispiel',
@@ -386,20 +455,35 @@ it('keeps the download timestamp separate from confirmed WebUntis decisions', fu
         ->andReturn(['ok' => true, 'csv' => "Langname\tVorname\tKlasse\tBeginndatum\tBeginnzeit\tEnddatum\tEndzeit\tStatus\n"]);
     $stamp = '2027-01-08T12:15:00.000000Z';
     $this->postJson($url, ['class_name' => '3A', 'download_started' => true])->assertOk()->assertJsonPath('last_download_at', $stamp);
+    $this->getJson('/admin/verwaltung/webuntis')->assertJsonPath('review_date', $initialDate);
 
     $open = WebUntisAbsence::query()->create([
         ...$values, 'status' => 'open', 'webuntis_key' => str_repeat('c', 64), 'request_id' => (string) Str::uuid(),
     ]);
-    $browser->shouldReceive('readAbsences')->once()->withArgs(fn (...$args): bool => array_column($args[2]['decisions'], 'id') === [$decided->id]
+    $browser->shouldReceive('readAbsences')->twice()->withArgs(fn (...$args): bool => array_column($args[2]['decisions'], 'id') === [$decided->id]
         && $args[2]['decisions'][0]['status'] === 'unexcused'
         && $args[2]['decisions'][0]['reason']['id'] === '21'
         && $args[2]['decisions'][0]['note'] === 'Testtext')
-        ->andReturn(['ok' => true, 'confirmed' => [$decided->id => '42', $open->id => '43']]);
+        ->andReturn(['ok' => true, 'confirmed' => []], [
+            'ok' => true, 'confirmed' => [$decided->id => '42', $open->id => '43'],
+            'notifications' => [$decided->id => ['notified' => true, 'at' => '2027-01-08T13:32']],
+        ]);
     $this->travel(20)->minutes();
+    $this->postJson($url, ['class_name' => '3A', 'apply_decisions' => true])->assertOk()->assertExactJson(['confirmed' => 0, 'remaining' => 1]);
+    $this->getJson('/admin/verwaltung/webuntis')->assertJsonPath('review_date', $initialDate)
+        ->assertJsonPath('completed_absences.0.id', $decided->id)
+        ->assertJsonPath('completed_absences.0.webuntis_status', null);
     $this->postJson($url, ['class_name' => '3A', 'apply_decisions' => true])->assertOk()->assertExactJson(['confirmed' => 1, 'remaining' => 0]);
     $this->postJson($url, ['class_name' => '3A', 'apply_decisions' => true])->assertOk()->assertExactJson(['confirmed' => 0, 'remaining' => 0]);
     $this->getJson('/admin/verwaltung/webuntis')->assertOk()->assertJsonPath('last_download_at', $stamp)
+        ->assertJsonPath('review_date', $stamp)
         ->assertJsonPath('completed_absences.0.webuntis_synced', true)
+        ->assertJsonPath('completed_absences.0.webuntis_status', 'unexcused')
+        ->assertJsonPath('completed_absences.0.webuntis_imported_at', $decided->created_at->toIso8601String())
+        ->assertJsonPath('completed_absences.0.webuntis_parent_notification.notified', true)
+        ->assertJsonPath('completed_absences.0.webuntis_parent_notification.at', '2027-01-08T13:32:00+01:00')
+        ->assertJsonPath('completed_absences.0.id', $decided->id)
+        ->assertJsonCount(1, 'current_absences')
         ->assertJsonPath('current_absences.0.id', $open->id);
     expect($decided->fresh()->webuntis_interval_id)->toBe('42')
         ->and($open->fresh()->webuntis_open)->toBeTrue();

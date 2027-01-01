@@ -43,6 +43,10 @@
                         :persistent-hint="isSaved(index)"
                         :disabled="busy"
                         :error-messages="errors[`accounts.${index}`]" />
+                    <v-btn v-if="isSaved(index)" type="button" class="mt-2 text-none" variant="tonal"
+                        :disabled="busy" @click="showLogin(index + 1)">
+                        Bei Microsoft anmelden
+                    </v-btn>
                 </div>
                 <div class="mt-2 d-flex flex-wrap ga-2">
                     <v-btn type="submit" color="primary" class="text-none" :disabled="busy || !dirty" :loading="saving">
@@ -55,19 +59,36 @@
                 </div>
             </form>
         </details>
+        <v-dialog v-model="loginDialogOpen" max-width="560" :persistent="connecting">
+            <v-card title="Bei Outlook anmelden">
+                <v-card-text>
+                    <p class="mb-2">{{ savedAccounts[loginSlot - 1] }}</p>
+                    <p>Die Anmeldung öffnet sich bei Microsoft. Starte den E-Mail-Abruf anschließend erneut.</p>
+                    <p v-if="loginNotice" class="mt-3" role="status">{{ loginNotice }}</p>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn class="text-none" :disabled="connecting" @click="loginDialogOpen = false">Schließen</v-btn>
+                    <v-btn v-if="!loginOpened" class="text-none" color="primary" variant="flat"
+                        :loading="connecting" :disabled="connecting" @click="connectMailbox">
+                        Microsoft-Anmeldung öffnen
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-card>
 </template>
 
 <script setup>
 import axios from 'axios'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { index, parentMailForAll, update } from '@/actions/App/Http/Controllers/Admin/LocalOutlookPilotController'
+import { connect, index, parentMailForAll, update } from '@/actions/App/Http/Controllers/Admin/LocalOutlookPilotController'
 
 const props = defineProps({ refreshVersion: { type: Number, default: 0 } })
 const emit = defineEmits(['archive-count', 'activity', 'busy', 'download-at'])
 const statusMessages = {
     opened: 'Melde dich im geöffneten Microsoft-Fenster an und starte den Abruf erneut.',
-    login_required: 'Schließe die Anmeldung im Microsoft-Fenster ab und starte den Abruf erneut.',
+    login_required: 'Wähle unter Outlook-Postfächer „Bei Microsoft anmelden“ und starte den Abruf anschließend erneut.',
     account_unverified: 'Das geöffnete Postfach gehört zu einer anderen Adresse. Wechsle im Outlook-Fenster zum eingetragenen Konto und starte den Abruf erneut.',
     restart_required: 'Schließe das noch offene Outlook-Fenster aus dem bisherigen Abruf und starte den Abruf erneut.',
     busy: 'Dieses Postfach ist gerade in Benutzung. Versuche es gleich erneut. Falls ein Outlook-Fenster aus dem vorherigen Test offen ist, schließe es einmal.',
@@ -87,10 +108,15 @@ const notice = ref('')
 const loading = ref(true)
 const saving = ref(false)
 const readingAll = ref(false)
+const connecting = ref(false)
+const loginDialogOpen = ref(false)
+const loginSlot = ref(0)
+const loginOpened = ref(false)
+const loginNotice = ref('')
 const messageDate = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Vienna' })
 const aborter = new AbortController()
 const requestConfig = { headers: { Accept: 'application/json' }, signal: aborter.signal, timeout: 50000 }
-const busy = computed(() => loading.value || saving.value || readingAll.value)
+const busy = computed(() => loading.value || saving.value || readingAll.value || connecting.value)
 const dirty = computed(() => accounts.value.some((address, position) => address.trim().toLowerCase() !== savedAccounts.value[position]))
 const mailboxes = computed(() => savedAccounts.value.flatMap((address, position) => {
     const slot = position + 1
@@ -162,6 +188,29 @@ async function saveAccounts() {
         else if (!axios.isCancel(error)) notice.value = requestFailure(error)
     } finally {
         saving.value = false
+    }
+}
+
+function showLogin(slot) {
+    loginSlot.value = slot
+    loginNotice.value = ''
+    loginOpened.value = false
+    loginDialogOpen.value = true
+}
+
+async function connectMailbox() {
+    if (busy.value || !isSaved(loginSlot.value - 1)) return
+
+    connecting.value = true
+    loginNotice.value = ''
+    try {
+        const { data } = await axios.post(connect.url(loginSlot.value), null, requestConfig)
+        loginOpened.value = data.status === 'opened'
+        loginNotice.value = statusMessages[data.status] || statusMessages.unavailable
+    } catch (error) {
+        if (!axios.isCancel(error)) loginNotice.value = requestFailure(error)
+    } finally {
+        connecting.value = false
     }
 }
 

@@ -82,7 +82,7 @@ async function selectAll(frame, parameter) {
     const options = await element.evaluate(select => Array.from(select.options ?? [], option => ({
         label: option.label.trim(), value: option.value, disabled: option.disabled,
     })));
-    const all = options.filter(option => !option.disabled && /^(?:\[?alle(?:\b|\])|\[?-+\]?\s*$|\[?keine Auswahl\]?\s*$)/i.test(option.label));
+    const all = options.filter(option => !option.disabled && /^(?:\[?alle(?:\b|\])|-\s*alle\s*-$|\[?-+\]?\s*$|\[?keine Auswahl\]?\s*$)/i.test(option.label));
     if (all.length === 1) {
         if (await element.inputValue() !== all[0].value) await element.selectOption(all[0].value);
         return all[0].value;
@@ -174,7 +174,7 @@ async function reportRequest(page, target, scope) {
 async function readOpenAbsenceReport(page, target, progress, checkOnly = false) {
     progress?.('report');
     const request = await reportRequest(page, target, { ...target.absenceScope, loadReasons: target.loadReasons });
-    if (checkOnly) return;
+    if (checkOnly) return { reasons: request.reasons };
     progress?.('download');
     return { csv: await downloadAbsenceReport(page.context(), request), reasons: request.reasons };
 }

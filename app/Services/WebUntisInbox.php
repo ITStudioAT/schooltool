@@ -78,8 +78,10 @@ class WebUntisInbox
         $initialStart = $this->startDate->get();
         $archivedContent = ($check?->snapshot['content_archived'] ?? false) === true;
         $legacySince = $archivedContent ? null : $this->date($check?->snapshot['since'] ?? null);
-        $since = $recheck ?? $legacySince ?? $previousCheck ?? $initialStart ?? $checkedAt->subDays(7);
+        $review = $this->date($this->startDate->reviewDate($user));
+        $since = $review ?? $recheck ?? $legacySince ?? $previousCheck ?? $initialStart ?? $checkedAt->subDays(7);
         $previousIds = $recheck === null && $archivedContent
+            && ($review === null || $check?->snapshot['since'] === $since->utc()->toISOString())
             ? array_fill_keys($check?->snapshot['seen'] ?? [], true)
             : [];
         $seen = [];

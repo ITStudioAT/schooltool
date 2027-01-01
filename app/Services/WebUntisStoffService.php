@@ -104,7 +104,11 @@ class WebUntisStoffService
             $result = json_decode($process->getOutput(), true);
             if ($process->isSuccessful() && ($result['ok'] ?? null) === true) {
                 if ($report && isset($input['decisions'])) {
-                    return ['ok' => true, 'confirmed' => is_array($result['confirmed'] ?? null) ? $result['confirmed'] : []];
+                    return [
+                        'ok' => true,
+                        'confirmed' => is_array($result['confirmed'] ?? null) ? $result['confirmed'] : [],
+                        'notifications' => is_array($result['notifications'] ?? null) ? $result['notifications'] : [],
+                    ];
                 }
                 if ($report && ! ($input['checkOnly'] ?? false)) {
                     $csv = is_string($result['report'] ?? null) ? base64_decode($result['report'], true) : false;
@@ -114,7 +118,7 @@ class WebUntisStoffService
                         : ['ok' => false, 'message' => 'WebUntis hat keinen lesbaren Bericht geliefert.'];
                 }
 
-                return ['ok' => true];
+                return $report ? ['ok' => true, 'reasons' => $result['reasons'] ?? null] : ['ok' => true];
             }
             if (($result['ok'] ?? null) === false && is_string($result['message'] ?? null) && mb_strlen($result['message']) <= 450) {
                 $failure = [

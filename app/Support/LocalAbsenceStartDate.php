@@ -23,6 +23,21 @@ class LocalAbsenceStartDate
         return $time;
     }
 
+    public function reviewDate(User $user): ?string
+    {
+        return Cache::store('file')->get($this->reviewKey($user));
+    }
+
+    public function setReviewDate(User $user, CarbonImmutable $date): void
+    {
+        abort_unless(Cache::store('file')->forever($this->reviewKey($user), $date->utc()->toISOString()), 503);
+    }
+
+    private function reviewKey(User $user): string
+    {
+        return 'absence-review:'.$user->id.':'.$user->school_id.':'.$user->schoolyear_id;
+    }
+
     private function downloadKey(User $user): string
     {
         return 'absence-download:'.$user->id.':'.$user->school_id.':'.$user->schoolyear_id;

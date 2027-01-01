@@ -5,8 +5,11 @@ namespace App\Services;
 use App\Models\Import116;
 use App\Models\User;
 use App\Models\WebUntisAbsence;
+use App\Support\LocalAbsenceStartDate;
+use Carbon\CarbonImmutable;
 use Closure;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
@@ -24,6 +27,7 @@ class WebUntisOpenAbsenceImport
         private WebUntisStoffService $browser,
         private WebUntisInbox $inbox,
         private WebUntisAbsenceReasons $reasons,
+        private LocalAbsenceStartDate $dates,
     ) {}
 
     public function decisionLock(User $user): Lock
@@ -46,6 +50,7 @@ class WebUntisOpenAbsenceImport
         abort_unless($lock->get(), 409, 'Die Abwesenheiten werden bereits aktualisiert.');
 
         try {
+            $reviewedThrough = $this->dates->lastDownload($user);
             $records = WebUntisAbsence::query()->where($scope)->whereIn('class_name', $headClasses)
                 ->whereNotNull('webuntis_key')->whereNotNull('decided_at')
                 ->whereIn('status', ['excused', 'unexcused'])
@@ -103,14 +108,45 @@ class WebUntisOpenAbsenceImport
                 if (! is_string($externalId) || ! preg_match('/\A\d{1,20}\z/', $externalId)) {
                     continue;
                 }
+                $notification = $this->parentNotification($report['notifications'][$record->id] ?? null);
                 $confirmed += WebUntisAbsence::query()->where($scope)->whereKey($record->id)->where('version', $record->version)
-                    ->update(['webuntis_open' => false, 'webuntis_synced_version' => $record->version, 'webuntis_interval_id' => $externalId]);
+                    ->update([
+                        'webuntis_open' => false,
+                        'webuntis_synced_version' => $record->version,
+                        'webuntis_interval_id' => $externalId,
+                        'webuntis_status' => $record->status,
+                        'webuntis_parent_notification' => $notification === null ? null : json_encode($notification, JSON_THROW_ON_ERROR),
+                    ]);
             }
 
-            return ['confirmed' => $confirmed, 'remaining' => $records->count() - $confirmed];
+            $remaining = $records->count() - $confirmed;
+            if ($confirmed > 0 && $remaining === 0 && $reviewedThrough !== null && $reviewedThrough > ($this->dates->reviewDate($user) ?? '')) {
+                $this->dates->setReviewDate($user, CarbonImmutable::parse($reviewedThrough));
+            }
+
+            return ['confirmed' => $confirmed, 'remaining' => $remaining];
         } finally {
             $lock->release();
         }
+    }
+
+    private function parentNotification(mixed $value): ?array
+    {
+        if (! is_array($value) || ! is_bool($value['notified'] ?? null)) {
+            return null;
+        }
+
+        $at = $value['notified'] ? ($value['at'] ?? null) : null;
+        $confirmedAt = null;
+        if (is_string($at) && preg_match('/\A\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?\z/', $at)) {
+            $dateOnly = strlen($at) === 10;
+            $parsed = DateTimeImmutable::createFromFormat($dateOnly ? '!Y-m-d' : '!Y-m-d\TH:i', $at, new DateTimeZone('Europe/Vienna'));
+            if ($parsed !== false && DateTimeImmutable::getLastErrors() === false) {
+                $confirmedAt = $dateOnly ? $at : $parsed->format(DATE_ATOM);
+            }
+        }
+
+        return ['notified' => $value['notified'], 'at' => $confirmedAt];
     }
 
     public function run(User $user, string $className, #[\SensitiveParameter] ?array $login = null, ?Closure $progress = null, bool $checkOnly = false, array $checkClasses = [], bool $includeInbox = true): array
@@ -133,7 +169,7 @@ class WebUntisOpenAbsenceImport
 
         try {
             $range = compact('className', 'from', 'until');
-            if (! $checkOnly && $this->reasons->forSchool($user, $url) === []) {
+            if ($this->reasons->forSchool($user, $url) === []) {
                 $range['loadReasons'] = true;
             }
             if ($checkClasses !== []) {
@@ -157,6 +193,8 @@ class WebUntisOpenAbsenceImport
             abort_unless($report['ok'], ($report['status'] ?? null) === 'busy' ? 409 : 502,
                 $report['message'] ?? 'WebUntis hat keinen Bericht geliefert.');
             if ($checkOnly) {
+                $this->reasons->remember($user, $url, $report['reasons'] ?? null);
+
                 return ['ok' => true];
             }
             $progress?->__invoke('validate');
@@ -287,6 +325,7 @@ class WebUntisOpenAbsenceImport
                 'student_name' => trim($student->first_name.' '.$student->last_name),
                 'status' => 'open',
                 'webuntis_open' => true,
+                'webuntis_status' => 'open',
                 'created_by' => $user->id,
                 'updated_by' => $user->id,
                 'request_id' => (string) Str::uuid(),
@@ -294,12 +333,12 @@ class WebUntisOpenAbsenceImport
             if ($record->wasRecentlyCreated) {
                 $added++;
             } elseif (! $record->webuntis_open) {
-                $record->update(['webuntis_open' => true]);
+                $record->forceFill(['webuntis_open' => true, 'webuntis_status' => 'open', 'webuntis_synced_version' => null])->save();
             }
         }
         if ($unmatched === 0) {
             WebUntisAbsence::query()->where($scope)->where('webuntis_open', true)
-                ->whereNotIn('webuntis_key', array_keys($seen))->update(['webuntis_open' => false]);
+                ->whereNotIn('webuntis_key', array_keys($seen))->update(['webuntis_open' => false, 'webuntis_status' => null]);
         }
 
         return ['found' => count($seen), 'added' => $added, 'unmatched' => $unmatched];

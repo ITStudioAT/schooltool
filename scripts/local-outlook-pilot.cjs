@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { createServer, request } = require('node:http')
 const { isAbsolute, join } = require('node:path')
+const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { bodyQueries, loadMatchedContents, parentMailRequest, readParentMail } = require('./outlook-parent-mail.cjs')
 
@@ -12,6 +13,7 @@ const accountButtonSelector = '#O365_MainLink_Me, #mectrl_headerPicture, [data-a
 const currentAccountSelector = '#mectrl_currentAccount_secondary, #mectrl_currentAccount_primary, #O365_MeFlexPane_UserEmail, [data-automationid="currentAccountEmail"]'
 const listSelector = '#MailList, [aria-label="Message list"], [aria-label="Nachrichtenliste"], [data-testid="mail-list"]'
 const subjectSelector = '[data-subject], [data-testid="message-subject"], [data-testid="mail-list-item-subject"], [data-automationid="message-subject"], [id$="_subject"], [id$="-subject"]'
+const loginPromptSelector = 'input[name="loginfmt"], input[type="password"], #tilesHolder, #idDiv_SAOTCS_Proofs, #idDiv_SAOTCAS_Title, #KmsiCheckboxField, input[name="otc"], input[name="SoftwareOathCode"]'
 const deadlineMs = 32_000
 
 function readDeadline(scope) {
@@ -337,6 +339,7 @@ async function openProfile(profile, { headless, channel = 'msedge' }) {
         channel, headless, chromiumSandbox: true, timeout: 8000, acceptDownloads: false,
         viewport: { width: 1400, height: 980 },
         args: ['--disable-sync'],
+        ignoreDefaultArgs: ['--password-store=basic', '--use-mock-keychain'],
     })
 }
 
@@ -551,7 +554,11 @@ async function runLoginWindow() {
             await page.goto(outlookUrl, { waitUntil: 'commit', timeout: 14_000 })
             stopServing = await serveOpenWindow(profile, email, async (scope) => {
                 const loginPage = context.pages().find((tab) => tab !== page && isLoginPage(new URL(tab.url())))
-                if (loginPage || isLoginPage(new URL(page.url()))) return { status: 'login_required' }
+                const signInPage = loginPage ?? page
+                if (isLoginPage(new URL(signInPage.url()))) {
+                    const status = await waitForOutlookSignIn(signInPage)
+                    if (status !== 'ready') return { status }
+                }
 
                 const inboxAlreadyOpen = !page.isClosed() && isOutlookInbox(new URL(page.url()))
                 const readPage = inboxAlreadyOpen ? page : await context.newPage()
@@ -604,6 +611,27 @@ function isOutlookInbox(url) {
     return url.protocol === 'https:' && outlookHosts.has(url.hostname) && /^\/mail(?:\/\d+)?(?:\/inbox)?\/?$/i.test(url.pathname)
 }
 
+async function hasOutlookLoginPrompt(page) {
+    return isLoginPage(new URL(page.url())) && await page.locator(loginPromptSelector)
+        .filter({ visible: true }).first().isVisible().catch(() => false)
+}
+
+async function waitForOutlookSignIn(page) {
+    const until = Date.now() + 12_000
+    let visibleSince = null
+    while (!page.isClosed() && Date.now() < until) {
+        if (isOutlookInbox(new URL(page.url()))) return 'ready'
+        if (await hasOutlookLoginPrompt(page)) {
+            visibleSince ??= Date.now()
+            if (Date.now() - visibleSince >= 600) return 'login_required'
+        } else {
+            visibleSince = null
+        }
+        await delay(200)
+    }
+    return 'timeout'
+}
+
 async function readSubjectsFromPage(page, email, scope) {
     const state = watchInbox(page)
     const deadline = readDeadline(scope)
@@ -615,25 +643,30 @@ async function readSubjectsFromPage(page, email, scope) {
                 const options = { waitUntil: 'domcontentloaded', timeout: 14_000 }
                 if (isOutlookInbox(new URL(page.url()))) await page.reload(options)
                 else await page.goto(outlookUrl, options)
-                if (isLoginPage(new URL(page.url()))) return { status: 'login_required' }
+                if (isLoginPage(new URL(page.url()))) {
+                    const status = await waitForOutlookSignIn(page)
+                    if (status !== 'ready') return { status }
+                }
                 const inbox = scope
                     ? await collectParentMail(page, state, email, scope, stopAt)
                     : await collectInbox(page, state, email)
-                return isLoginPage(new URL(page.url())) ? { status: 'login_required' } : inbox
+                if (isLoginPage(new URL(page.url()))) {
+                    const status = await waitForOutlookSignIn(page)
+                    return { status: status === 'ready' ? 'timeout' : status }
+                }
+                return inbox
             })(),
-            page.waitForURL(isLoginPage, { waitUntil: 'commit', timeout: deadline })
-                .then(() => ({ status: 'login_required' }), () => ({ status: 'timeout' })),
             new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), deadline) }),
         ])
         return result.status === 'ready' && state.email === email && state.loginName
             ? { ...result, loginName: state.loginName }
             : result
     } catch {
-        const signInVisible = await page.locator('#tilesHolder, input[name="loginfmt"], input[name="passwd"]')
-            .filter({ visible: true }).first().isVisible().catch(() => false)
-        return isLoginPage(new URL(page.url())) || signInVisible
-            ? { status: 'login_required' }
-            : { status: 'unsupported', detail: 'inbox_page_error' }
+        if (isLoginPage(new URL(page.url()))) {
+            const status = await waitForOutlookSignIn(page)
+            if (status !== 'ready') return { status }
+        }
+        return { status: 'unsupported', detail: 'inbox_page_error' }
     } finally {
         state.stop()
         clearTimeout(timer)
@@ -641,10 +674,15 @@ async function readSubjectsFromPage(page, email, scope) {
 }
 
 async function loadSubjects(profile, email, scope) {
-    if (!existsSync(profile)) return scope ? startLogin(profile, email) : { status: 'login_required' }
+    const interactive = scope && !scope.checkOnly
+    if (!existsSync(profile) && !interactive) return { status: 'login_required' }
 
     const openResult = await readFromOpenWindow(profile, email, scope)
-    if (openResult) return rememberLoginFromResult(profile, email, openResult)
+    if (openResult) {
+        return interactive && openResult.status === 'login_required'
+            ? { status: 'opened' }
+            : rememberLoginFromResult(profile, email, openResult)
+    }
 
     let context
     try {
@@ -660,7 +698,10 @@ async function loadSubjects(profile, email, scope) {
     } finally {
         await context.close().catch(() => {})
     }
-    return scope && result.status === 'login_required' ? startLogin(profile, email) : result
+    if (interactive && result.status === 'login_required') {
+        return (await startLogin(profile, email)).status === 'opened' ? { status: 'opened' } : result
+    }
+    return result
 }
 
 async function main() {
@@ -727,4 +768,5 @@ if (require.main === module) {
 module.exports = {
     browserError, collectInbox, isOutlookInbox, latestSubjects, prefillMicrosoftLogin, readAccountsTogether, readFromOpenWindow, readInboxResponse,
     readStartup, readSubjectsFromPage, rememberLoginFromResult, rememberedLoginName, selectLoginBrowser, serveOpenWindow,
+    waitForOutlookSignIn,
 }

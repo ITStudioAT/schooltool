@@ -1,4 +1,5 @@
 const { compactDate, fields, selectAll, selectCurrentSchoolyear, trackUpdates } = require('./webuntis-absence-report.cjs');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const dialogPath = '/WebUntis/excusedlg.do';
 const listPath = '/WebUntis/absencelist.do';
@@ -13,6 +14,22 @@ const filterFields = [cacheKey, 'klasseOrStudentgroupId', 'studentId', 'searchSt
 const normalize = value => String(value ?? '').normalize('NFC').replace(/[,\s]+/g, ' ').trim().toLocaleLowerCase('de-AT');
 const sameKeys = (params, fields) => [...params.keys()].sort().join(',') === [...fields].sort().join(',');
 const statusIs = (value, wanted) => normalize(value).replace(/^\[|\]$/g, '') === wanted;
+const rowStatusIs = (value, wanted) => {
+    const label = normalize(value).split('/')[0].trim();
+    return statusIs(label, wanted)
+        || (wanted === 'entschuldigt' && label === 'entsch.')
+        || (wanted === 'nicht entschuldigt' && ['nicht entsch.', 'unentsch.', 'unentschuldigt'].includes(label));
+};
+
+function parentNotification(text) {
+    const value = normalize(text);
+    if (['nein', 'nicht benachrichtigt'].includes(value)) return { notified: false, at: null };
+    const date = /^(?:(?:ja|benachrichtigt)(?: am)?\s+)?(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(?:um\s+)?((?:[01]\d|2[0-3]):[0-5]\d))?$/.exec(value);
+    if (!date) return ['ja', 'benachrichtigt'].includes(value) ? { notified: true, at: null } : null;
+    const [, day, month, year, time] = date;
+    const dateKey = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    return { notified: true, at: time ? `${dateKey}T${time}` : dateKey };
+}
 
 function isDecisionWrite(method, url, body, origin, dialog, submitted) {
     return method === 'POST' && url.origin === origin && url.pathname === dialogPath
@@ -82,13 +99,13 @@ async function selectOption(select, predicate) {
     const options = await select.locator('option').evaluateAll(elements => elements.map(option => ({
         label: option.label, value: option.value, disabled: option.disabled,
     })));
-    const matches = options.filter(option => !option.disabled && predicate(option.label));
+    const matches = options.filter(option => !option.disabled && predicate(option.label, option.value));
     if (matches.length !== 1) throw new Error('WebUntis filter value is ambiguous.');
     await select.selectOption(matches[0].value);
     return matches[0].value;
 }
 
-async function locateInterval(page, target, entry, filteredStatus) {
+async function locateInterval(page, target, entry, filteredStatus, reasonId = null) {
     await page.goto(new URL('/absences', target.origin).href, { waitUntil: 'domcontentloaded', timeout: 15_000 });
     const frame = page.frameLocator('iframe#embedded-webuntis');
     const filter = name => frame.locator(`[id="${fields[name]}"]`);
@@ -101,7 +118,9 @@ async function locateInterval(page, target, entry, filteredStatus) {
         const studentId = await selectOption(filter('studentId'), label => names.includes(normalize(label)));
         await reports.settle();
         await selectCurrentSchoolyear(frame, reports);
-        await selectAll(frame, 'absenceReasonId');
+        const selectedReason = reasonId === null
+            ? await selectAll(frame, 'absenceReasonId')
+            : await selectOption(filter('absenceReasonId'), (_, value) => value === reasonId);
         await reports.settle();
         const statusId = await selectOption(filter('excuseStatusId'), label => statusIs(label, filteredStatus));
         await reports.settle();
@@ -109,6 +128,7 @@ async function locateInterval(page, target, entry, filteredStatus) {
         const until = compactDate(await filter('rpt_ed').inputValue());
         if (!guardToken.test(studentId) || !await filter('klasseOrStudentgroupId').evaluate((select, value) => select.value === value, classId)
             || await filter('studentId').inputValue() !== studentId || await filter('excuseStatusId').inputValue() !== statusId
+            || await filter('absenceReasonId').inputValue() !== selectedReason
             || from.slice(0, 4) !== target.absenceScope.from.slice(0, 4) || until.slice(0, 4) !== target.absenceScope.until.slice(0, 4)
             || from > entry.date.replaceAll('-', '') || until < entry.endDate.replaceAll('-', '')) {
             throw new Error('The active WebUntis filters could not be verified.');
@@ -123,20 +143,20 @@ async function locateInterval(page, target, entry, filteredStatus) {
             return { index, id: boxes[0].value, name: cells[4].innerText, className: cells[5].innerText,
                 date: cells[7].innerText, start: cells[8].innerText, endDate: cells[9].innerText,
                 end: cells[10].innerText, status: cells[12].querySelector('[title]')?.title || cells[12].innerText,
-                reason: cells[11].innerText, note: cells[13].innerText };
+                reason: cells[11].innerText, note: cells[13].innerText, notification: cells[14].innerText };
         }));
         const matches = observed.filter(row => row && guardToken.test(row.id) && names.includes(normalize(row.name))
             && normalize(row.className) === normalize(entry.className)
             && compactDate(row.date.trim()) === entry.date.replaceAll('-', '')
             && compactDate(row.endDate.trim()) === entry.endDate.replaceAll('-', '')
             && row.start.trim() === entry.start && row.end.trim() === entry.end
-            && statusIs(row.status, filteredStatus));
+            && rowStatusIs(row.status, filteredStatus));
         if (matches.length !== 1) return null;
         const match = matches[0];
         const row = rows.nth(match.index);
         const checkbox = row.locator('input[type="checkbox"][value]');
         if (await checkbox.count() !== 1 || await checkbox.inputValue() !== match.id) return null;
-        return { frame, id: match.id, reason: match.reason, note: match.note,
+        return { frame, id: match.id, reason: match.reason, note: match.note, notification: parentNotification(match.notification),
             statusButton: row.locator(':scope > td').nth(12).locator('button[title]') };
     } finally {
         reports.close();
@@ -153,14 +173,19 @@ async function openDialog(interval, state) {
     return dialog;
 }
 
-async function pickDialogOption(frame, dialog, widget, label) {
+async function pickDialogOption(frame, dialog, widget, label, matches = value => normalize(value) === normalize(label)) {
+    const input = dialog.locator(`[id="${widget}"]`);
+    if (matches(await input.inputValue())) return;
     await dialog.locator(`[id="widget_${widget}"] .dijitArrowButton`).click({ timeout: 5_000 });
     const exact = frame.locator('[role="option"]:visible,.dijitMenuItem:visible')
         .and(frame.getByText(label, { exact: true }));
     await exact.click({ timeout: 5_000 });
-    if (normalize(await dialog.locator(`[id="${widget}"]`).inputValue()) !== normalize(label)) {
-        throw new Error('The WebUntis selection was not accepted.');
-    }
+    const deadline = Date.now() + 5_000;
+    do {
+        if (matches(await input.inputValue())) return;
+        await delay(100);
+    } while (Date.now() < deadline);
+    throw new Error('The WebUntis selection was not accepted.');
 }
 
 async function dialogMatches(dialog, entry) {
@@ -170,10 +195,11 @@ async function dialogMatches(dialog, entry) {
         && (!entry.note || await dialog.locator('[name="absenceText"]').inputValue() === entry.note);
 }
 
-async function intervalMatches(interval, state, entry) {
+async function intervalMatches(page, target, interval, state, entry) {
     if (normalize(interval.reason) === normalize(entry.reason.label) && (!entry.note || interval.note.trim() === entry.note)) return true;
-    if (await interval.statusButton.count() !== 1) return false;
-    return dialogMatches(await openDialog(interval, state), entry);
+    state.dialog = null;
+    const filtered = await locateInterval(page, target, entry, statuses[entry.status], entry.reason.id);
+    return filtered?.id === interval.id && (!entry.note || filtered.note.trim() === entry.note);
 }
 
 function eligible(entry, scope) {
@@ -191,10 +217,16 @@ function eligible(entry, scope) {
 
 async function applyDecision(page, target, state, entry) {
     const wanted = statuses[entry.status];
+    const categorized = await locateInterval(page, target, entry, wanted, entry.reason.id);
+    if (categorized && (!entry.externalId || categorized.id === entry.externalId)
+        && (!entry.note || categorized.note.trim() === entry.note)) {
+        return { id: categorized.id, notification: categorized.notification };
+    }
+
     const existing = await locateInterval(page, target, entry, wanted);
     if (existing) {
         if (entry.externalId && existing.id !== entry.externalId) return null;
-        if (await intervalMatches(existing, state, entry)) return existing.id;
+        if (await intervalMatches(page, target, existing, state, entry)) return { id: existing.id, notification: existing.notification };
         if (!entry.externalId) return null;
         state.dialog = null;
     }
@@ -205,14 +237,14 @@ async function applyDecision(page, target, state, entry) {
             ?? (entry.externalId ? await locateInterval(page, target, entry, otherStatus) : null);
     if (!interval || (entry.externalId && interval.id !== entry.externalId)) return null;
     const dialog = await openDialog(interval, state);
-    await pickDialogOption(interval.frame, dialog, 'excuseForm.idexcusestatus', wanted);
+    await pickDialogOption(interval.frame, dialog, 'excuseForm.idexcusestatus', wanted, value => statusIs(value, wanted));
     await pickDialogOption(interval.frame, dialog, 'excuseForm.idabsenceReason', entry.reason.label);
     if (entry.note) await dialog.locator('[name="absenceText"]').fill(entry.note);
     if (!await dialogMatches(dialog, entry)) return null;
 
     const values = await dialog.locator('form#excuseForm').evaluate((form, fields) => fields.map(name => {
         const input = form.elements.namedItem(name);
-        return [name, input instanceof HTMLInputElement ? input.value : null];
+        return [name, input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ? input.value : null];
     }), formFields);
     if (values.some(([, value]) => value === null)) return null;
     const submitted = Object.fromEntries(values);
@@ -226,13 +258,14 @@ async function applyDecision(page, target, state, entry) {
     if (!state.dialog.attempted) return null;
     state.dialog = null;
     const persisted = await locateInterval(page, target, entry, wanted);
-    return persisted && persisted.id === interval.id && await intervalMatches(persisted, state, entry)
-        ? persisted.id : null;
+    return persisted && persisted.id === interval.id && await intervalMatches(page, target, persisted, state, entry)
+        ? { id: persisted.id, notification: persisted.notification } : null;
 }
 
 async function applyAbsenceDecisions(page, target, entries, progress) {
     if (!Array.isArray(entries)) throw new Error('Invalid WebUntis decisions.');
     const confirmed = {};
+    const notifications = {};
     const state = { dialog: null };
     const route = decisionRoutes(target.origin, state);
     await page.route('**/*', route);
@@ -243,18 +276,21 @@ async function applyAbsenceDecisions(page, target, entries, progress) {
             if (!eligible(entry, target.absenceScope)) continue;
             progress?.('decisions');
             try {
-                const externalId = await applyDecision(page, target, state, entry);
-                if (externalId) confirmed[entry.id] = externalId;
+                const observation = await applyDecision(page, target, state, entry);
+                if (observation) {
+                    confirmed[entry.id] = observation.id;
+                    notifications[entry.id] = observation.notification;
+                }
             } catch {
                 // A failed or unverified submission remains pending for a fresh read on retry.
             } finally {
                 state.dialog = null;
             }
         }
-        return confirmed;
+        return { confirmed, notifications };
     } finally {
         await page.unroute('**/*', route);
     }
 }
 
-module.exports = { applyAbsenceDecisions, isDecisionWrite };
+module.exports = { applyAbsenceDecisions, isDecisionWrite, parentNotification, rowStatusIs };

@@ -742,22 +742,26 @@ async function main() {
         if (online || report) await rememberOnlineSession(context, target, sessionFile);
         if (report) {
             if (Array.isArray(payload.decisions)) {
-                return { ok: true, confirmed: await applyAbsenceDecisions(page, target, payload.decisions, progress) };
+                return { ok: true, ...await applyAbsenceDecisions(page, target, payload.decisions, progress) };
             }
             let reportData;
             try {
                 if (payload.checkOnly === true && Array.isArray(payload.checkClasses)) {
+                    let reasons = null;
                     for (const className of payload.checkClasses) {
                         const scope = validateAbsenceScope({ ...payload, className });
-                        await readOpenAbsenceReport(page, { ...target, absenceScope: scope }, progress, true);
+                        const checked = await readOpenAbsenceReport(page, {
+                            ...target, absenceScope: scope, loadReasons: payload.loadReasons === true && !reasons?.length,
+                        }, progress, true);
+                        if (checked.reasons?.length) reasons = checked.reasons;
                     }
-                    return { ok: true };
+                    return { ok: true, reasons };
                 }
                 reportData = await readOpenAbsenceReport(page, { ...target, loadReasons: payload.loadReasons === true }, progress, payload.checkOnly === true);
             } catch {
                 throw new TransferError('Die offenen Fehlzeiten konnten für diese Klasse in WebUntis nicht geladen werden. Prüfe den Klassenbuch-Zugang.');
             }
-            if (payload.checkOnly === true) return { ok: true };
+            if (payload.checkOnly === true) return { ok: true, reasons: reportData.reasons };
             const result = { ok: true, report: reportData.csv.toString('base64'), reasons: reportData.reasons };
             if (payload.includeInbox === false) return result;
             progress('inbox');

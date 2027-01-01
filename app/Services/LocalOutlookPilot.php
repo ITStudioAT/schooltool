@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\WebUntisAbsence;
 use App\Support\LocalAbsenceStartDate;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
@@ -126,7 +127,7 @@ class LocalOutlookPilot
         ], $accounts);
     }
 
-    public function parentMailForAll(User $owner, WebUntisClassAdministration $administration, string|array|null $classes = null): array
+    public function parentMailForAll(User $owner, WebUntisClassAdministration $administration, string|array|null $classes = null, ?Closure $progress = null): array
     {
         $directory = $this->directory($owner);
         $lock = Cache::store('file')->lock('outlook-parent-mail:'.hash('sha256', $directory), 150);
@@ -140,18 +141,21 @@ class LocalOutlookPilot
             $checkpoint = $directory.'/open-absence-mail-content-'.(int) $owner->schoolyear_id.$classKey.'.json';
             $lastReads = $this->files->isFile($checkpoint) ? $this->files->json($checkpoint) : [];
             $initialStart = $this->startDate->get()?->utc()->format('Y-m-d\TH:i:s.v\Z');
+            $reviewDate = $this->startDate->reviewDate($owner);
+            $reviewStart = $reviewDate === null ? null : CarbonImmutable::parse($reviewDate)->utc()->format('Y-m-d\TH:i:s.v\Z');
             $firstRead = CarbonImmutable::parse(self::FIRST_PARENT_MAIL_DATE, 'Europe/Vienna')->utc()->format('Y-m-d\TH:i:s.v\Z');
             $until = now('UTC')->format('Y-m-d\TH:i:s.v\Z');
             $accounts = [];
             foreach ($this->accounts($owner) as $position => $email) {
                 if (is_string($email)) {
-                    $accounts[] = ['slot' => $position + 1, 'since' => $lastReads[$email] ?? $initialStart ?? $firstRead, ...$this->browserAccount($owner, $email)];
+                    $accounts[] = ['slot' => $position + 1, 'since' => $reviewStart ?? $lastReads[$email] ?? $initialStart ?? $firstRead, ...$this->browserAccount($owner, $email)];
                 }
             }
             if ($accounts === []) {
                 return [];
             }
 
+            $progress?->__invoke('outlook_contacts');
             $administration->schoolyear($owner);
             $roster = $administration->roster($owner);
             if ($classes !== []) {
@@ -177,10 +181,12 @@ class LocalOutlookPilot
                 ->map(fn (?string $name): string => trim($name ?? ''))->filter()->unique(fn (string $name): string => mb_strtolower($name))
                 ->values()->all();
 
+            $progress?->__invoke('outlook_search');
             $response = $this->browserRequest('parent-mail-all', [
                 ...compact('accounts', 'parents', 'names', 'until', 'announcementParents'), 'includeContent' => true,
             ], timeout: 100);
             $results = array_column($response['results'] ?? [], null, 'slot');
+            $progress?->__invoke('outlook_review');
             $knownParents = array_fill_keys($parents, true);
             $futureParents = array_fill_keys($announcementParents, true);
             $output = [];
@@ -211,6 +217,9 @@ class LocalOutlookPilot
                     }
                 }
                 $output[] = $mail;
+            }
+            if ($archive !== []) {
+                $progress?->__invoke('outlook_save');
             }
             DB::transaction(function () use ($owner, $archive, $className): void {
                 foreach ($archive as $email => $messages) {

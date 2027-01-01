@@ -83,6 +83,7 @@ class WebUntisClassAdministrationController extends Controller
             'can_import' => LocalDevelopmentRequest::isLoopbackPhpServer($request),
             'can_queue_import' => $this->canQueueImport($request, $user),
             'last_download_at' => app(LocalAbsenceStartDate::class)->lastDownload($user),
+            'review_date' => app(LocalAbsenceStartDate::class)->reviewDate($user),
             'class_name' => $className,
             'students' => $students->all(),
             'absences' => $absences,
@@ -389,6 +390,8 @@ class WebUntisClassAdministrationController extends Controller
 
     private function absenceData(WebUntisAbsence $absence): array
     {
+        $synced = $absence->webuntis_synced_version === $absence->version;
+
         return [
             'id' => $absence->id,
             'class_name' => $absence->class_name,
@@ -403,7 +406,10 @@ class WebUntisClassAdministrationController extends Controller
             'webuntis_open' => $absence->webuntis_open,
             'webuntis_reason' => $absence->webuntis_reason,
             'decided_at' => $absence->decided_at?->toIso8601String(),
-            'webuntis_synced' => $absence->webuntis_synced_version === $absence->version,
+            'webuntis_synced' => $synced,
+            'webuntis_imported_at' => $absence->webuntis_key === null ? null : $absence->created_at?->toIso8601String(),
+            'webuntis_status' => $absence->webuntis_status ?? ($absence->webuntis_open === true ? 'open' : ($synced ? $absence->status : null)),
+            'webuntis_parent_notification' => $absence->webuntis_parent_notification,
         ];
     }
 

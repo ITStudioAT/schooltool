@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.60.18
+
+- „Neues herunterladen“ speichert offene Fehlzeiten aus WebUntis vor dem Outlook-Abruf. Die Karte zeigt den gerade laufenden Schritt des Hintergrundauftrags.
+- Bestätigte Entschuldigungen wechseln zu den erledigten Fehlzeiten. Dort stehen Einlesezeitpunkt, WebUntis-Status und Elterninformation. Das Prüfdatum übernimmt nach bestätigter Aktualisierung den Startzeitpunkt des letzten Downloads.
+- Outlook verwendet pro Postfach das vorhandene Browserprofil. Das Microsoft-Fenster öffnet sich erst, wenn eine Anmeldung tatsächlich erforderlich ist.
+
 ## 3.60.17
 
 - Die Verwaltung zeigt den Abgleich offener Fehlzeiten mit archivierten WebUntis-Nachrichten und Eltern-E-Mails. Elternkontakte, erledigte Fehlzeiten, Nachrichten und E-Mails sind getrennt erreichbar.

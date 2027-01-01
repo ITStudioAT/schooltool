@@ -30,7 +30,9 @@ const overview = {
         },
     ],
     completed_absences: [
-        { id: 1, class_name: '3A', student_name: 'Ava Beispiel', absence_date: '2026-12-20', status: 'open', webuntis_open: true, review_status: 'excused' },
+        { id: 1, class_name: '3A', student_name: 'Ava Beispiel', absence_date: '2026-12-20', status: 'open', webuntis_open: true,
+            review_status: 'excused', webuntis_status: 'open', webuntis_imported_at: '2027-01-05T11:00:00Z',
+            webuntis_parent_notification: { notified: false, at: null } },
         { id: 3, class_name: '3A', student_name: 'Robin Test', absence_date: '2026-12-18', status: 'unexcused', webuntis_open: false, review_status: 'unexcused' },
     ],
     archived_messages: [{ id: 1, class_name: '3A', sender: 'Testkontakt', subject: 'Nachricht über eine Fehlzeit', sent_at: '2026-12-20T08:30:00Z' }],
@@ -121,6 +123,19 @@ it('uses a separate WebUntis update without changing the last download time', as
     expect(screen.getByText(/Letzter Download gestartet/)).toHaveTextContent('05.01.2027, 12:00')
 })
 
+it('shows the scheduled check date next to the overview counters', async () => {
+    vi.mocked(axios.get).mockImplementation(async (url: string) => ({
+        data: url.endsWith('/abrufstatus') ? { workflow: null } : {
+            ...overview,
+            review_date: '2026-12-19T23:00:00Z',
+        },
+    }))
+    render(WebUntisClassAdministration, { global })
+    const tile = screen.getByText('Prüfdatum').parentElement!
+    await waitFor(() => expect(tile).toHaveTextContent('20.12.2026, 00:00'))
+    expect(tile).toHaveTextContent('Nachrichten und E-Mails ab diesem Zeitpunkt prüfen')
+})
+
 it('shows open absences with possible evidence below the dashboard counters', async () => {
     const { rerender } = render(WebUntisClassAdministration, { props: { section: 'overview', canShowEmails: true, emailCount: 12 }, global })
     await screen.findByText('2')
@@ -141,6 +156,13 @@ it('shows open absences with possible evidence below the dashboard counters', as
     expect(screen.queryByText('Mira Muster')).toBeNull()
     expect(screen.getByText('Ava Beispiel')).toBeVisible()
     expect(screen.getByText('Robin Test')).toBeVisible()
+    const exampleRow = screen.getByText('Ava Beispiel').closest('tr')!
+    expect(exampleRow).toHaveTextContent('Offen')
+    expect(exampleRow).toHaveTextContent('05.01.2027, 12:00')
+    expect(exampleRow).toHaveTextContent('Nein')
+    const notificationColumn = (screen.getByText('Eltern informiert') as HTMLTableCellElement).cellIndex
+    const rowWithoutNotification = screen.getByText('Robin Test').closest('tr')!
+    expect(rowWithoutNotification.cells[notificationColumn]).toHaveTextContent(/^-$/)
     expect(screen.queryByText('Nachricht über eine Fehlzeit')).toBeNull()
 
     await rerender({ section: 'messages' })
@@ -153,6 +175,7 @@ it('requests the complete refresh and shows the action currently running', async
     vi.mocked(axios.get).mockImplementation(async (url: string) => ({
         data: url.endsWith('/abrufstatus') ? { workflow: active ? {
             stage: 'webuntis', active_class: '3B', action: 'download', completed: ['WebUntis-Zugang geprüft.'],
+            steps: [{ class_name: '3B', action: 'prepare' }, { class_name: '3B', action: 'report' }],
         } : null } : overview,
     }))
     vi.mocked(axios.post).mockImplementation(async () => {
@@ -171,4 +194,6 @@ it('requests the complete refresh and shows the action currently running', async
         expect.anything(),
     ))
     expect(await screen.findByText(/Klasse 3B.*wird heruntergeladen/)).toBeVisible()
+    expect(screen.queryByText('WebUntis-Zugang geprüft.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Fehlzeitenbericht vorbereitet/)).not.toBeInTheDocument()
 })
