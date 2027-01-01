@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.10
+
+- Sicherheitsupdates für die YAML-Verarbeitung und die WebSocket-Bibliothek der Build- und Testumgebung.
+
 ## 3.60.9
 
 - Sicherheitsupdates für die Bibliotheken zur Verarbeitung von Excel-Dateien und zur Passkey-Anmeldung.
