@@ -33,8 +33,8 @@ const Restaurant = () => import('@/pages/admin/restaurant/Restaurant.vue')
 const MenuPlansEntry = () => import('@/pages/admin/restaurant/components/MenuPlansEntry.vue')
 const StudentsTimetables = () => import('@/pages/admin/studentsTimetables/StudentsTimetables.vue')
 const Settings = () => import('@/pages/admin/settings/Settings.vue')
+const Administration = () => import('@/pages/admin/settings/Administration.vue')
 const LicenceManagement = () => import('@/pages/admin/settings/LicenceManagement.vue')
-const EmptyUserLicencePage = { render: () => null }
 const FeatureRollouts = () => import('@/pages/admin/settings/FeatureRollouts.vue')
 const GroupAdministration = () => import('@/pages/admin/groups/GroupAdministration.vue')
 const Profile = () => import('@/pages/admin/profile/Profile.vue')
@@ -47,6 +47,12 @@ export const routes = [
     { path: '/admin', component: Index, meta: { capability: 'home' } },
     { path: '/admin/settings', component: Settings, meta: { capability: 'settings' } },
     {
+        path: '/admin/verwaltung',
+        name: 'admin.administration',
+        component: Administration,
+        meta: { capability: 'administration', recentTitle: 'Verwaltung' },
+    },
+    {
         path: '/admin/lizenzverwaltung',
         component: LicenceManagement,
         meta: {
@@ -55,7 +61,12 @@ export const routes = [
             recentPanels: { 'school-licences': 'Schullizenzen', roles: 'Rollen', billing: 'Abrechnung' },
         },
     },
-    { path: '/admin/userlizenzen', component: EmptyUserLicencePage, meta: { capability: 'licence_management', recentTitle: 'Benutzerlizenzen' } },
+    {
+        path: '/admin/userlizenzen',
+        component: LicenceManagement,
+        props: { userLicencesPage: true },
+        meta: { capability: 'licence_management', recentTitle: 'Benutzerlizenzen' },
+    },
     { path: '/admin/userlizenzen/altbestand', component: LicenceManagement, props: { legacyOnly: true }, meta: { capability: 'licence_management', recentTitle: 'Lizenzen · Altbestand' } },
     { path: '/admin/funktionsfreigaben', component: FeatureRollouts, meta: { capability: 'feature_rollouts' } },
     { path: '/admin/groups', component: GroupAdministration, meta: { capability: 'groups' } },

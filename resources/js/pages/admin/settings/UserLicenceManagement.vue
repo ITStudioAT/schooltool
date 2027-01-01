@@ -1,30 +1,32 @@
 <template>
     <div
         v-if="config && config.is_auth"
-        class="settings-page user-licence-management-page"
-        :class="{ 'settings-page--tiles': config?.admin_tile_navigation_enabled }">
+        class="user-licence-management-page"
+        :class="{ 'settings-page': !embedded, 'settings-page--tiles': !embedded && config?.admin_tile_navigation_enabled }">
         <v-container fluid class="ma-0 w-100 pa-2 settings-page-inner">
-            <AdminTilePageHeader
-                v-if="config.admin_tile_navigation_enabled"
-                class="mb-3"
-                title="User-Lizenzen"
-                :subtitle="activeTabLabel"
-                compact />
-            <AdminSectionHero
-                v-else
-                class="mb-3"
-                eyebrow="Verwaltung"
-                title="User-Lizenzen"
-                :active-section="activeSection"
-                :chips="headerChips"
-                :show-current-user-chip="true" />
+            <template v-if="!embedded">
+                <AdminTilePageHeader
+                    v-if="config.admin_tile_navigation_enabled"
+                    class="mb-3"
+                    title="User-Lizenzen"
+                    :subtitle="activeTabLabel"
+                    compact />
+                <AdminSectionHero
+                    v-else
+                    class="mb-3"
+                    eyebrow="Verwaltung"
+                    title="User-Lizenzen"
+                    :active-section="activeSection"
+                    :chips="headerChips"
+                    :show-current-user-chip="true" />
 
-            <LicenceAreaNavigation />
+                <LicenceAreaNavigation />
 
-            <RouterLink class="d-inline-flex align-center ga-2 mb-3" to="/admin/userlizenzen/altbestand">
-                <v-icon icon="mdi-history" size="18" aria-hidden="true" />
-                Bisherige persönliche Vergaben
-            </RouterLink>
+                <RouterLink class="d-inline-flex align-center ga-2 mb-3" to="/admin/userlizenzen/altbestand">
+                    <v-icon icon="mdi-history" size="18" aria-hidden="true" />
+                    Bisherige persönliche Vergaben
+                </RouterLink>
+            </template>
 
             <div class="user-licence-tabs mb-3" role="tablist" aria-label="Bereiche der User-Lizenzen" @keydown="handleTabKey">
                 <button
@@ -137,7 +139,8 @@
                         <div>
                             <h2 class="text-h6 font-weight-bold ma-0">Vergabe nach Schule</h2>
                             <p class="text-body-2 text-medium-emphasis mt-1 mb-0">
-                                Zeige bestehende Vergaben an oder wähle Konten für eine User-Lizenz aus. Eine Schullizenz ist nicht nötig.
+                                Wähle ein Lizenzmodell und eine Schule. Suche dann nach dem Namen des Kontos.
+                                Eine Schullizenz ist nicht nötig.
                             </p>
                         </div>
                     </div>
@@ -573,6 +576,8 @@ import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
 import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vue'
 import { grant, grantSelected, index, revoke, store, update, users as usersRoute } from '@/actions/App/Http/Controllers/Admin/UserLicenceController'
 import LicenceAreaNavigation from './components/LicenceAreaNavigation.vue'
+
+defineProps({ embedded: Boolean })
 
 const adminStore = useAdminStore()
 const { config } = storeToRefs(adminStore)

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\LocalOutlookPilotController;
 use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
 use App\Http\Controllers\Admin\MaturaAreaController;
@@ -13,6 +14,8 @@ use App\Http\Controllers\Admin\Teaching\DatabaseLabPilotController;
 use App\Http\Controllers\Admin\Teaching\WebUntisStoffController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
+use App\Http\Controllers\Admin\WebUntisClassAdministrationController;
+use App\Http\Controllers\Admin\WebUntisExportController;
 use App\Http\Controllers\Homepage\HomepageController;
 use App\Http\Controllers\Homepage\RestaurantSepaReceiptController;
 use App\Http\Controllers\MaturaStationController;
@@ -26,9 +29,11 @@ use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationContr
 use App\Http\Controllers\TeachingExplanationGuestController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Services\AccessScopeService;
 use App\Services\FeatureRolloutService;
 use App\Services\ParentStudentAccessService;
 use App\Services\TeachingStudentFiles;
+use App\Services\WebUntisClassAdministration;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -281,6 +286,39 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::view('/admin/nachhilfe', 'spa::admin')
         ->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access', 'can:use-tutoring-dashboard'])
         ->name('admin.nachhilfe');
+
+    Route::get('/admin/verwaltung', function (Request $request, AccessScopeService $accessScopeService, WebUntisClassAdministration $administration): View {
+        $user = $request->user();
+        abort_unless($user->hasAnyRole($accessScopeService->roleNamesForScope('admin_or_super_admin_access'))
+            || (in_array($request->query('panel'), [null, 'webuntis'], true) && $administration->isClassHead($user)), 403);
+
+        return view('spa::admin');
+    })->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access'])->name('admin.administration');
+
+    Route::prefix('/admin/verwaltung/webuntis')->name('admin.administration.webuntis.')
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access'])
+        ->group(function (): void {
+            Route::get('/', [WebUntisClassAdministrationController::class, 'index'])->name('index');
+            Route::post('/fehlzeiten', [WebUntisClassAdministrationController::class, 'store'])->name('store');
+            Route::post('/fehlzeiten/importieren', [WebUntisClassAdministrationController::class, 'importOpen'])
+                ->middleware('throttle:6,1,webuntis-absence-import')->name('import-open');
+            Route::put('/fehlzeiten/{absence}', [WebUntisClassAdministrationController::class, 'update'])->whereNumber('absence')->name('update');
+            Route::delete('/fehlzeiten/{absence}', [WebUntisClassAdministrationController::class, 'destroy'])->whereNumber('absence')->name('destroy');
+        });
+
+    Route::post('/admin/verwaltung/webuntis-export', WebUntisExportController::class)
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:6,1,local-webuntis-export'])
+        ->name('admin.administration.webuntis-export');
+
+    Route::prefix('/admin/verwaltung/outlook')->name('admin.administration.outlook.')
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:12,1,local-outlook-pilot'])
+        ->group(function (): void {
+            Route::get('/', [LocalOutlookPilotController::class, 'index'])->name('index');
+            Route::put('/', [LocalOutlookPilotController::class, 'update'])->name('update');
+            Route::post('/subjects', [LocalOutlookPilotController::class, 'subjectsForAll'])->name('subjects-all');
+            Route::post('/{slot}/connect', [LocalOutlookPilotController::class, 'connect'])->whereIn('slot', ['1', '2', '3'])->name('connect');
+            Route::post('/{slot}/subjects', [LocalOutlookPilotController::class, 'subjects'])->whereIn('slot', ['1', '2', '3'])->name('subjects');
+        });
 
     Route::middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access'])->group(function (): void {
         $superAdminPage = static function (): View {

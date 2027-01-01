@@ -40,6 +40,19 @@ describe('AdminTileNavigation', () => {
         expect(emitted('navigate-menu-route')).toEqual([['/admin/lizenzverwaltung']])
     })
 
+    it('opens Verwaltung from Verwaltung und Hilfe when authorized', async () => {
+        const administrationItem = { title: 'Verwaltung', to: '/admin/verwaltung', is_active: true }
+        const { emitted, rerender } = render(AdminTileNavigation, { props: { menu } })
+        const administration = within(screen.getByRole('region', { name: 'Verwaltung und Hilfe' }))
+
+        expect(administration.queryByRole('button', { name: 'Verwaltung', exact: true })).not.toBeInTheDocument()
+
+        await rerender({ menu: [...menu, administrationItem] })
+        await fireEvent.click(administration.getByRole('button', { name: 'Verwaltung', exact: true }))
+
+        expect(emitted('navigate-menu-route')).toEqual([['/admin/verwaltung']])
+    })
+
     it('applies SEPP tile visibility to the authorized dashboard menu', async () => {
         const sepp = { title: 'SEPP', to: '/admin/students-timetables', is_active: true }
         const { rerender } = render(AdminTileNavigation, { props: { menu: [...menu, sepp] } })

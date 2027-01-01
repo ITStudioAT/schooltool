@@ -63,6 +63,7 @@ describe('admin route access metadata', () => {
     })
 
     it.each([
+        ['/admin/verwaltung', 'administration'],
         ['/admin/lizenzverwaltung', 'licence_management'],
         ['/admin/userlizenzen', 'licence_management'],
         ['/admin/userlizenzen/altbestand', 'licence_management'],

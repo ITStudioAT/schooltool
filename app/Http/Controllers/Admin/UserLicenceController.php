@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\Admin\PaginateResource;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\User;
 use App\Models\UserLicence;
+use App\Models\UserLicenceGrant;
 use App\Services\LicenceService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -33,6 +35,39 @@ class UserLicenceController extends Controller
                 ->orderBy('long_name')
                 ->get(['id', 'long_name', 'short_name'])
                 ->map(fn (School $school): array => ['id' => $school->id, 'name' => $school->long_name ?: $school->short_name]),
+        ]);
+    }
+
+    public function assignedUsers(LicenceService $service): JsonResponse
+    {
+        $users = User::query()
+            ->where(function (Builder $query) use ($service): void {
+                $query->whereHas('schoolUserLicences', fn (Builder $assignments): Builder => $assignments
+                    ->where('assignment_type', Licence::TYPE_USER)
+                    ->where('is_active', true)
+                    ->whereColumn('school_user_licences.school_id', 'users.school_id'));
+
+                if ($service->directLicenceTablesAvailable()) {
+                    $query->orWhereExists(UserLicenceGrant::query()
+                        ->selectRaw('1')
+                        ->whereColumn('user_licence_grants.user_id', 'users.id')
+                        ->whereColumn('user_licence_grants.school_id', 'users.school_id')
+                        ->toBase());
+                }
+            })
+            ->with('selectedSchool:id,long_name,short_name')
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->orderBy('id')
+            ->paginate(config('schooltool.pagination'), ['id', 'school_id', 'first_name', 'last_name', 'email']);
+
+        return response()->json([
+            'data' => $users->getCollection()->map(fn (User $user): array => [
+                'id' => $user->id,
+                'name' => $user->full_name,
+                'school_name' => $user->selectedSchool?->long_name ?: $user->selectedSchool?->short_name,
+            ]),
+            'meta' => new PaginateResource($users),
         ]);
     }
 

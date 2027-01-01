@@ -3,13 +3,14 @@ param([string]$PhpExecutable = 'php')
 $ErrorActionPreference = 'Stop'
 
 function Assert-SchooltoolFrontendPath {
-    param([string]$Path, [string]$Project)
+    param([string]$Path, [string]$Project, [switch]$AllowMissing)
 
     $resolved = [IO.Path]::GetFullPath($Path)
     if (-not $resolved.StartsWith($Project + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Frontend process path is outside this project.'
     }
     for ($current = $resolved; $current -ne $Project; $current = Split-Path -Parent $current) {
+        if ($AllowMissing -and -not (Test-Path -LiteralPath $current)) { continue }
         if ((Get-Item -LiteralPath $current -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw 'Frontend process paths may not cross junctions or symbolic links.'
         }
@@ -23,13 +24,28 @@ function Get-SchooltoolFrontendPausePlan {
     $modules = (Join-Path $Project 'node_modules').TrimEnd('\') + '\'
     $processes = @(Get-CimInstance Win32_Process)
     $blockers = @($processes | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($modules, [StringComparison]::OrdinalIgnoreCase) })
+    $rolldownVite = @($processes | Where-Object {
+        $_.Name -ieq 'node.exe' -and $_.CommandLine -match '(?i)[\\/]vite[\\/]bin[\\/]vite\.js(?:["\s]|$)'
+    } | Where-Object {
+        $bindings = @(Get-Process -Id $_.ProcessId -Module -ErrorAction SilentlyContinue | Where-Object {
+            $_.FileName -and $_.FileName.StartsWith($modules, [StringComparison]::OrdinalIgnoreCase) -and
+                $_.FileName -match '\\node_modules\\@rolldown\\binding-win32-(x64|arm64)-msvc\\rolldown-binding\.win32-\1-msvc\.node$'
+        })
+        foreach ($binding in $bindings) { $null = Assert-SchooltoolFrontendPath -Path $binding.FileName -Project $Project }
+        $bindings.Count -gt 0
+    })
     $plan = @{}
-    foreach ($blocker in $blockers) {
-        $executable = Assert-SchooltoolFrontendPath -Path $blocker.ExecutablePath -Project $Project
-        if ($executable -notmatch '\\node_modules\\@esbuild\\win32-(?:x64|arm64)\\esbuild\.exe$' -or -not $blocker.CreationDate) {
-            throw "Unsupported frontend blocker PID $($blocker.ProcessId); no process was stopped."
+    foreach ($blocker in ($blockers + $rolldownVite)) {
+        $isRolldownVite = $blocker -in $rolldownVite
+        if ($isRolldownVite) {
+            $parent = $blocker
+        } else {
+            $executable = Assert-SchooltoolFrontendPath -Path $blocker.ExecutablePath -Project $Project
+            if ($executable -notmatch '\\node_modules\\@esbuild\\win32-(?:x64|arm64)\\esbuild\.exe$' -or -not $blocker.CreationDate) {
+                throw "Unsupported frontend blocker PID $($blocker.ProcessId); no process was stopped."
+            }
+            $parent = $processes | Where-Object ProcessId -EQ $blocker.ParentProcessId | Select-Object -First 1
         }
-        $parent = $processes | Where-Object ProcessId -EQ $blocker.ParentProcessId | Select-Object -First 1
         if (-not $parent -or -not $parent.CreationDate -or -not $parent.ExecutablePath -or (Split-Path -Leaf $parent.ExecutablePath) -ne 'node.exe' -or
             $parent.CommandLine -notmatch '^(?:"[^"]+"|\S+)\s+(?:"(?<entry>[^"]+)"|(?<entry>\S+))(?<arguments>.*)$') {
             throw 'The frontend blocker is not owned by a verifiable Vite process; no process was stopped.'
@@ -37,11 +53,13 @@ function Get-SchooltoolFrontendPausePlan {
         $entry = $Matches.entry
         $arguments = $Matches.arguments.Trim()
         if (-not [IO.Path]::IsPathRooted($entry)) { $entry = Join-Path $Project $entry }
-        $entry = Assert-SchooltoolFrontendPath -Path $entry -Project $Project
+        $entry = [IO.Path]::GetFullPath($entry)
         if ($entry -ine [IO.Path]::GetFullPath((Join-Path $Project 'node_modules/vite/bin/vite.js')) -or
             $arguments -notmatch '^(?:(?:--clearScreen\s+(?:false|true)|--host(?:\s+(?:localhost|127\.0\.0\.1|0\.0\.0\.0|::1))?|--port\s+\d{1,5}|--strictPort|--force)\s*)*$') {
             throw 'Only this project''s ordinary Vite launcher can be paused automatically; no process was stopped.'
         }
+        $repairingInstall = Test-Path -LiteralPath (Join-Path $Project 'storage/framework/frontend-dependencies.sha256.installing')
+        $entry = Assert-SchooltoolFrontendPath -Path $entry -Project $Project -AllowMissing:$repairingInstall
         $wrapper = $processes | Where-Object ProcessId -EQ $parent.ParentProcessId | Select-Object -First 1
         $controllers = @(Get-SchooltoolManagedVite -Project $Project -Processes $processes -WrapperId $wrapper.ProcessId -ViteId $parent.ProcessId)
         if ($controllers.Count -gt 1) { throw 'Managed Vite ownership is ambiguous.' }
@@ -64,7 +82,7 @@ function Get-SchooltoolFrontendPausePlan {
         if (-not $plan.ContainsKey($parent.ProcessId)) {
             $plan[$parent.ProcessId] = [pscustomobject]@{ Process = $parent; Entry = $entry; Arguments = $arguments; Children = @(); Controller = $controller }
         }
-        $plan[$parent.ProcessId].Children += $blocker
+        if (-not $isRolldownVite) { $plan[$parent.ProcessId].Children += $blocker }
     }
     foreach ($controller in @(Get-SchooltoolManagedVite -Project $Project -Processes $processes -Paused)) {
         $plan['paused-'+$controller.Process.ProcessId] = [pscustomobject]@{ Process = $null; Entry = ''; Arguments = ''; Children = @(); Controller = $controller }
@@ -90,7 +108,7 @@ function Get-SchooltoolManagedVite {
         $wrapperEntry = $Matches.entry
         if (-not [IO.Path]::IsPathRooted($wrapperEntry)) { $wrapperEntry = Join-Path $Project $wrapperEntry }
         if ((Assert-SchooltoolFrontendPath $wrapperEntry $Project) -ine [IO.Path]::GetFullPath((Join-Path $Project 'scripts/vite-dev.mjs')) -or
-            [Math]::Abs(($wrapper.CreationDate.ToUniversalTime() - [DateTime]::Parse($manifest.started_at).ToUniversalTime()).TotalSeconds) -gt 3) { throw 'Managed Vite wrapper start identity differs.' }
+            [Math]::Abs(($wrapper.CreationDate.ToUniversalTime() - ([DateTimeOffset]$manifest.started_at).UtcDateTime).TotalSeconds) -gt 3) { throw 'Managed Vite wrapper start identity differs.' }
         $manifestPath = Assert-SchooltoolFrontendPath $file.FullName $Project
         if ($Paused) {
             $pausePath = Assert-SchooltoolFrontendPath ([IO.Path]::ChangeExtension($manifestPath, '.pause')) $Project

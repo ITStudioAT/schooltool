@@ -2,8 +2,7 @@ import { createTestingPinia } from '@pinia/testing'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
-import LicenceManagement from '@/pages/admin/settings/LicenceManagement.vue'
-import LicenceAreaNavigation from '@/pages/admin/settings/components/LicenceAreaNavigation.vue'
+import { routes } from '../../../../../../resources/routes/admin.js'
 
 const VBtnStub = {
     props: ['to'],
@@ -30,16 +29,7 @@ const vuetifyStubs = {
 function createTestRouter(initialUrl: string) {
     const router = createRouter({
         history: createMemoryHistory(),
-        routes: [
-            { path: '/admin/lizenzverwaltung', component: LicenceManagement },
-            {
-                path: '/admin/userlizenzen',
-                component: {
-                    components: { LicenceAreaNavigation },
-                    template: '<h1>User-Lizenzen</h1><LicenceAreaNavigation />',
-                },
-            },
-        ],
+        routes: routes.filter(({ path }) => ['/admin/lizenzverwaltung', '/admin/userlizenzen'].includes(path)),
     })
 
     return router.push(initialUrl).then(() => router.isReady()).then(() => router)
@@ -62,12 +52,19 @@ function renderPage(router: ReturnType<typeof createRouter>, { mobile = false } 
             mocks: { $vuetify: { display: { xs: mobile } } },
             stubs: {
                 ...vuetifyStubs,
-                AdminSectionHero: { template: '<div>Admin Hero</div>' },
-                AdminTilePageHeader: { template: '<div>Admin Tile Header</div>' },
+                AdminSectionHero: {
+                    props: ['title', 'activeSection'],
+                    template: '<header><span>Admin Hero</span><h1>{{ title }}</h1><p>{{ activeSection?.label }}</p></header>',
+                },
+                AdminTilePageHeader: {
+                    props: ['title', 'subtitle'],
+                    template: '<header><h1>{{ title }}</h1><p>{{ subtitle }}</p></header>',
+                },
                 LicenceSchools: { template: '<div>LicenceSchools Component</div>' },
                 Licences: { template: '<div>Licences Component</div>' },
                 Roles: { template: '<div>Roles Component</div>' },
                 SchoolLicencesOverview: { template: '<div>SchoolLicencesOverview Component</div>' },
+                UserLicenceOverview: { template: '<h2>User-Lizenzen</h2>' },
             },
         },
     })
@@ -89,9 +86,16 @@ describe('Licence management page', () => {
 
         expect(await screen.findByRole('heading', { name: 'User-Lizenzen' })).toBeInTheDocument()
         expect(router.currentRoute.value.path).toBe('/admin/userlizenzen')
+        const header = within(screen.getByRole('banner'))
+        expect(header.getByRole('heading', { name: 'Lizenzverwaltung' })).toBeVisible()
+        expect(header.getByText('User-Lizenzen')).toBeVisible()
 
-        await fireEvent.click(screen.getByRole('link', { name: 'Schullizenzen' }))
+        const userMenu = within(screen.getByRole('navigation', { name: 'Lizenzverwaltung' }))
+        if (mobile) await fireEvent.click(userMenu.getByRole('button', { name: 'User-Lizenzen', expanded: false }))
+        expect(userMenu.getByRole('link', { name: 'User-Lizenzen', current: 'page' })).toBeVisible()
+        await fireEvent.click(userMenu.getByRole('button', { name: 'Schullizenzen', pressed: false }))
 
+        expect(await screen.findByText('SchoolLicencesOverview Component')).toBeVisible()
         await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/lizenzverwaltung?panel=school-licences'))
     })
 

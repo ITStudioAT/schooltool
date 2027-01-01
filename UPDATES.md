@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.60.15
+
+- Klassenvorstände finden unter Verwaltung → WebUntis die Elternkontakte ihrer KV- und Unterrichtsklassen. In den KV-Klassen können sie Fehlzeiten bearbeiten und manuell erfasste Einträge löschen.
+- Der lokale WebUntis-Abruf speichert offene Fehlzeiten und prüft den Posteingang auf neue Meldungen seit dem letzten erfolgreichen Abgleich. Bei Bedarf öffnet sich die neutrale WebUntis-Anmeldung.
+- Der lokale Outlook-Pilot ruft die letzten fünf Betreffzeilen für bis zu drei Schulpostfächer ab. Die Postfächer verwenden getrennte Browserprofile und lassen sich parallel abrufen.
+- Die Lizenzverwaltung zeigt Benutzer mit zugeordneter User-Lizenz samt Schule in einer eigenen Übersicht. Von dort aus lässt sich die Lizenzvergabe öffnen.
+- In der Unterrichtstabelle stehen die Eintragskürzel unter den Angaben zur Schülerin oder zum Schüler.
+
 ## 3.60.14
 
 - Sobald die WebUntis-Übertragung in der Warteschlange liegt, schließt Schooltool den Stoffdialog, sofern keine neueren ungespeicherten Bearbeitungen vorliegen. Die Erfolgsmeldung folgt nach der Bestätigung durch WebUntis. Auch Fehler der Hintergrundübertragung werden gemeldet.

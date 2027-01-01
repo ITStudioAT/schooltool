@@ -5,6 +5,7 @@ import axios from 'axios'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UserLicenceManagement from '@/pages/admin/settings/UserLicenceManagement.vue'
+import UserLicenceOverview from '@/pages/admin/settings/UserLicenceOverview.vue'
 
 vi.mock('axios', () => ({
     default: {
@@ -253,12 +254,13 @@ const globalStubs = {
     'v-select': VSelectStub,
     'v-text-field': VTextFieldStub,
     'v-dialog': VDialogStub,
+    'v-pagination': true,
     AdminSectionHero: { props: ['title'], template: '<header class="hero-stub"><h1>{{ title }}</h1></header>' },
     AdminTilePageHeader: { props: ['title'], template: '<header class="tile-header-stub"><h1>{{ title }}</h1></header>' },
 }
 
-function renderPage(options: { tileNavigation?: boolean } = {}) {
-    return render(UserLicenceManagement, {
+function renderPage(options: { tileNavigation?: boolean, fromOverview?: boolean } = {}) {
+    return render(options.fromOverview ? UserLicenceOverview : UserLicenceManagement, {
         global: {
             plugins: [
                 createTestingPinia({
@@ -430,9 +432,27 @@ describe('UserLicenceManagement page', () => {
         expect(within(reopenDialog).getByRole('button', { name: 'Speichern' })).toBeEnabled()
     })
 
-    it('sucht gezielt an einer ausgewählten Schule und vergibt Userlizenzen auch ohne Schullizenz mit anschließendem Refresh', async () => {
-        renderPage()
+    it('ordnet aus der Übersicht nach Schule und Name eine User-Lizenz zu und lädt die Übersicht neu', async () => {
+        const oldOverview = deferred<any>()
+        const emptyOverview = { data: { data: [], meta: { total: 0 } } }
+        vi.mocked(axios.get)
+            .mockReturnValueOnce(oldOverview.promise)
+            .mockImplementation((url) => {
+                if (!String(url).includes('/assigned-users')) return defaultGetImplementation(url)
+
+                const user = usersBySchool[2].find(({ id }) => id === 201)
+                return Promise.resolve({
+                    data: {
+                        data: user?.grant ? [{ id: user.id, name: user.name, school_name: 'Beispielschule Süd' }] : [],
+                        meta: { current_page: 1, last_page: 1, total: 1, from: 1, to: 1 },
+                    },
+                })
+            })
+
+        renderPage({ fromOverview: true })
+        await fireEvent.click(screen.getByRole('button', { name: 'User-Lizenz zuordnen' }))
         await screen.findByText('Ben Beispiel')
+        expect(screen.getByLabelText('Lizenzmodell')).toHaveValue('5')
 
         await fireEvent.update(screen.getByLabelText('Schule'), '2')
         expect(await screen.findByText('Clara Nord')).toBeInTheDocument()
@@ -465,6 +485,12 @@ describe('UserLicenceManagement page', () => {
         // Refreshed row from the reloaded list, not optimistic local guesswork.
         await screen.findByText('Gültig von 01.01.2027 bis 31.12.2027')
         expect(screen.getByRole('button', { name: 'Lizenz ändern: Clara Nord' })).toBeEnabled()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Übersicht' }))
+        expect(await screen.findByRole('rowheader', { name: 'Clara Nord' })).toBeVisible()
+        oldOverview.resolve(emptyOverview)
+        await flushPromises()
+        expect(screen.getByRole('rowheader', { name: 'Clara Nord' })).toBeVisible()
     })
 
     it('sperrt nur nicht vergebbare Zeilen ohne zugewiesene Rolle und lässt vorhandene Vergaben nach Rückfrage widerrufen', async () => {

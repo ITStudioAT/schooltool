@@ -1238,6 +1238,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->name('admin.user-licences.')
             ->group(function (): void {
                 Route::get('/', 'index')->name('index');
+                Route::get('/assigned-users', 'assignedUsers')->name('assigned-users');
                 Route::post('/', 'store')->name('store');
                 Route::put('/{userLicence}', 'update')->name('update');
                 Route::get('/{userLicence}/schools/{school}/users', 'users')->name('users');

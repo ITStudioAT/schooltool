@@ -14,19 +14,12 @@
             @click="openLoginWindow">
             WebUntis-Anmeldung öffnen
         </v-btn>
-        <form v-if="loginWindow && status.login?.form" class="webuntis-credentials mt-4" autocomplete="off" @submit.prevent="submitCredentials">
-            <label for="webuntis-username">WebUntis-Benutzername</label>
-            <input id="webuntis-username" v-model="username" name="webuntis-username" maxlength="512" required
-                :disabled="credentialPending" autocapitalize="none" spellcheck="false" />
-            <label for="webuntis-password">WebUntis-Passwort</label>
-            <input id="webuntis-password" name="webuntis-password" type="password" maxlength="512" required :disabled="credentialPending" />
-            <p v-if="inputError || (status.login.retry && !credentialPending)" class="text-body-2 text-error" role="alert">
-                {{ inputError || 'WebUntis hat die Anmeldung noch nicht bestätigt. Bitte prüfe deine Eingaben und versuche es erneut.' }}
-            </p>
-            <v-btn type="submit" color="primary" :disabled="credentialPending" :loading="credentialPending">
-                Bei WebUntis anmelden
-            </v-btn>
-        </form>
+        <WebUntisCredentialsForm
+            v-if="loginWindow && status.login?.form"
+            class="mt-4"
+            :pending="credentialPending"
+            :error="credentialError"
+            @submit="submitCredentials" />
         <div v-else-if="loginWindow && status.login?.image" class="mt-3">
             <p class="text-body-2 mb-2">Klicke in ein Anmeldefeld und gib deine WebUntis-Zugangsdaten ein.</p>
             <p v-if="inputError" class="text-body-2 text-error mb-2" role="alert">{{ inputError }}</p>
@@ -56,6 +49,8 @@
 <script setup>
 import axios from 'axios'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { createWebUntisLoginEncryptor } from '@/helpers/webUntisLoginEncryption'
+import WebUntisCredentialsForm from '@/pages/admin/components/WebUntisCredentialsForm.vue'
 import { webuntisStoffInput, webuntisStoffLogin, webuntisStoffStatus } from '@/routes/admin/teaching'
 
 const props = defineProps({
@@ -69,9 +64,11 @@ const loginWindow = computed(() => Boolean(props.operation))
 const status = ref(initialStatus())
 const keyboard = ref(null)
 const inputError = ref('')
-const username = ref('')
 const sendingCredentials = ref(false)
 const credentialPending = computed(() => sendingCredentials.value || Boolean(status.value.login?.pending))
+const credentialError = computed(() => inputError.value || (status.value.login?.retry && !credentialPending.value
+    ? 'WebUntis hat die Anmeldung noch nicht bestätigt. Bitte prüfe deine Eingaben und versuche es erneut.'
+    : ''))
 const busy = computed(() => ['queued', 'running'].includes(status.value.state)
     || (status.value.state === 'checking' && !status.value.loginReady))
 const loginUrl = computed(() => {
@@ -97,8 +94,7 @@ const controlKeys = new Set([
 let timer
 let generation = 0
 let operations = Promise.resolve()
-let publicKey
-let importedKey
+const encryptText = createWebUntisLoginEncryptor()
 
 function initialStatus() {
     return props.operation ? { state: 'checking', message: 'Die WebUntis-Anmeldeansicht wird geladen.' } : { state: 'idle' }
@@ -193,41 +189,16 @@ function sendKey(event) {
     send({ type: 'key', key })
 }
 
-async function encryptText(text, loginKey) {
-    if (publicKey !== loginKey) {
-        publicKey = loginKey
-        const keyData = Uint8Array.from(atob(publicKey), character => character.charCodeAt(0))
-        importedKey = crypto.subtle.importKey('spki', keyData, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt'])
-    }
-    const key = await importedKey
-    const bytes = new TextEncoder().encode(text)
-    const ciphertexts = []
-    try {
-        for (let offset = 0; offset < bytes.length; offset += 160) {
-            const encrypted = await crypto.subtle.encrypt('RSA-OAEP', key, bytes.subarray(offset, offset + 160))
-            ciphertexts.push(btoa(String.fromCharCode(...new Uint8Array(encrypted))))
-        }
-    } finally {
-        bytes.fill(0)
-    }
-    return ciphertexts
-}
-
-function submitCredentials(event) {
+function submitCredentials({ username, password }) {
     const { id, login } = status.value
     if (!id || !login?.form || credentialPending.value) return
 
-    const passwordInput = event.currentTarget.querySelector('input[type="password"]')
-    const password = passwordInput.value
-    if (!username.value.trim() || !password) return
-    passwordInput.value = ''
     sendingCredentials.value = true
     inputError.value = ''
 
-    const enteredUsername = username.value
     void sequential(async () => {
         const [encryptedUsername, encryptedPassword] = await Promise.all([
-            encryptText(enteredUsername, login.key), encryptText(password, login.key),
+            encryptText(username, login.key), encryptText(password, login.key),
         ])
         await postInput(id, { type: 'credentials', encryptedUsername, encryptedPassword })
         if (status.value.id === id && status.value.login?.form) {
@@ -275,32 +246,6 @@ onUnmounted(() => {
     width: min(100%, 1120px);
     margin-inline: auto;
     padding: 1rem;
-}
-
-.webuntis-credentials {
-    display: grid;
-    gap: 0.6rem;
-    width: min(100%, 32rem);
-}
-
-.webuntis-credentials input {
-    min-height: 48px;
-    border: 1px solid rgb(var(--v-border-color), var(--v-border-opacity));
-    border-radius: 4px;
-    padding: 0.5rem 0.75rem;
-    background: rgb(var(--v-theme-surface));
-    color: rgb(var(--v-theme-on-surface));
-    caret-color: currentColor;
-}
-
-.webuntis-credentials input:focus {
-    outline: 2px solid rgb(var(--v-theme-primary));
-    outline-offset: 1px;
-}
-
-.webuntis-credentials .v-btn {
-    justify-self: start;
-    margin-top: 0.4rem;
 }
 
 .webuntis-login-screen {

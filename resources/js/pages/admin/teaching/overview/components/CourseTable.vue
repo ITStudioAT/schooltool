@@ -641,17 +641,6 @@
                                             {{ studentPresencePercentage(student) }} %
                                         </span>
                                     </div>
-                                    <div
-                                        v-if="tableView === 'entries' && entrySummaryByStudent.get(String(registeredStudentUserId(student)))?.length"
-                                        class="course-table-entry-summary"
-                                        data-testid="course-table-entry-summary">
-                                        <span
-                                            v-for="item in entrySummaryByStudent.get(String(registeredStudentUserId(student)))"
-                                            :key="item.key"
-                                            class="course-table-entry-summary-item"
-                                            :class="`course-table-entry-summary-item--${item.category}`"
-                                            :title="item.title">{{ item.label }}</span>
-                                    </div>
                                     <div class="course-table-student-subline">
                                         <v-icon
                                             v-if="studentSexIcon(student)"
@@ -666,6 +655,17 @@
                                         </span>
                                         <CourseStudentIndicators :student="student" :course-id="selected_course.id"
                                             @select="$refs.studentNotes.open(student, $event)" />
+                                    </div>
+                                    <div
+                                        v-if="tableView === 'entries' && entrySummaryByStudent.get(String(registeredStudentUserId(student)))?.length"
+                                        class="course-table-entry-summary"
+                                        data-testid="course-table-entry-summary">
+                                        <span
+                                            v-for="item in entrySummaryByStudent.get(String(registeredStudentUserId(student)))"
+                                            :key="item.key"
+                                            class="course-table-entry-summary-item"
+                                            :class="`course-table-entry-summary-item--${item.category}`"
+                                            :title="item.title">{{ item.label }}</span>
                                     </div>
                                     <div v-if="v4Layout && studentColumnDisplay.email && student.email && !student.email_is_placeholder"
                                         class="course-table-student-extra" :title="student.email">

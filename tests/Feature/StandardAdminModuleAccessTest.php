@@ -9,6 +9,28 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
+test('only admins and super admins can open the administration page from the dashboard', function (string $role, bool $allowed) {
+    $user = User::factory()->create(['is_active' => true]);
+    $user->assignRole(Role::findOrCreate($role, 'web'));
+    $this->actingAs($user);
+
+    $config = $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('capabilities.administration', $allowed);
+    $menuItem = collect($config->json('menu'))->firstWhere('to', '/admin/verwaltung');
+    $page = $this->get('/admin/verwaltung?panel=webuntis');
+
+    if ($allowed) {
+        expect($menuItem)->toMatchArray(['title' => 'Verwaltung']);
+        $page->assertOk()->assertViewIs('spa::admin');
+    } else {
+        expect($menuItem)->toBeNull();
+        $page->assertForbidden();
+    }
+})->with([
+    'school admin' => ['admin', true],
+    'super admin' => ['super_admin', true],
+    'teacher' => ['teacher', false],
+]);
+
 test('administrators can use licensed standard modules without specialist roles', function (string $role) {
     $school = School::factory()->create();
     $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);

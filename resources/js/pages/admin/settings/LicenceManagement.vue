@@ -94,6 +94,10 @@
                         <SchoolLicencesOverview />
                     </div>
 
+                    <div v-else-if="selectedPanel === 'user-licences'" class="settings-licences-wrap">
+                        <UserLicenceOverview />
+                    </div>
+
                     <div v-else-if="selectedPanel === 'assignment-details'" class="settings-licences-wrap">
                         <v-btn
                             :to="urlForPanel('school-licences')"
@@ -136,9 +140,11 @@ const LicenceSchools = defineAsyncComponent(() => import('@/pages/admin/superAdm
 const Licences = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Licences.vue'))
 const Roles = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Roles.vue'))
 const SchoolLicencesOverview = defineAsyncComponent(() => import('./components/SchoolLicencesOverview.vue'))
+const UserLicenceOverview = defineAsyncComponent(() => import('./UserLicenceOverview.vue'))
 
 const defaultPanelKey = 'licences'
 const schoolLicencesPanelKey = 'school-licences'
+const userLicencesPanelKey = 'user-licences'
 const assignmentDetailsPanelKey = 'assignment-details'
 const panelQueryKeys = [defaultPanelKey, schoolLicencesPanelKey, assignmentDetailsPanelKey, 'roles', 'billing']
 const licenceManagementPath = '/admin/lizenzverwaltung'
@@ -151,10 +157,12 @@ export default {
         Licences,
         Roles,
         SchoolLicencesOverview,
+        UserLicenceOverview,
     },
 
     props: {
         legacyOnly: Boolean,
+        userLicencesPage: Boolean,
     },
 
     data() {
@@ -190,19 +198,23 @@ export default {
             return chips
         },
         subNavigationItems() {
-            return [
+            const items = [
                 { key: defaultPanelKey, label: 'Lizenzmodelle', icon: 'mdi-card-account-details' },
                 { key: schoolLicencesPanelKey, label: 'Schullizenzen', icon: 'mdi-domain' },
-                { key: 'user-licences', label: 'User-Lizenzen', icon: 'mdi-account-key-outline', to: '/admin/userlizenzen' },
+                { key: userLicencesPanelKey, label: 'User-Lizenzen', icon: 'mdi-account-key-outline', to: '/admin/userlizenzen' },
                 { key: 'roles', label: 'Rollen', icon: 'mdi-badge-account-horizontal-outline' },
                 { key: 'billing', label: 'Abrechnung', icon: 'mdi-receipt-text-outline' },
             ]
+
+            return this.userLicencesPage ? items.filter((item) => item.key !== defaultPanelKey) : items
         },
         showMobileNavigation() {
             return this.config?.admin_tile_navigation_enabled === true && this.$vuetify?.display.xs
         },
         selectedPanel: {
             get() {
+                if (this.userLicencesPage) return userLicencesPanelKey
+
                 const panel = this.$route.query?.panel
                 if (panel === 'assignments') return schoolLicencesPanelKey
 
@@ -253,7 +265,7 @@ export default {
                 : licenceManagementPath
         },
         normalizePanelQuery() {
-            if (this.legacyOnly) return
+            if (this.legacyOnly || this.userLicencesPage) return
 
             const panel = this.$route.query?.panel
             if (panel === 'assignments') {
@@ -347,7 +359,8 @@ export default {
     font-weight: 650;
 }
 
-.licence-nav__button[aria-pressed='true'] {
+.licence-nav__button[aria-pressed='true'],
+.licence-nav__button[aria-current='page'] {
     background: var(--v4-teaching-tint, #eaf3fa) !important;
     color: var(--v4-teaching-ink, #205576) !important;
 }

@@ -93,18 +93,61 @@ test('only super admins can search accounts and edit direct user licences', func
     $module = moduleLicenceForTests('Lehrertool');
     $model = UserLicence::create(['licence_id' => $module->id, 'name' => 'Unterricht persönlich', 'role_names' => ['admin']]);
     $listing = route('admin.user-licences.users', ['userLicence' => $model, 'school' => $school, 'search' => 'Beispiel']);
+    $assignedUsers = route('admin.user-licences.assigned-users');
     $grant = route('admin.user-licences.grant', ['userLicence' => $model, 'school' => $school, 'user' => $admin]);
     $grantSelected = route('admin.user-licences.grant-selected', ['userLicence' => $model, 'school' => $school]);
 
     $this->getJson($listing)->assertUnauthorized();
+    $this->getJson($assignedUsers)->assertUnauthorized();
     $this->postJson($grantSelected)->assertUnauthorized();
     $this->actingAs($admin);
     $this->getJson($listing)->assertForbidden();
+    $this->getJson($assignedUsers)->assertForbidden();
     $this->postJson($grantSelected)->assertForbidden();
     $this->putJson($grant, ['valid_from' => '2026-12-30', 'valid_until' => '2027-01-31'])->assertForbidden();
     $this->putJson(route('admin.user-licences.update', $model), ['name' => 'Anders', 'role_names' => ['admin']])->assertForbidden();
     $this->deleteJson($grant)->assertForbidden();
     $this->assertDatabaseCount('user_licence_grants', 0);
+});
+
+test('a super admin can paginate distinct accounts with personal licence assignments across schools', function () {
+    config(['schooltool.pagination' => 1]);
+    $north = School::factory()->create(['long_name' => 'Schule Nord']);
+    $south = School::factory()->create(['long_name' => 'Schule Süd']);
+    $superAdmin = User::factory()->create(['school_id' => $north->id, 'is_active' => true]);
+    $superAdmin->assignRole(Role::findOrCreate('super_admin', 'web'));
+    $first = User::factory()->create(['school_id' => $north->id, 'first_name' => 'Alex', 'last_name' => 'Beispiel']);
+    $second = User::factory()->create(['school_id' => $south->id, 'first_name' => 'Alex', 'last_name' => 'Beispiel']);
+    $withoutPersonalAssignment = User::factory()->create(['school_id' => $north->id]);
+    $module = moduleLicenceForTests('Lehrertool');
+    $otherModule = moduleLicenceForTests('Restaurant');
+    $model = $module->directUserLicences()->create(['name' => 'Unterricht persönlich', 'role_names' => ['teacher']]);
+    $otherModel = $otherModule->directUserLicences()->create(['name' => 'Mensa persönlich', 'role_names' => ['teacher']]);
+    $dates = ['valid_from' => '2025-01-01', 'valid_until' => '2025-12-31'];
+    $model->grants()->create(['user_id' => $first->id, 'school_id' => $north->id, ...$dates]);
+    $otherModel->grants()->create(['user_id' => $first->id, 'school_id' => $north->id, ...$dates]);
+    $module->schoolUserLicences()->create([
+        'user_id' => $second->id, 'school_id' => $south->id, 'assignment_type' => 'user', 'is_active' => true,
+    ]);
+    $module->schoolUserLicences()->create([
+        'user_id' => $withoutPersonalAssignment->id, 'school_id' => $north->id, 'assignment_type' => 'admin', 'is_active' => true,
+    ]);
+    $otherModule->schoolUserLicences()->create([
+        'user_id' => $withoutPersonalAssignment->id, 'school_id' => $north->id, 'assignment_type' => 'user', 'is_active' => false,
+    ]);
+
+    $this->actingAs($superAdmin);
+    $this->getJson(route('admin.user-licences.assigned-users'))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0', ['id' => $first->id, 'name' => 'Alex Beispiel', 'school_name' => 'Schule Nord'])
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('meta.last_page', 2);
+    $this->getJson(route('admin.user-licences.assigned-users', ['page' => 2]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0', ['id' => $second->id, 'name' => 'Alex Beispiel', 'school_name' => 'Schule Süd'])
+        ->assertJsonPath('meta.current_page', 2);
 });
 
 test('a super admin sees existing grants and eligible accounts and can grant a selection without overwriting existing dates', function () {

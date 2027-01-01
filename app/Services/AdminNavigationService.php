@@ -216,6 +216,20 @@ class AdminNavigationService
             $menu[] = ['title' => 'Einstellungen', 'icon' => 'mdi-cog', 'to' => '/admin/settings', 'active_paths' => ['/admin/settings'], 'is_active' => true];
         }
 
+        $administrationTools = $user->hasAnyRole(app(AccessScopeService::class)->roleNamesForScope('admin_or_super_admin_access'));
+        $isClassHead = app(WebUntisClassAdministration::class)->isClassHead($user);
+        if ($administrationTools || $isClassHead) {
+            $menu[] = [
+                'title' => 'Verwaltung',
+                'icon' => 'mdi-clipboard-text-outline',
+                'to' => '/admin/verwaltung',
+                'active_paths' => ['/admin/verwaltung'],
+                'is_active' => true,
+                'webuntis_class_head' => $isClassHead,
+                'administration_tools' => $administrationTools,
+            ];
+        }
+
         if ($isSuperAdmin) {
             $menu[] = [
                 'title' => 'Lizenzen',
@@ -258,6 +272,9 @@ class AdminNavigationService
             'home' => false,
             'helpers' => false,
             'settings' => false,
+            'administration' => false,
+            'administration_tools' => false,
+            'webuntis_class_head' => false,
             'licence_management' => false,
             'feature_rollouts' => false,
             'profile' => false,
@@ -287,6 +304,9 @@ class AdminNavigationService
         $capabilities['home'] = $user->hasAdminShellAccess();
         $capabilities['helpers'] = $capabilities['home'] && isset($menuByPath['/admin/helpers']);
         $capabilities['settings'] = $user->hasAnyRole(self::SETTINGS_ROLES);
+        $capabilities['administration'] = isset($menuByPath['/admin/verwaltung']);
+        $capabilities['administration_tools'] = $menuByPath['/admin/verwaltung']['administration_tools'] ?? false;
+        $capabilities['webuntis_class_head'] = $menuByPath['/admin/verwaltung']['webuntis_class_head'] ?? false;
         $capabilities['licence_management'] = $isSuperAdmin;
         $capabilities['feature_rollouts'] = app(FeatureRolloutService::class)->canManage($user);
         $capabilities['profile'] = $capabilities['home'];

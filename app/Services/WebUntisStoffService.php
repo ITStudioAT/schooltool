@@ -24,8 +24,21 @@ class WebUntisStoffService
      */
     public function run(User $user, string $schoolUrl, array $lesson, ?string $mode = null, ?string $socket = null): array
     {
+        return $this->runBrowser($user, $schoolUrl, $lesson, $mode, $socket);
+    }
+
+    /** @param array{className: string, from: string, until: string} $scope */
+    public function readAbsences(User $user, string $schoolUrl, array $scope, #[\SensitiveParameter] ?array $login = null): array
+    {
+        return $this->runBrowser($user, $schoolUrl, [...$scope, 'login' => $login], '--absence-report');
+    }
+
+    private function runBrowser(User $user, string $schoolUrl, #[\SensitiveParameter] array $input, ?string $mode, ?string $socket = null): array
+    {
         $appData = getenv('LOCALAPPDATA');
-        $root = $mode === null && PHP_OS_FAMILY === 'Windows' && is_string($appData)
+        $report = $mode === '--absence-report';
+        $online = $mode !== null && ! $report;
+        $root = ! $online && PHP_OS_FAMILY === 'Windows' && is_string($appData)
             ? $appData.'/Schooltool/WebUntisStoff'
             : storage_path('app/private/webuntis-stoff');
         $profileKey = hash('sha256', implode("\n", [base_path(), $user->getKey(), $user->school_id, $schoolUrl, (string) $user->email]));
@@ -41,9 +54,11 @@ class WebUntisStoffService
             }
             $environment = $this->processEnvironment();
             $command = ['node', base_path('scripts/local-webuntis-stoff.cjs'), $schoolUrl, $directory.'/browser'];
-            if ($mode !== null) {
+            if ($online) {
                 $environment['PLAYWRIGHT_BROWSERS_PATH'] = storage_path('app/private/webuntis-browser-runtime/browsers');
                 $environment['SCHOOLTOOL_WEBUNTIS_PLAYWRIGHT'] = storage_path('app/private/webuntis-browser-runtime/node_modules/playwright');
+            }
+            if ($mode !== null) {
                 $command[] = $mode;
                 if ($socket !== null) {
                     $command[] = $socket;
@@ -53,29 +68,46 @@ class WebUntisStoffService
                 $command,
                 base_path(),
                 $environment,
-                json_encode($lesson, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-                timeout: 160,
+                json_encode($input, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                timeout: $report ? 270 : 160,
             );
 
             try {
-                set_time_limit(170);
+                set_time_limit($report ? 280 : 170);
                 $process->run();
             } catch (ProcessTimedOutException) {
-                return ['ok' => false, 'message' => 'WebUntis hat die Übertragung nicht rechtzeitig bestätigt. Bitte erneut versuchen.'];
+                return ['ok' => false, 'message' => $report
+                    ? 'WebUntis hat den Bericht nicht rechtzeitig geliefert. Bitte erneut versuchen.'
+                    : 'WebUntis hat die Übertragung nicht rechtzeitig bestätigt. Bitte erneut versuchen.'];
             } catch (RuntimeException) {
                 return ['ok' => false, 'message' => 'Der WebUntis-Browser konnte nicht gestartet werden.'];
             }
 
             $result = json_decode($process->getOutput(), true);
             if ($process->isSuccessful() && ($result['ok'] ?? null) === true) {
+                if ($report) {
+                    $csv = is_string($result['report'] ?? null) ? base64_decode($result['report'], true) : false;
+
+                    return is_string($csv) && $csv !== ''
+                        ? ['ok' => true, 'csv' => $csv, 'inbox' => is_array($result['inbox'] ?? null) ? $result['inbox'] : null]
+                        : ['ok' => false, 'message' => 'WebUntis hat keinen lesbaren Bericht geliefert.'];
+                }
+
                 return ['ok' => true];
             }
             if (($result['ok'] ?? null) === false && is_string($result['message'] ?? null) && mb_strlen($result['message']) <= 450) {
-                return [
+                $failure = [
                     'ok' => false,
                     'status' => ($result['status'] ?? null) === 'login_required' ? 'login_required' : 'failed',
                     'message' => $result['message'],
                 ];
+                if ($report && $failure['status'] === 'login_required'
+                    && is_string($result['publicKey'] ?? null) && is_string($result['privateKey'] ?? null)) {
+                    $failure['publicKey'] = $result['publicKey'];
+                    $failure['privateKey'] = $result['privateKey'];
+                }
+
+                return $failure;
             }
 
             return ['ok' => false, 'message' => 'Der WebUntis-Browser hat keine Rückmeldung geliefert.'];

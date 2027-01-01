@@ -345,7 +345,7 @@ describe('dashboardMenu', function () {
         expect($result)
             ->toBeArray()
             ->and(collect($result)->pluck('title')->toArray())
-            ->toBe(['Home', 'Anmeldetool', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Gruppen'])
+            ->toBe(['Home', 'Anmeldetool', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Verwaltung', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Gruppen'])
             ->not->toContain('Nachhilfe-Tool', 'Unterricht', 'Unterricht Tools', 'Materialien', 'Restaurant', 'ABA');
 
         expect(collect($result)->firstWhere('title', 'Profil'))->toMatchArray([
@@ -454,7 +454,7 @@ describe('dashboardMenu', function () {
         $menu = $this->service->dashboardMenu();
         $titles = array_column($menu, 'title');
 
-        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Hopp', 'Gruppen'])
+        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Verwaltung', 'Lizenzen', 'Funktionsfreigaben', 'Abmelden', 'Hopp', 'Gruppen'])
             ->and(collect($menu)->last()['divider_before'])->toBeTrue();
     });
 
@@ -1271,6 +1271,9 @@ describe('routeCapabilities', function () {
             'home' => false,
             'helpers' => false,
             'settings' => false,
+            'administration' => false,
+            'administration_tools' => false,
+            'webuntis_class_head' => false,
             'licence_management' => false,
             'feature_rollouts' => false,
             'profile' => false,
