@@ -9,6 +9,7 @@ use App\Services\WebUntisStoffDispatch;
 use App\Services\WebUntisStoffService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Lab404\Impersonate\Services\ImpersonateManager;
 
 class WebUntisStoffController extends Controller
@@ -41,6 +42,18 @@ class WebUntisStoffController extends Controller
         $user = $this->actor($request, $courseDate, $impersonation);
 
         return response()->json($dispatch->status($user->id, $courseDate->id, $request->boolean('frame')), headers: ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function login(Request $request, TeachingCourseDate $courseDate, ImpersonateManager $impersonation, WebUntisStoffDispatch $dispatch): Response
+    {
+        $user = $this->actor($request, $courseDate, $impersonation);
+        $operation = $request->validate(['operation' => ['required', 'uuid']])['operation'];
+        abort_unless(($dispatch->status($user->id, $courseDate->id)['id'] ?? null) === $operation, 404);
+
+        return response()->view('admin.webuntis-stoff-login', [
+            'courseDateId' => $courseDate->id,
+            'operation' => $operation,
+        ], headers: ['Cache-Control' => 'private, no-store']);
     }
 
     public function input(Request $request, TeachingCourseDate $courseDate, ImpersonateManager $impersonation, WebUntisStoffDispatch $dispatch): JsonResponse

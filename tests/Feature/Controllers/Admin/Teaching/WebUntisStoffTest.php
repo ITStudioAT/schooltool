@@ -121,5 +121,9 @@ it('queues the login check once and keeps status and inputs bound to the owning 
     expect($dispatch->status(19, $date->id))->toBe(['state' => 'idle']);
     expect(fn () => $dispatch->input(19, $date->id, $started['id'], ['type' => 'key', 'key' => 'Enter']))
         ->toThrow(HttpException::class, 'Diese Anmeldung ist nicht mehr aktiv.');
-    $this->getJson($url.'?frame=1')->assertOk()->assertExactJson($started + ['login' => null]);
+    $this->getJson($url)->assertOk()->assertExactJson($started + ['loginReady' => false]);
+    $this->getJson($url.'?frame=1')->assertOk()->assertExactJson($started + ['loginReady' => false, 'login' => null]);
+    $this->get($url.'/login?operation='.$started['id'])->assertOk()
+        ->assertSee('WebUntis-Anmeldung')->assertViewHas('operation', $started['id']);
+    $this->get($url.'/login?operation=37f54376-1973-4767-bc9f-bcdc54871b20')->assertNotFound();
 });

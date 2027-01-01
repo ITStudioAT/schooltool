@@ -76,7 +76,7 @@ class WebUntisStoffDispatch
             if ($status && in_array($status['state'], ['checking', 'queued', 'running'], true) && $status['at'] > time() - 900) {
                 abort_if($status['revision'] !== $revision, 409, 'Für diesen Termin läuft bereits eine WebUntis-Übertragung. Bitte danach erneut versuchen.');
 
-                return $this->publicStatus($status);
+                return $this->status($user->id, $date->id);
             }
 
             $id = (string) Str::uuid();
@@ -150,8 +150,12 @@ class WebUntisStoffDispatch
         }
 
         $public = $this->publicStatus($status);
-        if ($frame && $status['state'] === 'checking') {
-            $public['login'] = $this->relay($status['id'], null);
+        if ($status['state'] === 'checking') {
+            $socket = $this->activeSocket($status['id']);
+            $public['loginReady'] = $socket !== null;
+            if ($frame) {
+                $public['login'] = $socket === null ? null : $this->relay($socket, null);
+            }
         }
 
         return $public;
@@ -162,7 +166,9 @@ class WebUntisStoffDispatch
         $status = $this->read($this->key($userId, $dateId));
         abort_unless(($status['id'] ?? null) === $id && $status['state'] === 'checking', 409, 'Diese Anmeldung ist nicht mehr aktiv.');
 
-        return $this->relay($id, $action) !== null;
+        $socket = $this->activeSocket($id);
+
+        return $socket !== null && $this->relay($socket, $action) !== null;
     }
 
     public function finish(int $userId, int $dateId, string $id, string $revision, string $state, string $message): void
@@ -200,14 +206,16 @@ class WebUntisStoffDispatch
         return rtrim(sys_get_temp_dir(), '/').'/schooltool-untis-'.$id.'.sock';
     }
 
-    private function relay(string $id, ?array $action): ?array
+    private function activeSocket(string $id): ?string
     {
         $socket = $this->socket($id);
         clearstatcache(true, $socket);
-        if (! file_exists($socket) || filetype($socket) !== 'socket') {
-            return null;
-        }
 
+        return file_exists($socket) && filetype($socket) === 'socket' ? $socket : null;
+    }
+
+    private function relay(string $socket, ?array $action): ?array
+    {
         $curl = curl_init('http://localhost/'.($action === null ? 'frame' : 'input'));
         $options = [
             CURLOPT_UNIX_SOCKET_PATH => $socket,

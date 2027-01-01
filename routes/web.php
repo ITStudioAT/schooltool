@@ -215,6 +215,9 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::get('/admin/teaching/course-dates/{courseDate}/webuntis-stoff', [WebUntisStoffController::class, 'status'])
         ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:90,1,webuntis-stoff-status'])
         ->name('admin.teaching.webuntis-stoff-status');
+    Route::get('/admin/teaching/course-dates/{courseDate}/webuntis-stoff/login', [WebUntisStoffController::class, 'login'])
+        ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:20,1,webuntis-stoff-login'])
+        ->name('admin.teaching.webuntis-stoff-login');
     Route::post('/admin/teaching/course-dates/{courseDate}/webuntis-stoff/input', [WebUntisStoffController::class, 'input'])
         ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:240,1,webuntis-stoff-input'])
         ->name('admin.teaching.webuntis-stoff-input');

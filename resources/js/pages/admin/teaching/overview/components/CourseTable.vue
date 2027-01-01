@@ -1153,7 +1153,8 @@
                         v-if="showWebUntisContentAction && !webUntisLocal"
                         :key="contentDialog.courseDate.id"
                         :course-date-id="Number(contentDialog.courseDate.id)"
-                        :started="contentDialog.webUntisTransfer" />
+                        :started="contentDialog.webUntisTransfer"
+                        @checking="contentDialog.webUntisChecking = $event" />
                     <v-alert v-if="contentDialog.webUntisError" type="warning" variant="tonal" role="alert">
                         {{ contentDialog.webUntisError }}
                     </v-alert>
@@ -1188,8 +1189,8 @@
                         color="primary"
                         variant="flat"
                         min-height="44"
-                        :disabled="contentSaving || Boolean(webUntisContentHint)"
-                        :loading="contentSavingToWebUntis"
+                        :disabled="contentSaving || contentDialog.webUntisChecking || Boolean(webUntisContentHint)"
+                        :loading="contentSavingToWebUntis || contentDialog.webUntisChecking"
                         @click="saveContentDialog(true, true)">
                         Speichern + Webuntis
                     </v-btn>
@@ -5848,6 +5849,7 @@ export default {
                         })
                         if (result?.id && result?.state) {
                             this.contentDialog.webUntisTransfer = result
+                            this.contentDialog.webUntisChecking = result.state === 'checking' && !result.loginReady
                             return true
                         }
                         if (result?.ok !== true) {

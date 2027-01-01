@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.11
+
+- Die WebUntis-Anmeldung lässt sich in einem eigenen, vergrößerbaren Fenster öffnen. Während Schooltool die Anmeldung prüft, bleibt das Ladesymbol im Stoffdialog sichtbar.
+
 ## 3.60.10
 
 - Sicherheitsupdates für die YAML-Verarbeitung und die WebSocket-Bibliothek der Build- und Testumgebung.
