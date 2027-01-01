@@ -4,6 +4,7 @@ const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { createServer, request } = require('node:http')
 const { isAbsolute, join } = require('node:path')
 const { chromium } = require('playwright')
+const { bodyQueries, loadMatchedContents, parentMailRequest, readParentMail } = require('./outlook-parent-mail.cjs')
 
 const outlookUrl = 'https://outlook.cloud.microsoft/mail/0/inbox/'
 const outlookHosts = new Set(['outlook.cloud.microsoft', 'outlook.office.com', 'outlook.office365.com'])
@@ -12,6 +13,10 @@ const currentAccountSelector = '#mectrl_currentAccount_secondary, #mectrl_curren
 const listSelector = '#MailList, [aria-label="Message list"], [aria-label="Nachrichtenliste"], [data-testid="mail-list"]'
 const subjectSelector = '[data-subject], [data-testid="message-subject"], [data-testid="mail-list-item-subject"], [data-automationid="message-subject"], [id$="_subject"], [id$="-subject"]'
 const deadlineMs = 32_000
+
+function readDeadline(scope) {
+    return scope?.names?.length || scope?.announcementParents?.length || scope?.includeContent ? 78_000 : deadlineMs
+}
 
 function parseReceived(value) {
     const german = /(?:^|\D)(\d{1,2})\.(\d{1,2})\.(\d{4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(value)
@@ -98,19 +103,21 @@ function isNewestFirst(sort) {
 }
 
 function watchInbox(page) {
-    const state = { batches: [], email: '', loginName: null, startup: null }
-    page.on('response', async (response) => {
+    const state = { batches: [], email: '', loginName: null, startup: null, startupRequest: null, mailboxRequest: null }
+    const watchResponse = async (response) => {
         const url = new URL(response.url())
         if (!outlookHosts.has(url.hostname) || !response.ok()) return
 
         const request = response.request()
         const action = url.searchParams.get('action') ?? request.headers().action
         if (url.pathname.toLowerCase().endsWith('/startupdata.ashx') || action === 'StartupData') {
+            state.startupRequest = { url, request }
             state.startup = response.json().then(readStartup).catch(() => null)
             return
         }
         try {
             if (action === 'GetOwaUserConfiguration') {
+                state.startupRequest ??= { url, request }
                 const payload = await response.json()
                 const options = payload.Body?.SessionSettings ?? payload.Body?.OwaUserConfiguration?.SessionSettings
                 state.email = String(options?.PrimarySmtpAddress ?? options?.UserEmailAddress ?? '').trim().toLowerCase()
@@ -120,7 +127,11 @@ function watchInbox(page) {
             if (!['FindItem', 'FindConversation'].includes(action)) return
 
             const queryText = request.headers()['x-owa-urlpostdata'] ?? request.postData() ?? ''
-            const query = JSON.parse(queryText.startsWith('%') ? decodeURIComponent(queryText) : queryText).Body
+            const envelope = JSON.parse(queryText.startsWith('%') ? decodeURIComponent(queryText) : queryText)
+            const query = envelope.Body
+            if (/^\/(?:owa\/)?service\.svc$/i.test(url.pathname) && envelope.Header) {
+                state.mailboxRequest = { url, request, header: envelope.Header }
+            }
             const folder = query?.ParentFolderId ?? query?.ParentFolderIds?.[0] ?? query?.FolderId
             const order = query?.SortOrder ?? []
             if (!Array.isArray(order)) return
@@ -132,7 +143,9 @@ function watchInbox(page) {
         } catch {
             // The rendered inbox remains available when Outlook changes its response format.
         }
-    })
+    }
+    page.on('response', watchResponse)
+    state.stop = () => page.off('response', watchResponse)
     return state
 }
 
@@ -239,6 +252,86 @@ async function collectInbox(page, state, email) {
     return subjects ? { status: 'ready', subjects } : { status: 'unsupported', detail: 'inbox_timestamps_missing' }
 }
 
+async function collectParentMail(page, state, email, scope, stopAt) {
+    await page.locator(listSelector).filter({ visible: true }).first().waitFor({ timeout: 12_000 })
+    const startup = await state.startup
+    if (startup?.email) {
+        state.email = startup.email
+        state.loginName = startup.loginName
+    }
+    if (!await confirmAccount(page, state, email).catch(() => false)) return { status: 'account_unverified' }
+
+    const exchange = state.mailboxRequest ?? state.startupRequest
+    const inbox = startup?.inboxFolder
+    if (!exchange || exchange.url.origin !== new URL(page.url()).origin) {
+        return { status: 'unsupported', detail: 'inbox_request_missing' }
+    }
+
+    const url = new URL(state.mailboxRequest ? exchange.url.pathname : '/owa/service.svc', exchange.url.origin)
+    url.searchParams.set('action', 'FindItem')
+    const allowed = /^(?:authorization|x-owa-(?:canary|sessionid|clientid|clientbuildversion|correlationid|culture)|x-req-source)$/i
+    const headers = Object.fromEntries(Object.entries(await exchange.request.allHeaders()).filter(([name]) => allowed.test(name)))
+    headers.action = 'FindItem'
+    headers['content-type'] = 'application/json; charset=utf-8'
+    headers.origin = url.origin
+    if (!headers['x-owa-canary']) {
+        const canary = (await page.context().cookies(url.href)).find((cookie) => cookie.name.toLowerCase() === 'x-owa-canary')
+        if (canary) headers['x-owa-canary'] = canary.value
+    }
+
+    const header = exchange.header ?? { __type: 'JsonRequestHeaders:#Exchange', RequestServerVersion: 'Exchange2016' }
+    const send = async (action, data) => {
+        if (Date.now() >= stopAt) throw new Error('Inbox read expired')
+        url.searchParams.set('action', action)
+        const response = await page.context().request.post(url.href, { headers: { ...headers, action }, data, maxRedirects: 0, timeout: 7000 })
+        try {
+            return response.ok() ? await response.json() : { httpStatus: response.status() }
+        } finally {
+            await response.dispose()
+        }
+    }
+
+    const fetchPage = (offset, query) => {
+        const data = parentMailRequest(header, inbox, offset, query)
+        if (scope.checkOnly) {
+            data.Body.Paging.MaxEntriesReturned = 1
+            data.Body.ItemShape.AdditionalProperties = []
+        }
+        return send('FindItem', data)
+    }
+
+    if (scope.checkOnly) {
+        const payload = await fetchPage(0)
+        const entry = payload?.Body?.ResponseMessages?.Items?.[0] ?? payload?.Body
+        return { status: entry?.ResponseClass === 'Success' && entry.RootFolder ? 'ready' : 'unsupported' }
+    }
+
+    const queries = bodyQueries(scope.names ?? [])
+    if (!queries.length && !scope.includeContent) return readParentMail(fetchPage, scope)
+
+    const result = await readParentMail(fetchPage, scope, { includeIds: true })
+    if (result.status !== 'ready') return result
+    const messages = new Map(result.messages.map((message) => [message.id, message]))
+    for (const query of queries) {
+        const found = await readParentMail((offset) => fetchPage(offset, query), scope, { bodySearch: true, includeIds: true })
+        if (found.status !== 'ready') return found
+        for (const message of found.messages) {
+            if (!messages.has(message.id)) messages.set(message.id, message)
+        }
+    }
+    if (scope.announcementParents?.length) {
+        const query = 'subject:"Entschuldigung" OR subject:"Attest" OR body:"Entschuldigung" OR body:"entschuldigen" OR body:"abwesend" OR body:"fehlt" OR body:"krank"';
+        const found = await readParentMail((offset) => fetchPage(offset, query), { ...scope, parents: scope.announcementParents },
+            { bodySearch: true, includeIds: true, restrictSenders: true });
+        if (found.status !== 'ready') return found;
+        for (const message of found.messages) {
+            if (!messages.has(message.id)) messages.set(message.id, message);
+        }
+    }
+    const ordered = [...messages.values()].sort((a, b) => b.received.localeCompare(a.received))
+    return scope.includeContent ? loadMatchedContents(send, header, ordered) : { status: 'ready', messages: ordered }
+}
+
 async function openProfile(profile, { headless, channel = 'msedge' }) {
     return chromium.launchPersistentContext(profile, {
         channel, headless, chromiumSandbox: true, timeout: 8000, acceptDownloads: false,
@@ -342,8 +435,8 @@ function socketAddress(profile, id) {
 
 function readControl(profile) {
     try {
-        const { id, token } = JSON.parse(readFileSync(controlFile(profile), 'utf8'))
-        if (/^[0-9a-f-]{36}$/.test(id) && /^[0-9a-f-]{36}$/.test(token)) return { id, token }
+        const { id, token, parentMail } = JSON.parse(readFileSync(controlFile(profile), 'utf8'))
+        if (/^[0-9a-f-]{36}$/.test(id) && /^[0-9a-f-]{36}$/.test(token)) return { id, token, parentMail }
     } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
     }
@@ -351,10 +444,10 @@ function readControl(profile) {
 }
 
 async function serveOpenWindow(profile, email, readSubjects) {
-    const control = { id: randomUUID(), token: randomUUID() }
+    const control = { id: randomUUID(), token: randomUUID(), parentMail: 4 }
     let running = false
     const server = createServer(async (incoming, outgoing) => {
-        if (incoming.method !== 'POST' || incoming.url !== '/subjects'
+        if (incoming.method !== 'POST' || !['/subjects', '/parent-mail'].includes(incoming.url)
             || incoming.headers.authorization !== `Bearer ${control.token}`
             || incoming.headers['x-schooltool-outlook-mailbox'] !== encodeURIComponent(email)) {
             outgoing.writeHead(403).end()
@@ -365,7 +458,17 @@ async function serveOpenWindow(profile, email, readSubjects) {
         if (!running) {
             running = true
             try {
-                result = await readSubjects()
+                let scope
+                if (incoming.url === '/parent-mail') {
+                    let body = ''
+                    for await (const chunk of incoming.setEncoding('utf8')) {
+                        body += chunk
+                        if (body.length > 1_000_000) throw new Error('Outlook request too large')
+                    }
+                    scope = JSON.parse(body)
+                    if (!validParentScope(scope)) throw new Error('Invalid Outlook date range')
+                }
+                result = await readSubjects(scope)
             } catch {
                 result = { status: 'unavailable' }
             } finally {
@@ -394,22 +497,28 @@ async function serveOpenWindow(profile, email, readSubjects) {
     }
 }
 
-async function readFromOpenWindow(profile, email) {
+async function readFromOpenWindow(profile, email, scope) {
     const control = readControl(profile)
     if (!control) return null
+    if ((scope?.checkOnly || scope?.names?.length || scope?.announcementParents?.length || scope?.includeContent) && control.parentMail !== 4) {
+        return { status: 'restart_required' }
+    }
 
     return new Promise((resolve) => {
         const call = request({
-            socketPath: socketAddress(profile, control.id), path: '/subjects', method: 'POST',
+            socketPath: socketAddress(profile, control.id), path: scope ? '/parent-mail' : '/subjects', method: 'POST',
             headers: {
                 Authorization: `Bearer ${control.token}`,
                 'X-Schooltool-Outlook-Mailbox': encodeURIComponent(email),
             },
-            timeout: deadlineMs + 3500,
+            timeout: readDeadline(scope) + 3500,
         }, (response) => {
             if (response.statusCode !== 200) {
                 response.resume()
-                resolve({ status: response.statusCode === 403 ? 'account_unverified' : 'busy' })
+                const status = response.statusCode === 403
+                    ? (scope && !control.parentMail ? 'restart_required' : 'account_unverified')
+                    : 'busy'
+                resolve({ status })
                 return
             }
             let body = ''
@@ -425,7 +534,7 @@ async function readFromOpenWindow(profile, email) {
             call.destroy()
         })
         call.on('error', (error) => resolve(['ENOENT', 'ECONNREFUSED'].includes(error.code) ? null : { status: 'busy' }))
-        call.end()
+        call.end(scope ? JSON.stringify(scope) : undefined)
     })
 }
 
@@ -440,14 +549,14 @@ async function runLoginWindow() {
             const closed = new Promise((resolve) => context.once('close', resolve))
             prefillMicrosoftLogin(page, rememberedLoginName(profile, email)).catch(() => {})
             await page.goto(outlookUrl, { waitUntil: 'commit', timeout: 14_000 })
-            stopServing = await serveOpenWindow(profile, email, async () => {
+            stopServing = await serveOpenWindow(profile, email, async (scope) => {
                 const loginPage = context.pages().find((tab) => tab !== page && isLoginPage(new URL(tab.url())))
                 if (loginPage || isLoginPage(new URL(page.url()))) return { status: 'login_required' }
 
                 const inboxAlreadyOpen = !page.isClosed() && isOutlookInbox(new URL(page.url()))
                 const readPage = inboxAlreadyOpen ? page : await context.newPage()
                 try {
-                    return await readSubjectsFromPage(readPage, email)
+                    return await readSubjectsFromPage(readPage, email, scope)
                 } finally {
                     if (!inboxAlreadyOpen) await readPage.close().catch(() => {})
                 }
@@ -495,8 +604,10 @@ function isOutlookInbox(url) {
     return url.protocol === 'https:' && outlookHosts.has(url.hostname) && /^\/mail(?:\/\d+)?(?:\/inbox)?\/?$/i.test(url.pathname)
 }
 
-async function readSubjectsFromPage(page, email) {
+async function readSubjectsFromPage(page, email, scope) {
     const state = watchInbox(page)
+    const deadline = readDeadline(scope)
+    const stopAt = Date.now() + (scope?.includeContent ? deadline - 8000 : deadline)
     let timer
     try {
         const result = await Promise.race([
@@ -505,11 +616,14 @@ async function readSubjectsFromPage(page, email) {
                 if (isOutlookInbox(new URL(page.url()))) await page.reload(options)
                 else await page.goto(outlookUrl, options)
                 if (isLoginPage(new URL(page.url()))) return { status: 'login_required' }
-                const inbox = await collectInbox(page, state, email)
+                const inbox = scope
+                    ? await collectParentMail(page, state, email, scope, stopAt)
+                    : await collectInbox(page, state, email)
                 return isLoginPage(new URL(page.url())) ? { status: 'login_required' } : inbox
             })(),
-            page.waitForURL(isLoginPage, { waitUntil: 'commit', timeout: 0 }).then(() => ({ status: 'login_required' })),
-            new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), deadlineMs) }),
+            page.waitForURL(isLoginPage, { waitUntil: 'commit', timeout: deadline })
+                .then(() => ({ status: 'login_required' }), () => ({ status: 'timeout' })),
+            new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), deadline) }),
         ])
         return result.status === 'ready' && state.email === email && state.loginName
             ? { ...result, loginName: state.loginName }
@@ -521,14 +635,15 @@ async function readSubjectsFromPage(page, email) {
             ? { status: 'login_required' }
             : { status: 'unsupported', detail: 'inbox_page_error' }
     } finally {
+        state.stop()
         clearTimeout(timer)
     }
 }
 
-async function loadSubjects(profile, email) {
-    if (!existsSync(profile)) return { status: 'login_required' }
+async function loadSubjects(profile, email, scope) {
+    if (!existsSync(profile)) return scope ? startLogin(profile, email) : { status: 'login_required' }
 
-    const openResult = await readFromOpenWindow(profile, email)
+    const openResult = await readFromOpenWindow(profile, email, scope)
     if (openResult) return rememberLoginFromResult(profile, email, openResult)
 
     let context
@@ -538,12 +653,14 @@ async function loadSubjects(profile, email) {
     } catch (error) {
         return { status: browserError(error) }
     }
+    let result
     try {
         const page = context.pages()[0] ?? await context.newPage()
-        return rememberLoginFromResult(profile, email, await readSubjectsFromPage(page, email))
+        result = rememberLoginFromResult(profile, email, await readSubjectsFromPage(page, email, scope))
     } finally {
         await context.close().catch(() => {})
     }
+    return scope && result.status === 'login_required' ? startLogin(profile, email) : result
 }
 
 async function main() {
@@ -558,6 +675,20 @@ async function main() {
         }
         return { results: await readAccountsTogether(accounts) }
     }
+    if (action === 'parent-mail-all') {
+        const { accounts, parents, names, until, includeContent, announcementParents } = input
+        if (!Array.isArray(accounts) || accounts.length > 3
+            || !accounts.every((account) => validBrowserAccount(account) && validParentScope({ since: account.since, until, parents, names, announcementParents }))) {
+            return { status: 'unavailable' }
+        }
+        return { results: await readAccountsTogether(accounts, (profile, email, since) => loadSubjects(profile, email, { since, until, parents, names, includeContent, announcementParents })) }
+    }
+    if (action === 'check-all') {
+        const { accounts } = input
+        if (!Array.isArray(accounts) || accounts.length > 3 || !accounts.every(validBrowserAccount)) return { status: 'unavailable' }
+        const scope = { checkOnly: true, parents: [], since: '2000-01-01T00:00:00.000Z', until: new Date().toISOString() }
+        return { results: await readAccountsTogether(accounts, (profile, email) => loadSubjects(profile, email, scope)) }
+    }
 
     if (!['connect', 'subjects'].includes(action) || !validBrowserAccount(input)) return { status: 'unavailable' }
     const { email, profile } = input
@@ -569,10 +700,18 @@ function validBrowserAccount(account) {
         && /^[^\s@]+@(?:cdgym\.at|bildung\.gv\.at)$/.test(account.email)
 }
 
+function validParentScope(scope) {
+    return Array.isArray(scope?.parents) && scope.parents.every((address) => typeof address === 'string')
+        && (scope.names === undefined || (Array.isArray(scope.names) && scope.names.every((name) => typeof name === 'string' && name.length <= 255)))
+        && (scope.announcementParents === undefined || (Array.isArray(scope.announcementParents) && scope.announcementParents.every((address) => typeof address === 'string')))
+        && (scope.includeContent === undefined || typeof scope.includeContent === 'boolean')
+        && typeof scope.since === 'string' && typeof scope.until === 'string' && Date.parse(scope.since) < Date.parse(scope.until)
+}
+
 async function readAccountsTogether(accounts, readAccount = loadSubjects) {
-    return Promise.all(accounts.map(async ({ slot, profile, email }) => {
+    return Promise.all(accounts.map(async ({ slot, profile, email, since }) => {
         try {
-            return { slot, ...await readAccount(profile, email) }
+            return { slot, ...await readAccount(profile, email, since) }
         } catch {
             return { slot, status: 'unavailable' }
         }

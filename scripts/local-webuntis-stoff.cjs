@@ -6,6 +6,7 @@ const { constants, generateKeyPairSync, privateDecrypt } = require('node:crypto'
 const { createServer } = require('node:http');
 const { isAbsolute, join } = require('node:path');
 const { readOpenAbsenceReport, validateAbsenceScope } = require('./webuntis-absence-report.cjs');
+const { applyAbsenceDecisions } = require('./webuntis-absence-decisions.cjs');
 const { readWebUntisInbox } = require('./webuntis-inbox.cjs');
 
 const TIMETABLE = '/timetable/my-teacher';
@@ -692,6 +693,7 @@ async function main() {
     const online = ['--online-prepare', '--online-transfer'].includes(checkFlag);
     if (online || report) process.umask(0o077);
     const sessionFile = join(profile, 'webuntis-session.json');
+    const progress = (step) => process.stderr.write(`webuntis-progress:${step}\n`);
     let context = await openProfile(profile, true, online);
 
     try {
@@ -707,6 +709,7 @@ async function main() {
             });
             await context.routeWebSocket('**/*', (socket) => socket.close());
         }
+        if (report) progress('connect');
         let page = await connectToWebUntis(context, target, false);
         if (!page && report && existsSync(sessionFile)) {
             await restoreOnlineSession(context, sessionFile);
@@ -721,6 +724,7 @@ async function main() {
             };
         }
         if (!page && report) {
+            progress('login');
             const result = await loginForAbsenceReport(context, target, payload.login);
             if (result.challenge) return result.challenge;
             page = result.page;
@@ -737,14 +741,28 @@ async function main() {
         }
         if (online || report) await rememberOnlineSession(context, target, sessionFile);
         if (report) {
-            let csv;
+            if (Array.isArray(payload.decisions)) {
+                return { ok: true, confirmed: await applyAbsenceDecisions(page, target, payload.decisions, progress) };
+            }
+            let reportData;
             try {
-                csv = await readOpenAbsenceReport(page, target);
+                if (payload.checkOnly === true && Array.isArray(payload.checkClasses)) {
+                    for (const className of payload.checkClasses) {
+                        const scope = validateAbsenceScope({ ...payload, className });
+                        await readOpenAbsenceReport(page, { ...target, absenceScope: scope }, progress, true);
+                    }
+                    return { ok: true };
+                }
+                reportData = await readOpenAbsenceReport(page, { ...target, loadReasons: payload.loadReasons === true }, progress, payload.checkOnly === true);
             } catch {
                 throw new TransferError('Die offenen Fehlzeiten konnten für diese Klasse in WebUntis nicht geladen werden. Prüfe den Klassenbuch-Zugang.');
             }
+            if (payload.checkOnly === true) return { ok: true };
+            const result = { ok: true, report: reportData.csv.toString('base64'), reasons: reportData.reasons };
+            if (payload.includeInbox === false) return result;
+            progress('inbox');
             const inbox = await readWebUntisInbox(page, target.origin).catch(() => null);
-            return { ok: true, report: csv.toString('base64'), inbox };
+            return { ...result, inbox };
         }
         const count = await transferTopic(page, target, check);
         return check ? { ok: true, count } : { ok: true };

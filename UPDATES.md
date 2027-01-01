@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.60.17
+
+- Die Verwaltung zeigt den Abgleich offener Fehlzeiten mit archivierten WebUntis-Nachrichten und Eltern-E-Mails. Elternkontakte, erledigte Fehlzeiten, Nachrichten und E-Mails sind getrennt erreichbar.
+- „Neues herunterladen“ speichert den Startzeitpunkt und prüft die Zugänge vor dem Abruf. „Abwesenheiten aktualisieren“ überträgt manuelle Entscheidungen mit Kategorie und optionalem Kurztext und liest den gespeicherten Stand zur Bestätigung erneut aus WebUntis.
+
 ## 3.60.16
 
 - Die Stoffübertragung findet WebUntis-Stunden auch dann, wenn das Fachkürzel die Kursgruppe enthält, etwa DGB2 für DGB Gruppe 2.

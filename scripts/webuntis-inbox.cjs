@@ -1,4 +1,29 @@
-function inboxItems(payload) {
+function messageAttachments(entry, origin) {
+    if (!Array.isArray(entry.attachments)) return undefined;
+    return entry.attachments.flatMap((attachment, index) => {
+        const name = attachment?.fileName ?? attachment?.name ?? attachment?.filename;
+        if (typeof name !== 'string' || !name.trim()) return [];
+        const link = attachment.downloadUrl ?? attachment.fileUrl ?? attachment.url;
+        let originalUrl;
+        if (origin && typeof link === 'string') {
+            try {
+                const url = new URL(link, origin);
+                if (url.protocol === 'https:' && url.origin === origin && !url.username && !url.password
+                    && /(?:attachment|download|storage|blob)/i.test(url.pathname)) originalUrl = url.href;
+            } catch {
+                // Keep the filename when WebUntis does not supply a usable original link.
+            }
+        }
+        return [{
+            id: String(attachment.id ?? attachment.storageId ?? `${index}:${name}`),
+            name,
+            size: Number.isSafeInteger(attachment.size) && attachment.size >= 0 ? attachment.size : null,
+            ...(originalUrl ? { original_url: originalUrl } : {}),
+        }];
+    });
+}
+
+function inboxItems(payload, origin) {
     if (!Array.isArray(payload?.incomingMessages) || !Array.isArray(payload?.readConfirmationMessages)) {
         throw new Error('Unrecognized WebUntis inbox response.');
     }
@@ -12,11 +37,15 @@ function inboxItems(payload) {
             throw new Error('Unrecognized WebUntis message metadata.');
         }
 
+        const attachments = messageAttachments(entry, origin) ?? items.get(id)?.attachments;
         items.set(id, {
             id,
             sent_at: sentAt,
             subject: typeof entry.subject === 'string' ? entry.subject.slice(0, 1000).trim() : '',
             sender: typeof entry.sender?.displayName === 'string' ? entry.sender.displayName.slice(0, 512).trim() : '',
+            sender_class: typeof entry.sender?.className === 'string' ? entry.sender.className.trim() : null,
+            content: typeof entry.content === 'string' ? entry.content : (items.get(id)?.content ?? null),
+            ...(attachments === undefined ? {} : { attachments }),
         });
     }
     return [...items.values()];
@@ -42,7 +71,7 @@ async function readWebUntisInbox(page, origin) {
     const body = await response.body();
     if (body.length > 12 * 1024 * 1024) throw new Error('WebUntis inbox response is too large.');
 
-    return { checked_at: checkedAt, items: inboxItems(JSON.parse(body.toString('utf8'))) };
+    return { checked_at: checkedAt, items: inboxItems(JSON.parse(body.toString('utf8')), origin) };
 }
 
-module.exports = { readWebUntisInbox };
+module.exports = { inboxItems, readWebUntisInbox };

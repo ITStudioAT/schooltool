@@ -92,6 +92,21 @@ async function selectAll(frame, parameter) {
     throw new Error('Could not confirm an unrestricted absence report filter.');
 }
 
+async function selectCurrentSchoolyear(frame, reports) {
+    const periodRow = frame.locator('tr').filter({ has: frame.locator(`[id="${fields.rpt_sd}"]`) });
+    const periodPicker = periodRow.locator('[id^="widget_dijit_form_FilteringSelect_"]');
+    const periodInput = periodPicker.locator('input[role="textbox"], input.dijitInputInner');
+    if ((await periodInput.inputValue()).trim() !== 'Aktuelles Schuljahr') {
+        const choice = frame.getByRole('option', { name: 'Aktuelles Schuljahr', exact: true });
+        if (!await choice.isVisible()) await periodPicker.locator('.dijitArrowButton').click();
+        await choice.click();
+        await reports.settle();
+    }
+    if ((await periodInput.inputValue()).trim() !== 'Aktuelles Schuljahr') {
+        throw new Error('Could not confirm the current WebUntis schoolyear.');
+    }
+}
+
 async function reportRequest(page, target, scope) {
     const frame = await openReport(page, target);
     const classSelect = frame.locator(`[id="${fields.klasseOrStudentgroupId}"]`);
@@ -106,15 +121,7 @@ async function reportRequest(page, target, scope) {
 
         await classSelect.selectOption(matches[0].value);
         await reports.settle();
-        const periodRow = frame.locator('tr').filter({ has: frame.locator(`[id="${fields.rpt_sd}"]`) });
-        const periodPicker = periodRow.locator('[id^="widget_dijit_form_FilteringSelect_"]');
-        const periodInput = periodPicker.locator('input[role="textbox"], input.dijitInputInner');
-        if ((await periodInput.inputValue()).trim() !== 'Aktuelles Schuljahr') {
-            const choice = frame.getByRole('option', { name: 'Aktuelles Schuljahr', exact: true });
-            if (!await choice.isVisible()) await periodPicker.locator('.dijitArrowButton').click();
-            await choice.click();
-            await reports.settle();
-        }
+        await selectCurrentSchoolyear(frame, reports);
         const student = await selectAll(frame, 'studentId');
         await reports.settle();
         const reason = await selectAll(frame, 'absenceReasonId');
@@ -137,7 +144,7 @@ async function reportRequest(page, target, scope) {
         const formFrom = compactDate(form.values.rpt_sd);
         const formUntil = compactDate(form.values.rpt_ed);
         if (formFrom.slice(0, 4) !== adjustedFrom.slice(0, 4) || formUntil.slice(0, 4) !== adjustedUntil.slice(0, 4)
-            || formFrom > adjustedUntil || formUntil < adjustedFrom || (await periodInput.inputValue()).trim() !== 'Aktuelles Schuljahr'
+            || formFrom > adjustedUntil || formUntil < adjustedFrom
             || !form.referer || new URL(form.referer).origin !== target.origin
             || Object.values(form.values).some(value => typeof value !== 'string')
             || form.values.klasseOrStudentgroupId !== matches[0].value || form.values.excuseStatusId !== '0'
@@ -154,15 +161,22 @@ async function reportRequest(page, target, scope) {
             rpt_sd: adjustedFrom > formFrom ? adjustedFrom : formFrom,
             rpt_ed: adjustedUntil < formUntil ? adjustedUntil : formUntil,
         });
-        return { requestUrl, referer: referer.href };
+        const reasons = scope.loadReasons ? await frame.locator(`[id="${fields.absenceReasonId}"]`).evaluate((select, all) =>
+            Array.from(select.options)
+                .filter(option => !option.disabled && !option.parentElement.disabled && option.value !== all && /^\d+$/.test(option.value) && Number(option.value) > 0 && option.label.trim())
+                .map(option => ({ id: option.value, label: option.label.trim() })), reason) : null;
+        return { requestUrl, referer: referer.href, reasons };
     } finally {
         reports.close();
     }
 }
 
-async function readOpenAbsenceReport(page, target) {
-    const request = await reportRequest(page, target, target.absenceScope);
-    return downloadAbsenceReport(page.context(), request);
+async function readOpenAbsenceReport(page, target, progress, checkOnly = false) {
+    progress?.('report');
+    const request = await reportRequest(page, target, { ...target.absenceScope, loadReasons: target.loadReasons });
+    if (checkOnly) return;
+    progress?.('download');
+    return { csv: await downloadAbsenceReport(page.context(), request), reasons: request.reasons };
 }
 
-module.exports = { readOpenAbsenceReport, validateAbsenceScope };
+module.exports = { compactDate, fields, readOpenAbsenceReport, selectAll, selectCurrentSchoolyear, trackUpdates, validateAbsenceScope };

@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AccessScopeService;
 use App\Services\LocalOutlookPilot;
+use App\Services\WebUntisClassAdministration;
+use App\Support\LocalAbsenceStartDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Lab404\Impersonate\Services\ImpersonateManager;
@@ -20,7 +22,9 @@ class LocalOutlookPilotController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return $this->respond(['accounts' => $this->outlook->accounts($this->owner($request))]);
+        $owner = $this->owner($request);
+
+        return $this->settings($owner, $this->outlook->accounts($owner));
     }
 
     public function update(Request $request): JsonResponse
@@ -42,7 +46,7 @@ class LocalOutlookPilotController extends Controller
             'accounts.*.distinct' => 'Jedes Outlook-Postfach kann nur einmal eingetragen werden.',
         ]);
 
-        return $this->respond(['accounts' => $this->outlook->save($owner, $validated['accounts'])]);
+        return $this->settings($owner, $this->outlook->save($owner, $validated['accounts']));
     }
 
     public function connect(Request $request, int $slot): JsonResponse
@@ -58,6 +62,17 @@ class LocalOutlookPilotController extends Controller
     public function subjectsForAll(Request $request): JsonResponse
     {
         return $this->respond(['results' => $this->outlook->subjectsForAll($this->owner($request))]);
+    }
+
+    public function parentMailForAll(Request $request, WebUntisClassAdministration $administration): JsonResponse
+    {
+        $owner = $this->owner($request);
+        $validated = $request->validate(['download_started' => ['sometimes', 'boolean']]);
+        if ($validated['download_started'] ?? false) {
+            app(LocalAbsenceStartDate::class)->recordDownload($owner);
+        }
+
+        return $this->respond(['results' => $this->outlook->parentMailForAll($owner, $administration)]);
     }
 
     private function owner(Request $request): User
@@ -88,5 +103,14 @@ class LocalOutlookPilotController extends Controller
     private function respond(array $data): JsonResponse
     {
         return response()->json($data, headers: ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function settings(User $owner, array $accounts): JsonResponse
+    {
+        return $this->respond([
+            'accounts' => $accounts,
+            'archive' => $this->outlook->archivedMail($owner, $accounts),
+            'last_download_at' => app(LocalAbsenceStartDate::class)->lastDownload($owner),
+        ]);
     }
 }

@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Models\Import116;
 use App\Models\User;
 use App\Models\WebUntisAbsence;
+use Closure;
 use DateTimeImmutable;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -21,11 +23,101 @@ class WebUntisOpenAbsenceImport
         private WebUntisClassAdministration $administration,
         private WebUntisStoffService $browser,
         private WebUntisInbox $inbox,
+        private WebUntisAbsenceReasons $reasons,
     ) {}
 
-    public function run(User $user, string $className, #[\SensitiveParameter] ?array $login = null): array
+    public function decisionLock(User $user): Lock
     {
-        abort_unless(in_array($className, $this->administration->headClasses($user), true), 403);
+        return Cache::store('file')->lock("webuntis-absence-decisions:{$user->school_id}:{$user->schoolyear_id}", 300);
+    }
+
+    public function applyDecisions(User $user, #[\SensitiveParameter] ?array $login, ?Closure $progress): array
+    {
+        $headClasses = $this->administration->headClasses($user);
+        $year = $this->administration->schoolyear($user);
+        $from = substr((string) $year->from, 0, 10);
+        $until = substr((string) $year->until, 0, 10);
+        $today = now('Europe/Vienna')->toDateString();
+        abort_unless($from !== '' && $from <= $today && $today <= $until, 422, 'Wähle das laufende Schuljahr.');
+        $url = $this->administration->schoolUrl($user);
+        abort_if($url === null, 422, 'Für diese Schule ist kein WebUntis-Zugang eingerichtet.');
+        $scope = $this->administration->schoolScope($user);
+        $lock = $this->decisionLock($user);
+        abort_unless($lock->get(), 409, 'Die Abwesenheiten werden bereits aktualisiert.');
+
+        try {
+            $records = WebUntisAbsence::query()->where($scope)->whereIn('class_name', $headClasses)
+                ->whereNotNull('webuntis_key')->whereNotNull('decided_at')
+                ->whereIn('status', ['excused', 'unexcused'])
+                ->where(fn ($query) => $query->whereNull('webuntis_synced_version')->orWhereColumn('webuntis_synced_version', '<>', 'version'))
+                ->orderBy('id')->get();
+            if ($records->isEmpty()) {
+                return ['confirmed' => 0, 'remaining' => 0];
+            }
+
+            $students = $this->administration->roster($user)->whereIn('class', $headClasses)
+                ->whereIn('student_code', $records->pluck('student_code'))
+                ->get(['class', 'student_code', 'first_name', 'last_name'])
+                ->groupBy(fn (Import116 $student): string => $student->class."\n".$student->student_code);
+            $decisions = [];
+            foreach ($records as $record) {
+                $matches = $students->get($record->class_name."\n".$record->student_code);
+                if ($matches?->count() !== 1 || $record->webuntis_reason === null) {
+                    continue;
+                }
+                $student = $matches->first();
+                $decisions[] = [
+                    'id' => $record->id,
+                    'externalId' => $record->webuntis_interval_id,
+                    'className' => $record->class_name,
+                    'firstName' => $student->first_name,
+                    'lastName' => $student->last_name,
+                    'date' => $record->absence_date->format('Y-m-d'),
+                    'endDate' => $record->ends_on?->format('Y-m-d') ?? $record->absence_date->format('Y-m-d'),
+                    'start' => $record->starts_at === null ? '' : substr($record->starts_at, 0, 5),
+                    'end' => $record->ends_at === null ? '' : substr($record->ends_at, 0, 5),
+                    'status' => $record->status,
+                    'reason' => $record->webuntis_reason,
+                    'note' => trim(preg_replace('/\R/u', ' ', $record->note ?? '')),
+                ];
+            }
+            if ($decisions === []) {
+                return ['confirmed' => 0, 'remaining' => $records->count()];
+            }
+
+            $binding = hash('sha256', json_encode(['decisions', $scope, $user->id, $user->email, $url], JSON_THROW_ON_ERROR));
+            $attempt = $login === null ? null : $this->claimLogin($binding, $login);
+            $report = $this->browser->readAbsences($user, $url, [
+                'className' => $headClasses[0], 'from' => $from, 'until' => $until, 'decisions' => $decisions,
+            ], $attempt, $progress);
+            if (($report['status'] ?? null) === 'login_required' && isset($report['publicKey'], $report['privateKey'])) {
+                return $this->loginChallenge($binding, $report);
+            }
+            abort_unless($report['ok'], ($report['status'] ?? null) === 'busy' ? 409 : 502,
+                $report['message'] ?? 'Die WebUntis-Aktualisierung konnte nicht bestätigt werden.');
+
+            $confirmed = 0;
+            $ids = array_intersect_key($report['confirmed'] ?? [], array_flip(array_column($decisions, 'id')));
+            foreach ($records->whereIn('id', array_keys($ids)) as $record) {
+                $externalId = $ids[$record->id];
+                if (! is_string($externalId) || ! preg_match('/\A\d{1,20}\z/', $externalId)) {
+                    continue;
+                }
+                $confirmed += WebUntisAbsence::query()->where($scope)->whereKey($record->id)->where('version', $record->version)
+                    ->update(['webuntis_open' => false, 'webuntis_synced_version' => $record->version, 'webuntis_interval_id' => $externalId]);
+            }
+
+            return ['confirmed' => $confirmed, 'remaining' => $records->count() - $confirmed];
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function run(User $user, string $className, #[\SensitiveParameter] ?array $login = null, ?Closure $progress = null, bool $checkOnly = false, array $checkClasses = [], bool $includeInbox = true): array
+    {
+        $headClasses = $this->administration->headClasses($user);
+        abort_unless(in_array($className, $headClasses, true) && array_diff($checkClasses, $headClasses) === [], 403);
+        $progress?->__invoke('prepare');
         $year = $this->administration->schoolyear($user);
         $from = substr((string) $year->from, 0, 10);
         $until = substr((string) $year->until, 0, 10);
@@ -41,17 +133,36 @@ class WebUntisOpenAbsenceImport
 
         try {
             $range = compact('className', 'from', 'until');
+            if (! $checkOnly && $this->reasons->forSchool($user, $url) === []) {
+                $range['loadReasons'] = true;
+            }
+            if ($checkClasses !== []) {
+                $range['checkClasses'] = $checkClasses;
+            }
+            if (! $includeInbox) {
+                $range['includeInbox'] = false;
+            }
             $binding = hash('sha256', json_encode([$scope, $user->id, $user->email, $url], JSON_THROW_ON_ERROR));
             $attempt = $login === null ? null : $this->claimLogin($binding, $login);
-            $report = $attempt === null
-                ? $this->browser->readAbsences($user, $url, $range)
-                : $this->browser->readAbsences($user, $url, $range, $attempt);
+            if ($checkOnly || $progress !== null) {
+                $report = $this->browser->readAbsences($user, $url, $range, $attempt, $progress, $checkOnly);
+            } else {
+                $report = $attempt === null
+                    ? $this->browser->readAbsences($user, $url, $range)
+                    : $this->browser->readAbsences($user, $url, $range, $attempt);
+            }
             if (($report['status'] ?? null) === 'login_required' && isset($report['publicKey'], $report['privateKey'])) {
                 return $this->loginChallenge($binding, $report);
             }
             abort_unless($report['ok'], ($report['status'] ?? null) === 'busy' ? 409 : 502,
                 $report['message'] ?? 'WebUntis hat keinen Bericht geliefert.');
+            if ($checkOnly) {
+                return ['ok' => true];
+            }
+            $progress?->__invoke('validate');
             $rows = $this->parseReport($report['csv'], $className, $from, $until);
+
+            $progress?->__invoke('save');
 
             return DB::transaction(function () use ($user, $className, $scope, $year, $rows, $report, $url): array {
                 $currentYear = $this->administration->schoolyear($user, lock: true);
@@ -64,6 +175,7 @@ class WebUntisOpenAbsenceImport
 
                 $saved = $this->syncRows($currentUser, $scope, $rows);
                 $saved['inbox_checked'] = $this->inbox->record($currentUser, $url, $report['inbox'] ?? null);
+                DB::afterCommit(fn () => $this->reasons->remember($currentUser, $url, $report['reasons'] ?? null));
 
                 return $saved;
             });

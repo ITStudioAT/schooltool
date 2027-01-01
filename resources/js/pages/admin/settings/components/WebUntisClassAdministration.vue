@@ -1,8 +1,7 @@
 <template>
-    <v-card variant="outlined" class="kv-webuntis pa-4" aria-label="WebUntis-Klassenverwaltung">
-        <h2 class="text-h6 mb-3">Einrichtung und Fehlzeiten</h2>
+    <v-card variant="outlined" class="kv-webuntis pa-4" :aria-label="sectionLabels[section]">
 
-        <div class="d-flex align-start flex-wrap ga-3 mb-2">
+        <div v-if="section === 'contacts'" class="d-flex align-start flex-wrap ga-3 mb-2">
             <v-select
                 v-if="overview"
                 :model-value="overview.class_name"
@@ -14,7 +13,7 @@
                 variant="outlined"
                 hide-details
                 class="kv-webuntis__class"
-                :disabled="loading || saving || importing"
+                :disabled="loading || saving || importing || workflowRunning"
                 @update:model-value="load" />
             <v-btn
                 variant="outlined"
@@ -22,32 +21,84 @@
                 prepend-icon="mdi-refresh"
                 :loading="loading"
                 :disabled="saving || importing"
-                @click="load(overview?.class_name)">
-                Aktualisieren
+                @click="refreshContacts">
+                Elternkontakte aktualisieren
+            </v-btn>
+            <v-btn v-if="canOpenParentImport" variant="text" class="text-none" prepend-icon="mdi-import"
+                :to="{ path: teachingAdministration.url(), query: { panel: 'import' } }">
+                Import 116 öffnen
             </v-btn>
         </div>
 
-        <p v-if="notice" class="mb-3" role="status">{{ notice }}</p>
-        <template v-if="overview && !loading">
-            <div class="d-flex flex-wrap ga-2 my-3" aria-label="WebUntis-Verwaltung">
-                <v-btn
-                    class="text-none"
-                    :variant="panel === 'contacts' ? 'tonal' : 'text'"
-                    :aria-pressed="panel === 'contacts'"
-                    @click="panel = 'contacts'">
-                    Elternkontakte
-                </v-btn>
-                <v-btn
-                    v-if="canManageAbsences"
-                    class="text-none"
-                    :variant="panel === 'absences' ? 'tonal' : 'text'"
-                    :aria-pressed="panel === 'absences'"
-                    @click="panel = 'absences'">
-                    Fehlzeiten
-                </v-btn>
-            </div>
+        <p v-if="notice || (importStep && !loginDialogOpen)" class="mb-3" role="status">
+            {{ importStep && !loginDialogOpen ? importStep : notice }}
+        </p>
+        <div v-if="workflow || accessChecks.length" class="mb-3" aria-live="polite">
+            <p v-if="workflow">{{ workflowAction }}</p>
+            <details v-if="workflow?.completed.length" class="mt-1">
+                <summary>Abgeschlossene Schritte</summary>
+                <ul class="ps-5">
+                    <li v-for="step in workflow.completed" :key="step">{{ step }}</li>
+                </ul>
+            </details>
+            <ul v-if="accessChecks.length" class="ps-5">
+                <li v-for="check in accessChecks" :key="check.slot">
+                    Outlook-Postfach {{ check.slot }} · {{ accessLabels[check.status] || 'Zugriff fehlgeschlagen' }}
+                </li>
+            </ul>
+            <p v-if="workflow?.message" role="alert">{{ workflow.message }}</p>
+        </div>
+        <template v-if="section === 'overview'">
+            <dl class="kv-webuntis__counts mb-4">
+                <div><dt>Fehlzeiten</dt><dd>{{ overview ? sortedAbsences.length : '–' }}</dd></div>
+                <div><dt>Nachrichten</dt><dd>{{ overview ? overview.archived_messages.length : '–' }}</dd></div>
+                <div v-if="canShowEmails"><dt>E-Mails</dt><dd>{{ emailCount ?? '–' }}</dd></div>
+            </dl>
+            <v-btn color="primary" prepend-icon="mdi-refresh" class="text-none"
+                :loading="(importing && !applyingDecisions) || workflowRunning" :disabled="loading || importing || !overview || saving || loginDialogOpen"
+                @click="refreshAll">
+                Neues herunterladen
+            </v-btn>
+            <v-btn v-if="overview?.can_queue_import" class="text-none ms-2" variant="outlined" prepend-icon="mdi-cloud-upload-outline"
+                :loading="importing && applyingDecisions" :disabled="loading || importing || workflowRunning || saving || loginDialogOpen"
+                @click="updateDecisions">
+                Abwesenheiten aktualisieren
+            </v-btn>
+            <p v-if="lastDownloadAt" class="text-caption mt-2">Letzter Download gestartet {{ formatMessageDate(lastDownloadAt) }}</p>
+            <section v-if="overview" class="mt-6" aria-label="Aktuelle Fehlzeiten mit Prüfergebnis">
+                <h3 class="text-subtitle-1 font-weight-bold mb-2">Aktuelle Fehlzeiten</h3>
+                <v-table v-if="sortedAbsences.length" density="compact" class="kv-webuntis__table">
+                    <thead><tr><th>Kind</th><th>Klasse</th><th>Fehlzeit</th><th>Prüfergebnis</th><th>Entscheidung</th></tr></thead>
+                    <tbody>
+                        <tr v-for="absence in sortedAbsences" :key="absence.id">
+                            <td>{{ absence.student_name }}</td>
+                            <td>{{ absence.class_name }}</td>
+                            <td>
+                                {{ absenceDates(absence) }}<br>
+                                {{ absence.starts_at ? `${absence.starts_at}–${absence.ends_at}` : 'Ganztägig' }}
+                            </td>
+                            <td class="py-2">
+                                <v-chip size="small" :color="reviewColors[reviewStatus(absence)]">{{ reviewLabels[reviewStatus(absence)] }}</v-chip>
+                                <p v-if="absence.decided_at" class="text-caption mt-1">Manuell entschieden {{ formatMessageDate(absence.decided_at) }}</p>
+                                <p v-if="absence.webuntis_reason" class="text-body-2">{{ absence.webuntis_reason.label }}</p>
+                                <p v-if="absence.webuntis_synced" class="text-caption">In WebUntis bestätigt</p>
+                                <p v-if="absence.note" class="text-body-2">{{ absence.note }}</p>
+                                <AbsenceEvidenceReview :review="absence.evidence_review" />
+                            </td>
+                            <td>
+                                <v-btn size="small" variant="text" class="text-none"
+                                    :disabled="saving || importing || workflowRunning"
+                                    @click="openForm(absence, true)">Entscheiden</v-btn>
+                            </td>
+                        </tr>
+                    </tbody>
+                </v-table>
+                <p v-else>Keine aktuellen Fehlzeiten in den KV-Klassen.</p>
+            </section>
+        </template>
 
-            <section v-if="panel === 'contacts'" aria-label="Elternkontakte aus Import 116">
+        <template v-else-if="overview && !loading">
+            <section v-if="section === 'contacts'" aria-label="Elternkontakte aus Import 116">
                 <p class="mb-2">
                     {{ overview.students.length }} Schüler/innen aus Import 116.
                     <span v-if="missingEmailCount">Bei {{ missingEmailCount }} fehlt jede Eltern-E-Mail.</span>
@@ -69,62 +120,36 @@
                         </template>
                     </tbody>
                 </v-table>
+                <p v-else>Keine Elternkontakte für diese Klasse im aktuellen Import 116.</p>
             </section>
 
-            <section v-else-if="canManageAbsences" aria-label="Fehlzeiten der KV-Klasse">
+            <section v-else-if="section === 'absences'" aria-label="Erledigte Fehlzeiten">
                 <div class="d-flex flex-wrap ga-2 mb-3">
-                    <v-btn
-                        v-if="overview.can_import"
-                        color="primary"
-                        prepend-icon="mdi-download"
-                        class="text-none"
-                        :loading="importing"
-                        :disabled="saving"
-                        @click="loadFromWebUntis()">
-                        Offene Fehlzeiten aus WebUntis laden
-                    </v-btn>
                     <v-btn
                         variant="outlined"
                         prepend-icon="mdi-plus"
                         class="text-none"
-                        :disabled="importing || !overview.students.length"
-                        @click="openForm()">
+                        :disabled="importing || workflowRunning"
+                        @click="createAbsence">
                         Fehlzeit erfassen
                     </v-btn>
                 </div>
-                <section v-if="overview.inbox" class="mb-4" aria-label="Neue WebUntis-Meldungen">
-                    <h3 class="text-subtitle-1 font-weight-bold">Neue WebUntis-Meldungen</h3>
-                    <p v-if="overview.inbox.next_since" class="mb-2">
-                        Nächster Posteingangsabgleich ab {{ formatMessageDate(overview.inbox.next_since) }}.
-                    </p>
-                    <p v-if="overview.inbox.checked_at" class="mb-2">
-                        Posteingang geprüft am {{ formatMessageDate(overview.inbox.checked_at) }}. Zeitraum ab {{ formatMessageDate(overview.inbox.since) }}.
-                    </p>
-                    <v-table v-if="overview.inbox.messages.length" density="compact" class="kv-webuntis__table">
-                        <thead>
-                            <tr><th>Eingang</th><th>Absender</th><th>Betreff</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="message in overview.inbox.messages" :key="message.id">
-                                <td>{{ formatMessageDate(message.sent_at) }}</td>
-                                <td>{{ message.sender || '–' }}</td>
-                                <td>{{ message.subject || '(Ohne Betreff)' }}</td>
-                            </tr>
-                        </tbody>
-                    </v-table>
-                    <p v-else-if="overview.inbox.checked_at">Keine neuen Meldungen im geprüften Zeitraum.</p>
-                </section>
-                <v-table v-if="sortedAbsences.length" density="compact" class="kv-webuntis__table">
+                <v-table v-if="completedAbsences.length" density="compact" class="kv-webuntis__table">
                     <thead>
-                        <tr><th>Datum</th><th>Zeitraum</th><th>Schüler/in</th><th>Status in Schooltool</th><th>Quelle</th><th>Notiz</th><th>Aktion</th></tr>
+                        <tr><th>Datum</th><th>Zeitraum</th><th>Klasse</th><th>Schüler/in</th><th>Status in Schooltool</th><th>Quelle</th><th>Prüfergebnis</th><th>Notiz</th><th>Aktion</th></tr>
                     </thead>
                     <tbody>
-                        <tr v-for="absence in sortedAbsences" :key="absence.id">
+                        <tr v-for="absence in completedAbsences" :key="absence.id">
                             <td>{{ absenceDates(absence) }}</td>
                             <td>{{ absence.starts_at ? `${absence.starts_at}–${absence.ends_at}` : 'Ganztägig' }}</td>
+                            <td>{{ absence.class_name }}</td>
                             <td>{{ absence.student_name }}</td>
-                            <td>{{ statusLabels[absence.status] }}</td>
+                            <td>{{ reviewLabels[reviewStatus(absence)] }}</td>
                             <td>{{ absence.webuntis_open === null ? 'Manuell' : absence.webuntis_open ? 'WebUntis · offen' : 'WebUntis · nicht mehr offen gemeldet' }}</td>
+                            <td>
+                                <AbsenceEvidenceReview v-if="absence.evidence_review" :review="absence.evidence_review" />
+                                <span v-else>–</span>
+                            </td>
                             <td>{{ absence.note || '–' }}</td>
                             <td>
                                 <div class="d-flex flex-wrap">
@@ -144,17 +169,42 @@
                         </tr>
                     </tbody>
                 </v-table>
-                <p v-else>Für diese Klasse sind noch keine Fehlzeiten in Schooltool erfasst.</p>
+                <p v-else>Keine erledigten Fehlzeiten in den KV-Klassen.</p>
+            </section>
+
+            <section v-else-if="section === 'messages'" aria-label="Gespeicherte WebUntis-Nachrichten">
+                <p v-if="overview.inbox_status?.checked_at" class="mb-2">
+                    Letzter Abruf am {{ formatMessageDate(overview.inbox_status.checked_at) }}.
+                </p>
+                <v-table v-if="overview.archived_messages.length" density="compact" class="kv-webuntis__table">
+                    <thead><tr><th>Eingang</th><th>Klasse</th><th>Absender</th><th>Betreff</th></tr></thead>
+                    <tbody>
+                        <tr v-for="message in overview.archived_messages" :key="message.id">
+                            <td>{{ formatMessageDate(message.sent_at) }}</td>
+                            <td>{{ message.class_name }}</td>
+                            <td>{{ message.sender || '–' }}</td>
+                            <td>{{ message.subject || '(Ohne Betreff)' }}</td>
+                        </tr>
+                    </tbody>
+                </v-table>
+                <p v-else>Keine gespeicherten WebUntis-Nachrichten.</p>
             </section>
         </template>
 
         <v-dialog v-model="dialogOpen" max-width="620" :persistent="saving">
-            <v-card v-if="form" :title="form.id ? 'Fehlzeit bearbeiten' : 'Fehlzeit erfassen'">
+            <v-card v-if="form && overview" :title="deciding ? 'Fehlzeit entscheiden' : form.id ? 'Fehlzeit bearbeiten' : 'Fehlzeit erfassen'">
                 <form @submit.prevent="save">
                     <v-card-text>
                         <p v-if="form.id" class="mb-3">{{ form.student_name }}</p>
                         <v-select
-                            v-else
+                            v-if="!form.id && overview.head_classes.length > 1"
+                            :model-value="overview.class_name"
+                            :items="overview.head_classes"
+                            label="Klasse"
+                            :disabled="saving || loading"
+                            @update:model-value="changeEntryClass" />
+                        <v-select
+                            v-if="!form.id"
                             v-model="form.student_id"
                             label="Schüler/in"
                             :items="overview.students"
@@ -162,7 +212,9 @@
                             item-value="id"
                             :error-messages="errors.student_id"
                             :disabled="saving" />
-                        <p v-if="form.webuntis_open !== null" class="mb-3">{{ absenceDates(form) }} · WebUntis</p>
+                        <p v-if="deciding || form.webuntis_open !== null" class="mb-3">
+                            {{ absenceDates(form) }}<span v-if="form.webuntis_open !== null"> · WebUntis</span>
+                        </p>
                         <template v-else>
                             <v-text-field
                                 v-model="form.absence_date"
@@ -179,14 +231,24 @@
                                 <v-text-field v-model="form.ends_at" label="Bis" type="time" required :disabled="saving" :error-messages="errors.ends_at" />
                             </div>
                         </template>
-                        <v-select v-model="form.status" label="Status" :items="statusOptions" :disabled="saving" />
+                        <v-select v-model="form.status" label="Status" :items="deciding ? decisionOptions : statusOptions" :disabled="saving" />
+                        <template v-if="deciding">
+                            <v-select v-model="form.webuntis_reason_id" label="WebUntis-Kategorie" :items="overview.webuntis_reasons"
+                                item-title="label" item-value="id" :disabled="saving || !overview.webuntis_reasons?.length"
+                                :error-messages="errors.webuntis_reason_id" />
+                            <p v-if="!overview.webuntis_reasons?.length" class="text-body-2 mb-3">
+                                Die Kategorien werden beim nächsten erfolgreichen WebUntis-Abruf geladen.
+                            </p>
+                            <p class="text-caption mb-3">Die Entscheidung wird in Schooltool gespeichert.</p>
+                        </template>
                         <v-textarea v-model="form.note" label="Notiz (optional)" rows="2" maxlength="500" :disabled="saving" :error-messages="errors.note" />
                         <p v-if="formError" role="alert">{{ formError }}</p>
                     </v-card-text>
                     <v-card-actions>
                         <v-btn class="text-none" :disabled="saving" @click="dialogOpen = false">Abbrechen</v-btn>
                         <v-spacer />
-                        <v-btn class="text-none" color="primary" variant="flat" type="submit" :loading="saving" :disabled="conflict">Speichern</v-btn>
+                        <v-btn class="text-none" color="primary" variant="flat" type="submit" :loading="saving"
+                            :disabled="conflict || (deciding && (!form.status || !form.webuntis_reason_id))">Speichern</v-btn>
                     </v-card-actions>
                 </form>
             </v-card>
@@ -194,6 +256,7 @@
         <v-dialog v-model="loginDialogOpen" max-width="560" :persistent="loginPending || importing">
             <v-card title="Bei WebUntis anmelden">
                 <v-card-text>
+                    <p v-if="importStep" class="mb-3" role="status">{{ importStep }}</p>
                     <WebUntisCredentialsForm
                         v-if="loginChallenge"
                         :pending="loginPending || importing"
@@ -225,28 +288,90 @@
 <script setup>
 import axios from 'axios'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { destroy, importOpen, index, store, update } from '@/actions/App/Http/Controllers/Admin/WebUntisClassAdministrationController'
+import { destroy, importOpen, index, store, update, workflowStatus } from '@/actions/App/Http/Controllers/Admin/WebUntisClassAdministrationController'
 import { applicationDate, parseLocalDate } from '@/helpers/date'
 import { createWebUntisLoginEncryptor } from '@/helpers/webUntisLoginEncryption'
 import WebUntisCredentialsForm from '@/pages/admin/components/WebUntisCredentialsForm.vue'
+import AbsenceEvidenceReview from '@/pages/admin/settings/components/AbsenceEvidenceReview.vue'
+import { administration as teachingAdministration } from '@/routes/admin/teaching'
 
+defineProps({
+    section: { type: String, default: 'overview' },
+    emailCount: { type: Number, default: null },
+    canShowEmails: Boolean,
+    canOpenParentImport: Boolean,
+})
+const emit = defineEmits(['refreshed'])
+const sectionLabels = {
+    overview: 'Verwaltungsübersicht',
+    contacts: 'Elternkontakte',
+    absences: 'Erledigte Fehlzeiten',
+    messages: 'WebUntis-Nachrichten',
+}
 const statusLabels = { open: 'Offen', excused: 'Entschuldigt', unexcused: 'Unentschuldigt' }
 const statusOptions = Object.entries(statusLabels).map(([value, title]) => ({ value, title }))
+const decisionOptions = statusOptions.filter(({ value }) => value !== 'open')
+const reviewLabels = { ...statusLabels, unclear: 'Unklar' }
+const reviewColors = { excused: 'success', unclear: 'warning', unexcused: 'error' }
 const dateFormatter = new Intl.DateTimeFormat('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' })
 const messageDateFormatter = new Intl.DateTimeFormat('de-AT', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Vienna',
 })
 const overview = ref(null)
-const panel = ref('contacts')
+const lastDownloadAt = ref(null)
 const loading = ref(false)
 const saving = ref(false)
 const importing = ref(false)
+const applyingDecisions = ref(false)
+const importStep = ref('')
+const importSteps = {
+    prepare: 'Klasse und Schuljahr werden geprüft …',
+    browser: 'Der WebUntis-Browser wird gestartet …',
+    connect: 'WebUntis wird geöffnet und die Anmeldung geprüft …',
+    login: 'Die Anmeldung bei WebUntis wird verarbeitet …',
+    report: 'Klasse und Zeitraum werden im WebUntis-Bericht eingestellt …',
+    download: 'Der Bericht mit den offenen Fehlzeiten wird heruntergeladen …',
+    inbox: 'Der WebUntis-Posteingang wird geprüft …',
+    decisions: 'Gespeicherte Entscheidungen werden in WebUntis abgeglichen …',
+    validate: 'Der Fehlzeitenbericht wird geprüft …',
+    save: 'Die Fehlzeiten werden zugeordnet und gespeichert …',
+    webuntis_access_ok: 'WebUntis-Zugang geprüft.',
+    outlook_access: 'WebUntis-Zugang geprüft. Outlook-Postfächer werden geprüft …',
+    outlook_access_only: 'Outlook-Postfächer werden geprüft …',
+}
+const workflowLabels = {
+    queued: 'Zugänge geprüft. Der Auftrag wartet in der Warteschlange.',
+    webuntis: 'Offene Fehlzeiten werden aus WebUntis übernommen …',
+    outlook: 'Outlook wird nach E-Mails zu offenen Fehlzeiten durchsucht …',
+    done: 'Hintergrundauftrag beendet.',
+    failed: 'Hintergrundauftrag abgebrochen.',
+}
+const accessLabels = {
+    ready: 'Zugang geprüft',
+    opened: 'Bei Microsoft im geöffneten Fenster anmelden und danach erneut starten',
+    login_required: 'Anmeldung im Microsoft-Fenster abschließen',
+    restart_required: 'Das frühere Outlook-Fenster schließen und erneut starten',
+    account_unverified: 'Konto konnte nicht bestätigt werden',
+}
+const workflow = ref(null)
+const accessChecks = ref([])
+const workflowRunning = computed(() => ['queued', 'webuntis', 'outlook'].includes(workflow.value?.stage))
+const workflowAction = computed(() => {
+    const state = workflow.value
+    if (state?.stage === 'webuntis' && state.active_class) {
+        return [`Klasse ${state.active_class}`, importSteps[state.action] ?? workflowLabels.webuntis].join(' · ')
+    }
+
+    return workflowLabels[state?.stage]
+})
+const refreshAllClasses = ref(false)
 const loginDialogOpen = ref(false)
 const loginChallenge = ref(null)
 const loginPending = ref(false)
 const loginError = ref('')
 const encryptText = createWebUntisLoginEncryptor()
 const dialogOpen = ref(false)
+const deciding = ref(false)
 const deleteDialogOpen = ref(false)
 const pendingDeletion = ref(null)
 const deleteError = ref('')
@@ -256,6 +381,7 @@ const errors = ref({})
 const formError = ref('')
 const conflict = ref(false)
 let loadRequest
+let workflowTimer
 const lifetime = new AbortController()
 
 const classOptions = computed(() => (overview.value?.contact_classes ?? []).map((value) => ({
@@ -264,11 +390,18 @@ const classOptions = computed(() => (overview.value?.contact_classes ?? []).map(
 })))
 const canManageAbsences = computed(() => overview.value?.head_classes.includes(overview.value?.class_name) ?? false)
 const missingEmailCount = computed(() => overview.value?.students.filter((student) => !student.contacts.some((contact) => contact.email)).length ?? 0)
-const sortedAbsences = computed(() => [...(overview.value?.absences ?? [])].sort((a, b) => (
-    b.absence_date.localeCompare(a.absence_date)
-    || (a.starts_at ?? '').localeCompare(b.starts_at ?? '')
-    || a.student_name.localeCompare(b.student_name, 'de')
-)))
+function compareAbsences(a, b) {
+    return (
+        b.absence_date.localeCompare(a.absence_date)
+        || (a.starts_at ?? '').localeCompare(b.starts_at ?? '')
+        || a.student_name.localeCompare(b.student_name, 'de')
+    )
+}
+const sortedAbsences = computed(() => [...(overview.value?.current_absences ?? [])].sort(compareAbsences))
+const completedAbsences = computed(() => [...(overview.value?.completed_absences ?? [])].sort(compareAbsences))
+function reviewStatus(absence) {
+    return absence.review_status ?? (absence.status === 'open' ? 'unclear' : absence.status)
+}
 
 function absenceDates(absence) {
     const start = dateFormatter.format(parseLocalDate(absence.absence_date))
@@ -292,7 +425,7 @@ async function load(className) {
         const { data } = await axios.get(index.url({ query }), { signal: request.signal })
         if (loadRequest !== request) return
         overview.value = data
-        if (!canManageAbsences.value) panel.value = 'contacts'
+        lastDownloadAt.value = data.last_download_at ?? null
     } catch (error) {
         if (axios.isCancel(error) || loadRequest !== request) return
         overview.value = null
@@ -302,24 +435,143 @@ async function load(className) {
     }
 }
 
-async function loadFromWebUntis(login = null) {
-    if (!canManageAbsences.value || importing.value || saving.value) return
-    importing.value = true
-    notice.value = 'WebUntis wird abgerufen …'
-    const className = overview.value.class_name
+async function refreshContacts() {
+    await load(overview.value?.class_name)
+    if (overview.value) notice.value = 'Elternkontakte aus Import 116 neu geladen.'
+}
+
+async function refreshAll() {
+    if (!overview.value || importing.value || workflowRunning.value || loading.value) return
+    applyingDecisions.value = false
+    workflow.value = null
+    accessChecks.value = []
+    refreshAllClasses.value = true
+    if (overview.value.can_import) {
+        await loadFromWebUntis(null, true)
+    } else {
+        await load(overview.value.class_name)
+        emit('refreshed')
+        notice.value = 'Gespeicherte Stände neu geladen.'
+    }
+}
+
+async function updateDecisions() {
+    if (!overview.value?.can_queue_import || importing.value || workflowRunning.value || saving.value) return
+    applyingDecisions.value = true
+    refreshAllClasses.value = true
+    await loadFromWebUntis()
+}
+
+async function streamWebUntisImport(request) {
+    const { data: stream, headers, status } = await axios.post(importOpen.url(), request, {
+        adapter: 'fetch',
+        responseType: 'stream',
+        headers: { Accept: 'application/json, application/x-ndjson' },
+        signal: lifetime.signal,
+        timeout: 400000,
+        validateStatus: () => true,
+    })
+    if (status >= 400 || !headers['content-type']?.includes('application/x-ndjson')) {
+        const result = await new Response(stream).json()
+        if (status >= 400) throw new Error(result.message)
+        return result
+    }
+
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
+    let pending = ''
     try {
-        const request = { class_name: className, ...(login ? { login } : {}) }
-        const { data } = await axios.post(importOpen.url(), request, { signal: lifetime.signal, timeout: 285000 })
+        while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            const lines = (pending + value).split('\n')
+            pending = lines.pop()
+            for (const line of lines) {
+                if (!line.trim()) continue
+                const { type, data } = JSON.parse(line)
+                if (type === 'progress' && importSteps[data.step]) importStep.value = importSteps[data.step]
+                if (type === 'error') throw new Error(data.message)
+                if (type === 'result') return data
+            }
+        }
+        throw new Error('Die Verbindung wurde vor der WebUntis-Rückmeldung unterbrochen.')
+    } finally {
+        await reader.cancel().catch(() => {})
+        reader.releaseLock()
+    }
+}
+
+async function monitorWorkflow() {
+    if (lifetime.signal.aborted) return
+    clearTimeout(workflowTimer)
+    try {
+        const { data } = await axios.get(workflowStatus.url(), { signal: lifetime.signal })
+        const wasRunning = workflowRunning.value
+        if (!workflow.value && !['queued', 'webuntis', 'outlook'].includes(data.workflow?.stage)) return
+        workflow.value = data.workflow
+        if (workflowRunning.value) {
+            workflowTimer = setTimeout(monitorWorkflow, 1500)
+        } else if (wasRunning) {
+            await load(overview.value?.class_name)
+            emit('refreshed')
+        }
+    } catch (error) {
+        if (!lifetime.signal.aborted && workflowRunning.value) {
+            workflowTimer = setTimeout(monitorWorkflow, 4000)
+        }
+    }
+}
+
+async function loadFromWebUntis(login = null, downloadStarted = false) {
+    if (!overview.value || (!refreshAllClasses.value && !canManageAbsences.value)
+        || importing.value || saving.value || workflowRunning.value) return
+    importing.value = true
+    notice.value = ''
+    accessChecks.value = []
+    importStep.value = applyingDecisions.value ? importSteps.decisions : 'Der WebUntis-Abruf wird gestartet …'
+    const className = refreshAllClasses.value ? overview.value.head_classes[0] : overview.value.class_name
+    try {
+        const request = {
+            class_name: className,
+            queued: !applyingDecisions.value && overview.value.can_queue_import === true,
+            all_classes: refreshAllClasses.value,
+            ...(downloadStarted ? { download_started: true } : {}),
+            ...(applyingDecisions.value ? { apply_decisions: true } : {}),
+            ...(login ? { login } : {}),
+        }
+        const data = await streamWebUntisImport(request)
+        if (data.last_download_at) lastDownloadAt.value = data.last_download_at
         if (data.login) {
+            accessChecks.value = data.access_checks ?? []
             loginChallenge.value = data.login
             loginError.value = login ? data.message : ''
             loginDialogOpen.value = true
-            notice.value = 'Für den Abruf ist eine WebUntis-Anmeldung erforderlich.'
+            notice.value = 'Für diese Aktion ist eine WebUntis-Anmeldung erforderlich.'
             return
         }
         loginDialogOpen.value = false
         loginChallenge.value = null
-        await load(className)
+        if (data.workflow) {
+            workflow.value = data.workflow
+            void monitorWorkflow()
+            return
+        }
+        if (data.access_failed) {
+            accessChecks.value = data.access_failed
+            notice.value = data.message
+            return
+        }
+        if (applyingDecisions.value) {
+            await load(overview.value?.class_name)
+            notice.value = data.remaining > 0
+                ? `${data.confirmed} in WebUntis bestätigt. ${data.remaining} konnten noch nicht bestätigt werden.`
+                : data.confirmed > 0
+                    ? `${data.confirmed} in WebUntis bestätigt. Erledigte Fehlzeiten aktualisiert.`
+                    : 'Keine ausstehenden WebUntis-Entscheidungen.'
+            return
+        }
+        importStep.value = 'Die Klassenübersicht wird aktualisiert …'
+        await load(overview.value.class_name)
+        emit('refreshed')
         if (overview.value) {
             const result = data.found === 0 ? 'Keine zugeordneten offenen Fehlzeiten gefunden.'
                 : `Offene Fehlzeiten in WebUntis: ${data.found}. Neu gespeichert: ${data.added}.`
@@ -329,13 +581,28 @@ async function loadFromWebUntis(login = null) {
             if (!data.inbox_checked) notice.value += ' Der WebUntis-Posteingang konnte nicht geprüft werden.'
         }
     } catch (error) {
-        if (!axios.isCancel(error)) {
-            notice.value = error.response?.data?.message || 'Die offenen Fehlzeiten konnten nicht aus WebUntis geladen werden.'
+        if (!lifetime.signal.aborted) {
+            if (downloadStarted) await load(overview.value?.class_name)
+            notice.value = error.message && !axios.isAxiosError(error) && !(error instanceof SyntaxError)
+                ? error.message
+                : applyingDecisions.value ? 'Die WebUntis-Aktualisierung konnte nicht bestätigt werden.'
+                    : 'Die offenen Fehlzeiten konnten nicht aus WebUntis geladen werden.'
             if (loginDialogOpen.value) loginError.value = notice.value
         }
     } finally {
         importing.value = false
+        importStep.value = ''
     }
+}
+
+async function createAbsence() {
+    if (!canManageAbsences.value) await load(overview.value.head_classes[0])
+    if (canManageAbsences.value) openForm()
+}
+
+async function changeEntryClass(className) {
+    form.value.student_id = null
+    await load(className)
 }
 
 async function submitWebUntisLogin({ username, password }) {
@@ -343,6 +610,7 @@ async function submitWebUntisLogin({ username, password }) {
     const { id, key } = loginChallenge.value
     loginPending.value = true
     loginError.value = ''
+    importStep.value = 'Die Anmeldung wird vorbereitet …'
     try {
         const [encryptedUsername, encryptedPassword] = await Promise.all([
             encryptText(username, key), encryptText(password, key),
@@ -352,10 +620,12 @@ async function submitWebUntisLogin({ username, password }) {
         loginError.value = 'Die WebUntis-Anmeldung konnte nicht vorbereitet werden. Bitte versuche es erneut.'
     } finally {
         loginPending.value = false
+        importStep.value = ''
     }
 }
 
-function openForm(absence = null) {
+function openForm(absence = null, decision = false) {
+    deciding.value = decision
     errors.value = {}
     formError.value = ''
     conflict.value = false
@@ -373,24 +643,35 @@ function openForm(absence = null) {
         status: 'open',
         note: '',
     }
+    if (decision) {
+        form.value.status = absence.status === 'open' ? null : absence.status
+        form.value.webuntis_reason_id = absence.webuntis_reason?.id ?? null
+    }
     dialogOpen.value = true
 }
 
 async function save() {
-    if (saving.value || conflict.value || !form.value || !canManageAbsences.value) return
-    const { id, version, student_id, request_id, absence_date, all_day, starts_at, ends_at, status, note } = form.value
+    if (saving.value || conflict.value || !form.value || (!form.value.id && !canManageAbsences.value)) return
+    const { id, version, student_id, request_id, absence_date, all_day, starts_at, ends_at, status, note, webuntis_reason_id } = form.value
+    if (deciding.value && (!status || !webuntis_reason_id)) return
     const values = { absence_date, starts_at: all_day ? null : starts_at, ends_at: all_day ? null : ends_at, status, note }
     saving.value = true
     errors.value = {}
     formError.value = ''
 
     try {
-        const { data } = id
-            ? await axios.put(update.url(id), { ...values, version }, { signal: lifetime.signal })
-            : await axios.post(store.url(), { ...values, student_id, request_id }, { signal: lifetime.signal })
-        overview.value.absences = [...overview.value.absences.filter((entry) => entry.id !== data.absence.id), data.absence]
-        notice.value = 'Fehlzeit gespeichert.'
+        if (id) {
+            await axios.put(update.url(id), {
+                ...values,
+                version,
+                ...(deciding.value ? { webuntis_reason_id } : {}),
+            }, { signal: lifetime.signal })
+        } else {
+            await axios.post(store.url(), { ...values, student_id, request_id }, { signal: lifetime.signal })
+        }
         dialogOpen.value = false
+        await load(overview.value?.class_name)
+        if (overview.value) notice.value = 'Fehlzeit gespeichert.'
     } catch (error) {
         if (axios.isCancel(error)) return
         const statusCode = error.response?.status
@@ -417,9 +698,9 @@ async function deleteAbsence() {
     deleteError.value = ''
     try {
         await axios.delete(destroy.url(id), { data: { version }, signal: lifetime.signal })
-        overview.value.absences = overview.value.absences.filter((entry) => entry.id !== id)
         deleteDialogOpen.value = false
-        notice.value = 'Fehlzeit gelöscht.'
+        await load(overview.value?.class_name)
+        if (overview.value) notice.value = 'Fehlzeit gelöscht.'
     } catch (error) {
         if (axios.isCancel(error)) return
         deleteError.value = [404, 409].includes(error.response?.status)
@@ -430,8 +711,12 @@ async function deleteAbsence() {
     }
 }
 
-onMounted(() => load())
+onMounted(async () => {
+    await load()
+    if (overview.value?.can_queue_import) await monitorWorkflow()
+})
 onBeforeUnmount(() => {
+    clearTimeout(workflowTimer)
     loadRequest?.abort()
     lifetime.abort()
 })
@@ -451,5 +736,25 @@ onBeforeUnmount(() => {
 
 .kv-webuntis__table :is(th, td) {
     overflow-wrap: anywhere;
+}
+
+.kv-webuntis__counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 12px;
+}
+
+.kv-webuntis__counts > div {
+    padding: 14px 18px;
+    border: 1px solid var(--v4-line, var(--admin-page-border));
+    border-radius: 8px;
+    background: var(--v4-teaching-tint, var(--admin-page-surface));
+}
+
+.kv-webuntis__counts dd {
+    margin: 0;
+    font-size: 1.8rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
 }
 </style>

@@ -1,10 +1,49 @@
 import { describe, expect, it, vi } from 'vitest'
 import reportDownload from '../../../../scripts/local-webuntis-download.cjs'
+import messages from '../../../../scripts/webuntis-inbox.cjs'
+import absenceDecisions from '../../../../scripts/webuntis-absence-decisions.cjs'
 
 const origin = 'https://school.example.test'
 const requestUrl = new URL('/WebUntis/reports.do?name=AbsenceList&format=csv&klasseOrStudentgroupId=42', origin)
 const referer = `${origin}/WebUntis/embedded.do`
 const currentCsv = Buffer.from('Klasse;Status\nMusterklasse;offen\n')
+
+it('allows exactly the selected WebUntis interval and submitted decision values', () => {
+    const url = new URL('/WebUntis/excusedlg.do?request.preventCache=123', origin)
+    const dialog = { id: '42', selection: '73' }
+    const form = {
+        'excuse.excuseDate': '',
+        'excuse.status': '1',
+        absenceReason: '21',
+        'excuse.number': '',
+        'excuse.text': '',
+        absenceText: 'Synthetische Notiz',
+        _csrf: 'test',
+    }
+    const body = new URLSearchParams({ absenceId: dialog.id, selId: dialog.selection, 'request.preventCache': '123', change: 'change', ...form })
+    const isAllowed = (values: URLSearchParams) => absenceDecisions.isDecisionWrite('POST', url, values, origin, dialog, form)
+    expect(isAllowed(body)).toBe(true)
+    for (const [field, value] of Object.entries({ absenceId: '43', selId: '74', absenceReason: '22', 'excuse.status': '2', absenceText: 'Anderer Text' })) {
+        const altered = new URLSearchParams(body)
+        altered.set(field, value)
+        expect(isAllowed(altered)).toBe(false)
+    }
+    body.append('absenceId', '42')
+    expect(isAllowed(body)).toBe(false)
+})
+
+it('preserves the full WebUntis message when the same item occurs in the confirmation list', () => {
+    const sentDateTime = '2027-01-01T10:00:00Z'
+    const content = '<p>Vollständiger Testinhalt</p>'.repeat(100)
+    const [item] = messages.inboxItems({
+        incomingMessages: [{ id: 1, sentDateTime, subject: 'Test', content, contentPreview: 'Vorschau',
+            attachments: [{ id: 4, name: 'Beleg.pdf', downloadUrl: '/WebUntis/attachments/4' }] }],
+        readConfirmationMessages: [{ id: 1, sentDateTime, subject: 'Test', sender: { displayName: 'Ava Beispiel', className: '3A' } }],
+    }, origin)
+
+    expect(item).toMatchObject({ content, sender_class: '3A', sender: 'Ava Beispiel',
+        attachments: [{ id: '4', name: 'Beleg.pdf', original_url: `${origin}/WebUntis/attachments/4` }] })
+})
 
 function jsonResponse(data: unknown) {
     return {

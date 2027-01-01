@@ -290,7 +290,8 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::get('/admin/verwaltung', function (Request $request, AccessScopeService $accessScopeService, WebUntisClassAdministration $administration): View {
         $user = $request->user();
         abort_unless($user->hasAnyRole($accessScopeService->roleNamesForScope('admin_or_super_admin_access'))
-            || (in_array($request->query('panel'), [null, 'webuntis'], true) && $administration->isClassHead($user)), 403);
+            || (in_array($request->query('panel'), [null, 'overview', 'webuntis', 'contacts', 'absences', 'messages'], true)
+                && $administration->isClassHead($user)), 403);
 
         return view('spa::admin');
     })->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access'])->name('admin.administration');
@@ -299,6 +300,9 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access'])
         ->group(function (): void {
             Route::get('/', [WebUntisClassAdministrationController::class, 'index'])->name('index');
+            Route::get('/abrufstatus', [WebUntisClassAdministrationController::class, 'workflowStatus'])->name('workflow-status');
+            Route::get('/belege/{message}/anhaenge/{attachment}', [WebUntisClassAdministrationController::class, 'evidenceAttachment'])
+                ->whereNumber(['message', 'attachment'])->name('evidence-attachment');
             Route::post('/fehlzeiten', [WebUntisClassAdministrationController::class, 'store'])->name('store');
             Route::post('/fehlzeiten/importieren', [WebUntisClassAdministrationController::class, 'importOpen'])
                 ->middleware('throttle:6,1,webuntis-absence-import')->name('import-open');
@@ -315,6 +319,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         ->group(function (): void {
             Route::get('/', [LocalOutlookPilotController::class, 'index'])->name('index');
             Route::put('/', [LocalOutlookPilotController::class, 'update'])->name('update');
+            Route::post('/eltern-mails', [LocalOutlookPilotController::class, 'parentMailForAll'])->name('parent-mail-all');
             Route::post('/subjects', [LocalOutlookPilotController::class, 'subjectsForAll'])->name('subjects-all');
             Route::post('/{slot}/connect', [LocalOutlookPilotController::class, 'connect'])->whereIn('slot', ['1', '2', '3'])->name('connect');
             Route::post('/{slot}/subjects', [LocalOutlookPilotController::class, 'subjects'])->whereIn('slot', ['1', '2', '3'])->name('subjects');

@@ -10,6 +10,139 @@ const {
     browserError, isOutlookInbox, latestSubjects, readAccountsTogether, readFromOpenWindow, readInboxResponse,
     readStartup, rememberLoginFromResult, rememberedLoginName, serveOpenWindow,
 } = require('../../../../scripts/local-outlook-pilot.cjs')
+const { bodyQueries, loadMatchedContents, parentMailRequest, readParentMail } = require('../../../../scripts/outlook-parent-mail.cjs')
+
+const parentMailScope = {
+    parents: ['parent@example.test'],
+    since: '2026-12-19T23:00:00.000Z',
+    until: '2027-01-01T10:00:00.000Z',
+}
+
+function inboxPage(items: object[], offset: number, done: boolean, total = 3) {
+    return { Body: { ResponseMessages: { Items: [{ ResponseClass: 'Success', RootFolder: {
+        Items: items, TotalItemsInView: total, IndexedPagingOffset: offset, IncludesLastItemInRange: done,
+    } }] } } }
+}
+
+function inboxMessage(id: string, address: string, date: string) {
+    return {
+        ItemId: { Id: id },
+        Subject: 'Synthetic subject',
+        DateTimeReceived: date,
+        From: { Mailbox: { EmailAddress: address } },
+        Body: 'Do not include the message body',
+    }
+}
+
+it('pages through the Inbox and returns only matching parent message metadata', async () => {
+    const offsets: number[] = []
+    const first = inboxPage([
+        inboxMessage('1', 'parent@example.test', '2026-12-31T12:00:00.000Z'),
+        inboxMessage('2', 'unrelated@example.test', '2026-12-30T12:00:00.000Z'),
+    ], 2, false)
+    const second = inboxPage([
+        inboxMessage('2', 'unrelated@example.test', '2026-12-30T12:00:00.000Z'),
+        inboxMessage('3', ' PARENT@EXAMPLE.TEST ', parentMailScope.since),
+    ], 3, true)
+    const result = await readParentMail(async (offset: number) => {
+        offsets.push(offset)
+        return offset === 0 ? first : second
+    }, parentMailScope)
+
+    expect(offsets).toEqual([0, 1])
+    expect(result).toEqual({ status: 'ready', messages: [
+        { sender: 'parent@example.test', subject: 'Synthetic subject', received: '2026-12-31T12:00:00.000Z' },
+        { sender: 'parent@example.test', subject: 'Synthetic subject', received: parentMailScope.since },
+    ] })
+    const query = parentMailRequest({}, 'inbox-id', 2).Body
+    expect(query.Paging.Offset).toBe(2)
+    expect(query.ItemShape.AdditionalProperties.map(({ FieldURI }: { FieldURI: string }) => FieldURI))
+        .toEqual(['DateTimeReceived', 'Subject', 'From'])
+})
+
+it('rejects repeated Inbox pages and leaves newer messages for the next run', async () => {
+    const message = inboxMessage('1', 'parent@example.test', parentMailScope.since)
+    const second = inboxMessage('2', 'parent@example.test', parentMailScope.since)
+    const repeated = await readParentMail(async () => inboxPage([message, second], 2, false, 3), parentMailScope)
+    expect(repeated).toMatchObject({ status: 'unsupported' })
+    const outside = await readParentMail(async () => inboxPage([
+        inboxMessage('1', 'parent@example.test', parentMailScope.until),
+    ], 1, true, 1), parentMailScope)
+    expect(outside).toEqual({ status: 'ready', messages: [] })
+    expect(await readParentMail(async () => inboxPage([], 0, true, 0), parentMailScope)).toEqual({ status: 'ready', messages: [] })
+})
+
+it('stops paging after reaching older messages in the descending inbox', async () => {
+    let pages = 0
+    const result = await readParentMail(async () => {
+        pages++
+        return inboxPage([
+            inboxMessage('1', 'parent@example.test', parentMailScope.since),
+            inboxMessage('2', 'parent@example.test', '2026-12-19T13:00:00.000Z'),
+        ], 2, false, 500)
+    }, parentMailScope)
+    expect(pages).toBe(1)
+    expect(result).toEqual({ status: 'ready', messages: [
+        { sender: 'parent@example.test', subject: 'Synthetic subject', received: parentMailScope.since },
+    ] })
+})
+
+it('matches individual names in the subject and asks Outlook to search the message body separately', async () => {
+    const scope = { ...parentMailScope, parents: [], names: ['Ava', 'Beispiel'] }
+    const data = inboxPage([
+        { ...inboxMessage('1', 'visitor@example.test', '2026-12-30T12:00:00.000Z'), Subject: 'Fehlzeit Ava' },
+        { ...inboxMessage('2', 'visitor@example.test', '2026-12-29T12:00:00.000Z'), Subject: 'Beispielstadt' },
+    ], 2, true, 2)
+    const metadata = await readParentMail(async () => data, scope, { includeIds: true })
+    expect(metadata.messages.map(({ id }: { id: string }) => id)).toEqual(['1'])
+    const [query] = bodyQueries(scope.names)
+    expect(parentMailRequest({}, 'inbox-id', 0, query).Body.QueryString.Value).toBe('body:"Ava" OR body:"Beispiel"')
+    const indexed = await readParentMail(async () => inboxPage([
+        inboxMessage('3', 'visitor@example.test', '2026-12-28T12:00:00.000Z'),
+    ], 1, true, 1), scope, { includeIds: true, bodySearch: true })
+    expect(indexed.messages[0]).toMatchObject({ id: '3', match: 'body', subject: 'Synthetic subject' })
+    expect(indexed.messages[0]).not.toHaveProperty('Body')
+})
+
+it('retrieves full matching bodies and verifies that unread emails were marked without receipts', async () => {
+    const calls: string[] = []
+    const id = 'synthetic-mail-id'
+    const content = 'Vollständiger Inhalt '.repeat(60)
+    const messageResponse = (isRead: boolean, body?: string) => ({
+        Body: { ResponseMessages: { Items: [{ ResponseClass: 'Success', Items: [{
+            ItemId: { Id: id, ChangeKey: 'synthetic-change-key' },
+            IsRead: isRead,
+            ...(body === undefined ? {} : {
+                Body: { BodyType: 'Text', Value: body },
+                DateTimeSent: '2026-12-19T13:00:00Z',
+                Attachments: [{ __type: 'FileAttachment:#Exchange', AttachmentId: { Id: 'attachment-id' }, Name: 'Beleg.pdf', Size: 4 }],
+            }),
+        }] }] } },
+    })
+    const result = await loadMatchedContents(async (action: string, request: any) => {
+        calls.push(action)
+        if (action === 'UpdateItem') {
+            expect(request.Body.SuppressReadReceipts).toBe(true)
+            expect(request.Body.ItemChanges[0].ItemId.Id).toBe(id)
+            expect(request.Body.ItemChanges[0].Updates[0].Item.IsRead).toBe(true)
+            return {}
+        }
+        if (action === 'GetAttachment') {
+            expect(request.Body.AttachmentIds[0].Id).toBe('attachment-id')
+            return { Body: { ResponseMessages: { Items: [{ ResponseClass: 'Success', Attachments: [{
+                AttachmentId: { Id: 'attachment-id' }, Content: 'dGVzdA==',
+            }] }] } } }
+        }
+        const properties = request.Body.ItemShape.AdditionalProperties.map(({ FieldURI }: { FieldURI: string }) => FieldURI)
+        return properties.includes('Body') ? messageResponse(false, content) : messageResponse(true)
+    }, {}, [{ id, sender: 'parent@example.test', subject: 'Synthetic' }])
+
+    expect(calls).toEqual(['GetItem', 'UpdateItem', 'GetItem', 'GetAttachment'])
+    expect(result).toMatchObject({ status: 'ready', read_unverified: 0, messages: [{
+        id, content, sent_at: '2026-12-19T13:00:00.000Z',
+        attachments: [{ id: 'attachment-id', name: 'Beleg.pdf', content: 'dGVzdA==' }],
+    }] })
+})
 
 it('starts every mailbox before waiting and keeps failures scoped to their mailbox', async () => {
     const accounts = [
@@ -39,14 +172,15 @@ it('reuses the open window only for its configured mailbox', async () => {
     const mailbox = 'teacher@example.test'
     const subjects = ['Synthetic subject']
     let readCount = 0
-    const stop = await serveOpenWindow(profile, mailbox, async () => {
+    const stop = await serveOpenWindow(profile, mailbox, async (scope?: object) => {
         readCount++
-        return { status: 'ready', subjects }
+        return scope ? { status: 'ready', messages: [], scope } : { status: 'ready', subjects }
     })
     try {
         expect(await readFromOpenWindow(profile, 'another@example.test')).toEqual({ status: 'account_unverified' })
         expect(await readFromOpenWindow(profile, mailbox)).toEqual({ status: 'ready', subjects })
-        expect(readCount).toBe(1)
+        expect(await readFromOpenWindow(profile, mailbox, parentMailScope)).toEqual({ status: 'ready', messages: [], scope: parentMailScope })
+        expect(readCount).toBe(2)
     } finally {
         stop()
         if (dirname(realpathSync(profile)) === root) rmSync(profile, { recursive: true, force: true })

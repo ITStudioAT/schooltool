@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Closure;
 use Illuminate\Filesystem\Filesystem;
 use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -28,12 +29,12 @@ class WebUntisStoffService
     }
 
     /** @param array{className: string, from: string, until: string} $scope */
-    public function readAbsences(User $user, string $schoolUrl, array $scope, #[\SensitiveParameter] ?array $login = null): array
+    public function readAbsences(User $user, string $schoolUrl, array $scope, #[\SensitiveParameter] ?array $login = null, ?Closure $progress = null, bool $checkOnly = false): array
     {
-        return $this->runBrowser($user, $schoolUrl, [...$scope, 'login' => $login], '--absence-report');
+        return $this->runBrowser($user, $schoolUrl, [...$scope, 'login' => $login, 'checkOnly' => $checkOnly], '--absence-report', progress: $progress);
     }
 
-    private function runBrowser(User $user, string $schoolUrl, #[\SensitiveParameter] array $input, ?string $mode, ?string $socket = null): array
+    private function runBrowser(User $user, string $schoolUrl, #[\SensitiveParameter] array $input, ?string $mode, ?string $socket = null, ?Closure $progress = null): array
     {
         $appData = getenv('LOCALAPPDATA');
         $report = $mode === '--absence-report';
@@ -72,24 +73,44 @@ class WebUntisStoffService
                 timeout: $report ? 270 : 160,
             );
 
+            $previousLimit = (int) ini_get('max_execution_time');
             try {
                 set_time_limit($report ? 280 : 170);
-                $process->run();
+                $progress?->__invoke('browser');
+                $process->run($progress === null ? null : static function (string $type, string $output) use ($progress): void {
+                    static $pending = '';
+                    if ($type !== Process::ERR) {
+                        return;
+                    }
+                    $pending .= $output;
+                    while (($newline = strpos($pending, "\n")) !== false) {
+                        $line = rtrim(substr($pending, 0, $newline), "\r");
+                        $pending = substr($pending, $newline + 1);
+                        if (preg_match('/\Awebuntis-progress:(connect|login|report|download|inbox|decisions)\z/', $line, $match) === 1) {
+                            $progress($match[1]);
+                        }
+                    }
+                });
             } catch (ProcessTimedOutException) {
                 return ['ok' => false, 'message' => $report
                     ? 'WebUntis hat den Bericht nicht rechtzeitig geliefert. Bitte erneut versuchen.'
                     : 'WebUntis hat die Übertragung nicht rechtzeitig bestätigt. Bitte erneut versuchen.'];
             } catch (RuntimeException) {
                 return ['ok' => false, 'message' => 'Der WebUntis-Browser konnte nicht gestartet werden.'];
+            } finally {
+                set_time_limit($previousLimit);
             }
 
             $result = json_decode($process->getOutput(), true);
             if ($process->isSuccessful() && ($result['ok'] ?? null) === true) {
-                if ($report) {
+                if ($report && isset($input['decisions'])) {
+                    return ['ok' => true, 'confirmed' => is_array($result['confirmed'] ?? null) ? $result['confirmed'] : []];
+                }
+                if ($report && ! ($input['checkOnly'] ?? false)) {
                     $csv = is_string($result['report'] ?? null) ? base64_decode($result['report'], true) : false;
 
                     return is_string($csv) && $csv !== ''
-                        ? ['ok' => true, 'csv' => $csv, 'inbox' => is_array($result['inbox'] ?? null) ? $result['inbox'] : null]
+                        ? ['ok' => true, 'csv' => $csv, 'inbox' => is_array($result['inbox'] ?? null) ? $result['inbox'] : null, 'reasons' => $result['reasons'] ?? null]
                         : ['ok' => false, 'message' => 'WebUntis hat keinen lesbaren Bericht geliefert.'];
                 }
 

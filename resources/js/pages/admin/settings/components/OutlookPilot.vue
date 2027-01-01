@@ -1,111 +1,128 @@
 <template>
     <v-card variant="outlined" class="outlook-panel pa-4" aria-label="Outlook-Postfächer">
-        <h2 class="text-h6 mb-2">Outlook-Postfächer</h2>
-        <p>Bis zu drei Postfächer mit @cdgym.at oder @bildung.gv.at.</p>
-        <p class="mb-3">Nach einem erfolgreichen Abruf merkt sich Schooltool die Anmeldekennung. Wähle bei Microsoft „Angemeldet bleiben“, falls die Option angeboten wird.</p>
-
-        <v-btn
-            v-if="savedAccounts.some(Boolean)"
-            color="primary"
-            prepend-icon="mdi-email-multiple-outline"
-            class="text-none mb-3"
-            :disabled="busy || dirty"
-            :loading="readingAll"
-            @click="fetchAllSubjects">
-            Alle Postfächer abrufen
-        </v-btn>
-
-        <form @submit.prevent="saveAccounts">
-            <div v-for="(account, index) in accounts" :key="index" class="outlook-account py-3">
-                <v-text-field
-                    v-model="accounts[index]"
-                    :label="`Postfach ${index + 1}`"
-                    type="email"
-                    autocomplete="off"
-                    variant="outlined"
-                    density="comfortable"
-                    hide-details="auto"
-                    :disabled="busy"
-                    :error-messages="errors[`accounts.${index}`]" />
-
-                <div v-if="account && account.trim().toLowerCase() === savedAccounts[index]" class="mt-2 d-flex flex-wrap ga-2">
-                    <v-btn
-                        variant="tonal"
-                        prepend-icon="mdi-open-in-new"
-                        class="text-none"
+        <section aria-label="Gespeicherte E-Mails zu Fehlzeiten">
+            <h3 class="text-subtitle-1 font-weight-bold mb-2">Gespeicherte E-Mails zu Fehlzeiten</h3>
+            <p v-if="!loading && !mailboxes.length" class="mb-3">Keine gespeicherten E-Mails zu Fehlzeiten.</p>
+            <div v-for="mailbox in mailboxes" :key="mailbox.slot" class="mb-4">
+                <h4 class="text-body-1 font-weight-medium">{{ savedAccounts[mailbox.slot - 1] }}</h4>
+                <p v-if="mailbox.status === 'ready'" class="mb-2">
+                    Letzter Abruf ab {{ formatDate(mailbox.since) }} · {{ mailbox.newCount }} Treffer
+                </p>
+                <p v-else-if="mailbox.status" role="status">{{ statusMessages[mailbox.status] || statusMessages.unavailable }}</p>
+                <p v-if="mailbox.read_unverified" role="status">
+                    Bei {{ mailbox.read_unverified }} E-Mails konnte Outlook den Gelesen-Status nicht bestätigen.
+                </p>
+                <v-table v-if="mailbox.messages?.length" density="compact">
+                    <thead>
+                        <tr><th>Absender</th><th>Betreff</th><th>Eingangsdatum</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="message in mailbox.messages" :key="message.id">
+                            <td>{{ message.sender }}</td>
+                            <td>{{ message.subject || '(Ohne Betreff)' }}</td>
+                            <td>{{ formatDate(message.received) }}</td>
+                        </tr>
+                    </tbody>
+                </v-table>
+            </div>
+        </section>
+        <p v-if="notice" class="mb-3" role="status">{{ notice }}</p>
+        <details class="mt-4" :open="!savedAccounts.some(Boolean)">
+            <summary class="font-weight-medium">Outlook-Postfächer</summary>
+            <form class="mt-2" @submit.prevent="saveAccounts">
+                <div v-for="(_, index) in accounts" :key="index" class="outlook-account py-3">
+                    <v-text-field
+                        v-model="accounts[index]"
+                        :label="`Postfach ${index + 1}`"
+                        type="email"
+                        autocomplete="off"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details="auto"
+                        :hint="isSaved(index) ? 'Gespeichert' : undefined"
+                        :persistent-hint="isSaved(index)"
                         :disabled="busy"
-                        :loading="activeSlot === index && activeAction === 'connect'"
-                        @click="run(index, 'connect')">
-                        Bei Microsoft anmelden
+                        :error-messages="errors[`accounts.${index}`]" />
+                </div>
+                <div class="mt-2 d-flex flex-wrap ga-2">
+                    <v-btn type="submit" color="primary" class="text-none" :disabled="busy || !dirty" :loading="saving">
+                        Postfächer speichern
                     </v-btn>
-                    <v-btn
-                        variant="tonal"
-                        color="primary"
-                        prepend-icon="mdi-email-search-outline"
-                        class="text-none"
-                        :disabled="busy"
-                        :loading="readingAll || (activeSlot === index && activeAction === 'subjects')"
-                        @click="run(index, 'subjects')">
-                        5 Betreffe abrufen
+                    <v-btn v-if="savedAccounts.some(Boolean)" variant="outlined" prepend-icon="mdi-email-multiple-outline"
+                        class="text-none" :disabled="busy || dirty" :loading="readingAll" @click="fetchParentMail">
+                        Alle Postfächer abrufen
                     </v-btn>
                 </div>
-
-                <div v-if="results[index]" class="mt-2" role="status">
-                    <template v-if="results[index].status === 'ready'">
-                        <ol v-if="results[index].subjects.length" class="outlook-subjects ps-6">
-                            <li v-for="(subject, position) in results[index].subjects" :key="position">
-                                {{ subject || '(Ohne Betreff)' }}
-                            </li>
-                        </ol>
-                        <p v-else>Der Posteingang ist leer.</p>
-                    </template>
-                    <p v-else>{{ statusMessages[results[index].status] }}</p>
-                </div>
-            </div>
-
-            <div class="mt-3 d-flex align-center flex-wrap ga-3">
-                <v-btn type="submit" color="primary" class="text-none" :disabled="busy || !dirty" :loading="saving">
-                    Konten speichern
-                </v-btn>
-                <p v-if="notice" role="status">{{ notice }}</p>
-            </div>
-        </form>
+            </form>
+        </details>
     </v-card>
 </template>
 
 <script setup>
 import axios from 'axios'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { connect, index, subjects, subjectsForAll, update } from '@/actions/App/Http/Controllers/Admin/LocalOutlookPilotController'
+import { index, parentMailForAll, update } from '@/actions/App/Http/Controllers/Admin/LocalOutlookPilotController'
 
+const props = defineProps({ refreshVersion: { type: Number, default: 0 } })
+const emit = defineEmits(['archive-count', 'activity', 'busy', 'download-at'])
 const statusMessages = {
-    opened: 'Melde dich im Microsoft-Fenster an und warte, bis dein Outlook-Posteingang sichtbar ist. Du kannst das Fenster für weitere Abrufe minimieren.',
-    login_required: 'Öffne „Bei Microsoft anmelden“, wähle das passende Konto und bestätige bei Bedarf die Anmeldung.',
-    account_unverified: 'Das geöffnete Postfach konnte der eingetragenen Adresse nicht zugeordnet werden. Öffne die Microsoft-Anmeldung und wechsle dort zum richtigen Konto.',
+    opened: 'Melde dich im geöffneten Microsoft-Fenster an und starte den Abruf erneut.',
+    login_required: 'Schließe die Anmeldung im Microsoft-Fenster ab und starte den Abruf erneut.',
+    account_unverified: 'Das geöffnete Postfach gehört zu einer anderen Adresse. Wechsle im Outlook-Fenster zum eingetragenen Konto und starte den Abruf erneut.',
+    restart_required: 'Schließe das noch offene Outlook-Fenster aus dem bisherigen Abruf und starte den Abruf erneut.',
     busy: 'Dieses Postfach ist gerade in Benutzung. Versuche es gleich erneut. Falls ein Outlook-Fenster aus dem vorherigen Test offen ist, schließe es einmal.',
-    unsupported: 'Die Betreffzeilen konnten in dieser Outlook-Ansicht nicht zuverlässig ermittelt werden.',
+    unsupported: 'Outlook hat keine vollständige Nachrichtenliste geliefert. Der letzte Abrufzeitpunkt bleibt gespeichert.',
+    partial: 'Der Abruf war teilweise erfolgreich. Der Abrufzeitpunkt bleibt gespeichert.',
     unavailable: 'Der lokale Outlook-Browser konnte nicht gestartet werden.',
     timeout: 'Outlook hat zu lange gebraucht. Versuche es erneut.',
+    no_open_absences: 'Für das ausgewählte Schuljahr liegen keine offenen Fehlzeiten vor.',
 }
 
 const accounts = ref(['', '', ''])
 const savedAccounts = ref(['', '', ''])
 const results = ref([null, null, null])
+const archive = ref([])
 const errors = ref({})
 const notice = ref('')
 const loading = ref(true)
 const saving = ref(false)
 const readingAll = ref(false)
-const activeSlot = ref(null)
-const activeAction = ref(null)
+const messageDate = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Vienna' })
 const aborter = new AbortController()
 const requestConfig = { headers: { Accept: 'application/json' }, signal: aborter.signal, timeout: 50000 }
-const busy = computed(() => loading.value || saving.value || readingAll.value || activeSlot.value !== null)
+const busy = computed(() => loading.value || saving.value || readingAll.value)
 const dirty = computed(() => accounts.value.some((address, position) => address.trim().toLowerCase() !== savedAccounts.value[position]))
+const mailboxes = computed(() => savedAccounts.value.flatMap((address, position) => {
+    const slot = position + 1
+    const result = results.value[position]
+    const stored = archive.value.find((mailbox) => mailbox.slot === slot)
+    if (!address || (!result && !stored)) return []
+
+    return [{ ...result, slot, messages: stored?.messages ?? [], newCount: result?.messages?.length ?? 0 }]
+}))
+
+function formatDate(value) {
+    return messageDate.format(new Date(value))
+}
 
 function showSaved(list) {
     savedAccounts.value = [list[0] ?? '', list[1] ?? '', list[2] ?? '']
     accounts.value = [...savedAccounts.value]
+}
+
+function showSettings(data) {
+    showSaved(data.accounts)
+    showArchive(data)
+}
+
+function showArchive(data) {
+    archive.value = data.archive ?? []
+    emit('download-at', data.last_download_at ?? null)
+    emit('archive-count', archive.value.reduce((sum, mailbox) => sum + mailbox.messages.length, 0))
+}
+
+function isSaved(index) {
+    return Boolean(savedAccounts.value[index]) && accounts.value[index].trim().toLowerCase() === savedAccounts.value[index]
 }
 
 function requestFailure(error) {
@@ -120,7 +137,7 @@ function requestFailure(error) {
 async function loadAccounts() {
     try {
         const { data } = await axios.get(index.url(), requestConfig)
-        showSaved(data.accounts)
+        showSettings(data)
     } catch (error) {
         if (!axios.isCancel(error)) notice.value = requestFailure(error)
     } finally {
@@ -136,8 +153,10 @@ async function saveAccounts() {
     try {
         const payload = { accounts: accounts.value.map((address) => address.trim().toLowerCase() || null) }
         const { data } = await axios.put(update.url(), payload, requestConfig)
-        showSaved(data.accounts)
-        notice.value = 'Konten gespeichert.'
+        showSettings(data)
+        results.value = [null, null, null]
+        const count = savedAccounts.value.filter(Boolean).length
+        notice.value = count === 1 ? '1 Postfach gespeichert.' : `${count} Postfächer gespeichert.`
     } catch (error) {
         if (error.response?.status === 422) errors.value = error.response.data.errors ?? {}
         else if (!axios.isCancel(error)) notice.value = requestFailure(error)
@@ -146,35 +165,26 @@ async function saveAccounts() {
     }
 }
 
-async function run(position, action) {
-    if (busy.value) return
-    activeSlot.value = position
-    activeAction.value = action
-    results.value[position] = null
-    notice.value = ''
-    try {
-        const route = action === 'connect' ? connect : subjects
-        const { data } = await axios.post(route.url(position + 1), null, requestConfig)
-        results.value[position] = data
-    } catch (error) {
-        if (!axios.isCancel(error)) notice.value = requestFailure(error)
-    } finally {
-        activeSlot.value = null
-        activeAction.value = null
-    }
-}
-
-async function fetchAllSubjects() {
+async function fetchParentMail(downloadStarted = false) {
     if (busy.value || dirty.value) return
 
     readingAll.value = true
     results.value = [null, null, null]
-    notice.value = ''
+    notice.value = 'Outlook-Postfächer werden nach Eltern-E-Mails durchsucht …'
+    emit('activity', 'Outlook-Postfächer werden geprüft und abgeglichen …')
     try {
-        const { data } = await axios.post(subjectsForAll.url(), null, requestConfig)
+        const { data } = await axios.post(parentMailForAll.url(), downloadStarted === true ? { download_started: true } : null, { ...requestConfig, timeout: 110000 })
         for (const result of data.results) results.value[result.slot - 1] = result
+        notice.value = ''
+        await loadAccounts()
+        emit('activity', data.results.some((result) => !['ready', 'no_open_absences'].includes(result.status))
+            ? 'Outlook-Aktualisierung teilweise abgeschlossen. Details stehen unter E-Mails.'
+            : 'Outlook-Aktualisierung abgeschlossen.')
     } catch (error) {
-        if (!axios.isCancel(error)) notice.value = requestFailure(error)
+        if (!axios.isCancel(error)) {
+            notice.value = error.response?.data?.message || requestFailure(error)
+            emit('activity', notice.value)
+        }
     } finally {
         readingAll.value = false
     }
@@ -188,6 +198,17 @@ watch(accounts, () => {
 
 onMounted(loadAccounts)
 onBeforeUnmount(() => aborter.abort())
+watch(() => props.refreshVersion, async () => {
+    try {
+        const { data } = await axios.get(index.url(), requestConfig)
+        if (dirty.value) showArchive(data)
+        else showSettings(data)
+    } catch (error) {
+        if (!axios.isCancel(error)) notice.value = requestFailure(error)
+    }
+})
+watch(busy, (value) => emit('busy', value), { immediate: true })
+defineExpose({ fetchParentMail })
 </script>
 
 <style scoped>
