@@ -3615,10 +3615,10 @@ describe('CourseTable hourly cancellation dialog', () => {
     })
 
     it.each([
-        { state: 'saved', edited: false, closes: true },
-        { state: 'saved', edited: true, closes: false },
-        { state: 'failed', edited: false, closes: false },
-    ])('only closes a confirmed WebUntis transfer without newer edits (%o)', async ({ state, edited, closes }) => {
+        { state: 'saved', edited: false },
+        { state: 'saved', edited: true },
+        { state: 'failed', edited: false },
+    ])('hands off the queued WebUntis transfer and reports its confirmed result (%o)', async ({ state, edited }) => {
         vi.stubGlobal('location', new URL('https://schooltool.test/admin/teaching?panel=table&course=18'))
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         const { wrapper, dates, date } = mountCancellationTable()
@@ -3627,13 +3627,14 @@ describe('CourseTable hourly cancellation dialog', () => {
             contentDialog: { content: string }
         }
         const notice = useNotificationStore()
-        const operation = { id: 'synthetic-transfer', state: 'queued', message: 'Die Stoffübertragung ist eingereiht.' }
+        const operation = { id: 'synthetic-transfer', state: 'checking', message: 'Die WebUntis-Anmeldung wird geprüft.' }
         const statusUrl = `/admin/teaching/course-dates/${date.id}/webuntis-stoff`
         let status: Record<string, string> = { state: 'idle' }
         const get = vi.mocked(axios.get).mockImplementation(async (url) => ({ data: url === statusUrl ? status : null }))
         const post = vi.mocked(axios.post).mockResolvedValueOnce({ data: operation })
         const lesson = { ...date, content: '<p>Beispielstoff</p>' }
         vi.mocked(dates.update).mockResolvedValue(lesson)
+        let detached = false
 
         try {
             table.openContentDialog(lesson)
@@ -3647,22 +3648,33 @@ describe('CourseTable hourly cancellation dialog', () => {
             expect(notice.notify).not.toHaveBeenCalled()
 
             if (edited) table.contentDialog.content = '<p>Neuer ungespeicherter Text</p>'
-            status = { ...operation, state, message: state === 'saved' ? 'Gespeichert.' : 'WebUntis meldet einen Fehler.' }
+            status = { ...operation, state: 'queued', message: 'Die Stoffübertragung ist eingereiht.' }
             await vi.advanceTimersByTimeAsync(1500)
             await flushPromises()
 
-            expect(wrapper.find('[data-testid="course-table-content-dialog"]').exists()).toBe(!closes)
-            if (state === 'saved') {
-                expect(notice.notify).toHaveBeenCalledExactlyOnceWith({
-                    type: 'success', message: 'Stoff in Schooltool und WebUntis gespeichert.',
-                })
-            } else {
+            expect(wrapper.find('[data-testid="course-table-content-dialog"]').exists()).toBe(edited)
+            if (edited) {
                 expect(notice.notify).not.toHaveBeenCalled()
-                expect(dialog.text()).toContain(status.message)
+            } else {
+                expect(notice.notify).toHaveBeenCalledExactlyOnceWith({
+                    type: 'info', message: 'In Schooltool gespeichert. WebUntis-Übertragung eingereiht.',
+                })
+                wrapper.unmount()
+                detached = true
             }
+
+            status = { ...operation, state, message: state === 'saved'
+                ? 'Stoff in Schooltool und WebUntis gespeichert.' : 'WebUntis meldet einen Fehler.' }
+            await vi.advanceTimersByTimeAsync(3000)
+            await flushPromises()
+
+            expect(notice.notify).toHaveBeenLastCalledWith(state === 'saved'
+                ? { type: 'success', message: status.message }
+                : { type: 'warning', message: 'In Schooltool gespeichert. WebUntis meldet einen Fehler.' })
+            expect(notice.notify).toHaveBeenCalledTimes(edited ? 1 : 2)
             if (edited) expect(table.contentDialog.content).toBe('<p>Neuer ungespeicherter Text</p>')
         } finally {
-            wrapper.unmount()
+            if (!detached) wrapper.unmount()
             get.mockReset()
             post.mockReset()
             vi.useRealTimers()

@@ -63,7 +63,7 @@ const props = defineProps({
     started: { type: Object, default: null },
     operation: { type: String, default: '' },
 })
-const emit = defineEmits(['busy', 'saved'])
+const emit = defineEmits(['busy', 'queued', 'saved'])
 
 const loginWindow = computed(() => Boolean(props.operation))
 const status = ref(initialStatus())
@@ -140,8 +140,9 @@ async function refresh(revision) {
         status.value = loginWindow.value && data.id !== props.operation
             ? { state: 'failed', message: 'Diese WebUntis-Anmeldung ist nicht mehr aktiv.' }
             : data
-        if (!loginWindow.value && data.state === 'saved' && data.id && data.id === props.started?.id) {
-            emit('saved', data.id)
+        if (!loginWindow.value && data.id && data.id === props.started?.id) {
+            if (['queued', 'running'].includes(data.state)) emit('queued', data.id)
+            if (data.state === 'saved') emit('saved', data.id)
         }
     } catch {
         if (generation !== revision) return

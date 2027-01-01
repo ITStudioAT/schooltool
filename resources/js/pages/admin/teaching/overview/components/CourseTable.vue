@@ -1155,6 +1155,7 @@
                         :course-date-id="Number(contentDialog.courseDate.id)"
                         :started="contentDialog.webUntisTransfer"
                         @busy="contentDialog.webUntisBusy = $event"
+                        @queued="queueWebUntisContentTransfer"
                         @saved="finishWebUntisContentTransfer" />
                     <v-alert v-if="contentDialog.webUntisError" type="warning" variant="tonal" role="alert">
                         {{ contentDialog.webUntisError }}
@@ -3040,6 +3041,7 @@ import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBeha
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { webuntisStoff } from '@/routes/admin/teaching'
+import { watchQueuedWebUntisTransfer } from '@/helpers/webUntisTransfer'
 import WebUntisOnlineStatus from './WebUntisOnlineStatus.vue'
 import { activeCourseDateHours, courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -5788,6 +5790,14 @@ export default {
                 courseDate: null,
                 open: false,
             }
+        },
+        queueWebUntisContentTransfer(operation) {
+            const { courseDate, content, webUntisSaved, webUntisTransfer } = this.contentDialog
+            if (this.contentSaving || webUntisTransfer?.id !== operation || (content ?? '') !== webUntisSaved?.draft) return
+
+            this.closeContentDialog()
+            this.notificationStore.notify({ type: 'info', message: 'In Schooltool gespeichert. WebUntis-Übertragung eingereiht.' })
+            void watchQueuedWebUntisTransfer(courseDate.id, operation, this.notificationStore.notify)
         },
         finishWebUntisContentTransfer(operation) {
             if (this.contentDialog.webUntisTransfer?.id !== operation) return

@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.60.14
+
+- Sobald die WebUntis-Übertragung in der Warteschlange liegt, schließt Schooltool den Stoffdialog, sofern keine neueren ungespeicherten Bearbeitungen vorliegen. Die Erfolgsmeldung folgt nach der Bestätigung durch WebUntis. Auch Fehler der Hintergrundübertragung werden gemeldet.
+
 ## 3.60.13
 
 - Nach bestätigter WebUntis-Übertragung schließt sich der Stoffdialog automatisch und Schooltool zeigt eine Erfolgsmeldung. Bei einem Fehler oder ungespeicherten Änderungen bleibt der Dialog geöffnet.
