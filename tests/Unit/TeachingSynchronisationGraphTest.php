@@ -28,6 +28,51 @@ test('only independent and optional additional user columns are tolerated', func
     expect($graph->plan($source, $local, 1)['conflicts'])->toContain('Schema unterscheidet sich: users.');
 });
 
+test('excludes optional WebUntis observations from the shared date schema and import rows', function (): void {
+    $source = teachingGraphFixture();
+    $local = teachingGraphFixture();
+    $graph = new TeachingSynchronisationGraph;
+    $sharedColumn = ['name' => 'attendance', 'type' => 'json', 'nullable' => true];
+    $localColumns = [
+        ['name' => 'webuntis_topic_status', 'type' => 'varchar(8)', 'nullable' => true],
+        ['name' => 'webuntis_topic_hashes', 'type' => 'json', 'nullable' => true],
+        ['name' => 'webuntis_attendance_status', 'type' => 'varchar(8)', 'nullable' => true],
+        ['name' => 'webuntis_checked_at', 'type' => 'timestamp', 'nullable' => true],
+        ['name' => 'webuntis_schedule_key', 'type' => 'varchar(64)', 'nullable' => true],
+    ];
+    $source['columns']['teaching_course_dates'] = [$sharedColumn];
+    $local['columns']['teaching_course_dates'] = [$sharedColumn, ...$localColumns];
+    $source['tables']['teaching_courses'] = [['id' => 1, 'school_id' => 1, 'schoolyear_id' => 10, 'user_id' => 20]];
+    $date = ['id' => 2, 'teaching_course_id' => 1, 'attendance' => '[]'];
+    $source['tables']['teaching_course_dates'] = [$date];
+
+    expect($graph->plan($source, $local, 1)['conflicts'])->toBe([]);
+    $source['columns']['teaching_course_dates'] = [$sharedColumn, ...$localColumns];
+    $source['tables']['teaching_course_dates'][0] += [
+        'webuntis_topic_status' => 'entered',
+        'webuntis_topic_hashes' => '[]',
+        'webuntis_attendance_status' => 'entered',
+        'webuntis_checked_at' => '2027-01-02 10:00:00',
+        'webuntis_schedule_key' => str_repeat('a', 64),
+    ];
+    $plan = $graph->plan($source, $local, 1);
+    expect($plan['conflicts'])->toBe([])
+        ->and($plan['tables']['teaching_course_dates'])->toBe([$date]);
+
+    $local['columns']['teaching_course_dates'] = [$sharedColumn];
+    $plan = $graph->plan($source, $local, 1);
+    expect($plan['conflicts'])->toBe([])
+        ->and($plan['tables']['teaching_course_dates'])->toBe([$date]);
+
+    $local['columns']['teaching_course_dates'] = [$sharedColumn, ...$localColumns];
+    $local['columns']['teaching_course_dates'][0]['type'] = 'text';
+    expect($graph->plan($source, $local, 1)['conflicts'])->toContain('Schema unterscheidet sich: teaching_course_dates.');
+
+    $local['columns']['teaching_course_dates'][0] = $sharedColumn;
+    $local['columns']['teaching_course_dates'][1]['nullable'] = false;
+    expect($graph->plan($source, $local, 1)['conflicts'])->toContain('Schema unterscheidet sich: teaching_course_dates.');
+});
+
 test('teaching tools keep their relationships and histories when all local IDs differ', function (): void {
     $source = teachingGraphFixture();
     $local = teachingGraphFixture();

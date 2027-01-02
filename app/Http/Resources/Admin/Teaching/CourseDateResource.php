@@ -24,7 +24,7 @@ class CourseDateResource extends JsonResource
             ? $this->teachingCourse
             : $this->teachingCourse()
                 ->with(['teachingCourseStudents:id,teaching_course_id,user_id,import116_id'])
-                ->first(['id', 'school_id', 'schoolyear_id', 'user_id']);
+                ->first(['id', 'school_id', 'schoolyear_id', 'user_id', 'title', 'classes']);
 
         $supportsAttendanceColumns = $service->supportsAttendanceColumns();
         $rawStatus = is_array($this->status) ? $this->status : [];
@@ -69,6 +69,7 @@ class CourseDateResource extends JsonResource
             'free_reason' => $freeReason,
             'attendance' => $attendance,
             'attendance_checked' => $attendanceChecked,
+            ...$this->resource->webUntisStatus($course),
             'has_curriculum_assignment' => $adoptedMaterials->isNotEmpty(),
             'shared_curriculum_attachments_count' => (int) $this->shared_curriculum_attachments_count,
             'private_curriculum_attachments_count' => (int) $this->private_curriculum_attachments_count,

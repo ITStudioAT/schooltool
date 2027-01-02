@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\Teaching\CourseStudentEntryController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
 use App\Http\Controllers\Admin\Teaching\DatabaseLabPilotController;
+use App\Http\Controllers\Admin\Teaching\WebUntisOpenLessonsController;
 use App\Http\Controllers\Admin\Teaching\WebUntisStoffController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
@@ -226,6 +227,13 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::post('/admin/teaching/course-dates/{courseDate}/webuntis-stoff/input', [WebUntisStoffController::class, 'input'])
         ->middleware(['auth:web', 'web-allowed:scope:admin_shell_access', 'throttle:240,1,webuntis-stoff-input'])
         ->name('admin.teaching.webuntis-stoff-input');
+
+    Route::post('/admin/teaching/webuntis/open-lessons', WebUntisOpenLessonsController::class)
+        ->middleware(['auth:web', 'api-allowed:scope:teaching_access', 'tool-licensed:Lehrertool,auth,scope:teaching_access', 'throttle:6,1,webuntis-open-lessons'])
+        ->name('admin.teaching.webuntis-open-lessons');
+    Route::get('/admin/teaching/webuntis/open-lessons/login', [WebUntisOpenLessonsController::class, 'login'])
+        ->middleware(['auth:web', 'web-allowed:scope:teaching_access', 'tool-licensed:Lehrertool,auth,scope:teaching_access'])
+        ->name('admin.teaching.webuntis-open-lessons-login');
 
     Route::get('/admin/teaching/{any?}', function () {
         return view('spa::admin');

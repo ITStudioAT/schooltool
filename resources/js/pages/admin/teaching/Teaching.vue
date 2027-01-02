@@ -388,6 +388,27 @@
                 <Settings v-if="main_action === 'settings'" :key="`${activeNavigationKey}-${settings_view_key}`" />
                 <Admin v-if="main_action === 'admin'" />
                 <Search v-if="main_action === 'search'" :v4-layout="v4TeachingWorkspace" />
+                <v-col v-if="main_action === 'webuntis'" cols="12" class="pb-1">
+                    <section class="teaching-section-nav" aria-label="WebUntis">
+                        <v-btn-toggle
+                            model-value="open-entries"
+                            mandatory
+                            color="primary"
+                            class="teaching-section-nav__group"
+                            :disabled="isNavigationLocked">
+                            <v-btn
+                                value="open-entries"
+                                prepend-icon="mdi-calendar-clock"
+                                class="teaching-section-nav__button"
+                                aria-pressed="true">
+                                <span class="teaching-section-nav__label">Offene Einträge</span>
+                            </v-btn>
+                        </v-btn-toggle>
+                    </section>
+                    <WebUntisOpenLessons
+                        :key="`${config?.user?.id}:${config?.selected_school?.id}:${config?.selected_schoolyear?.id}`"
+                        :disabled="isNavigationLocked" />
+                </v-col>
                 <Schoolyear v-if="main_action === 'schoolyear'" />
                 <Curricula v-if="main_action === 'curricula' && curriculaEnabled" :v4-layout="v4TeachingWorkspace" />
             </v-row>
@@ -421,6 +442,7 @@ const teachingWorkspaceSurfaces = [
     'teaching-table',
     'teaching-course',
     'teaching-search',
+    'teaching-webuntis',
     'teaching-curricula',
     'teaching-reports',
     'teaching-settings',
@@ -433,16 +455,17 @@ const Settings = defineAsyncComponent(() => import('./settings/Settings.vue'))
 const Admin = defineAsyncComponent(() => import('./admin/Admin.vue'))
 const TeacherAdministration = defineAsyncComponent(() => import('./admin/TeacherAdministration.vue'))
 const Search = defineAsyncComponent(() => import('./search/Search.vue'))
+const WebUntisOpenLessons = defineAsyncComponent(() => import('./webuntis/WebUntisOpenLessons.vue'))
 const Schoolyear = defineAsyncComponent(() => import('./schoolyear/Schoolyear.vue'))
 const Curricula = defineAsyncComponent(() => import('./curricula/Curricula.vue'))
-const teachingSections = ['overview', 'reports', 'settings', 'admin', 'administration', 'search', 'schoolyear', 'curricula']
+const teachingSections = ['overview', 'reports', 'settings', 'admin', 'administration', 'search', 'webuntis', 'schoolyear', 'curricula']
 
 function normalizeTeachingSection(section) {
     return teachingSections.includes(section) ? section : 'overview'
 }
 
 export default {
-    components: { AdminPageHeader, TeachingDueReminders, Overview, WarningReports, Settings, Admin, TeacherAdministration, Search, Schoolyear, Curricula },
+    components: { AdminPageHeader, TeachingDueReminders, Overview, WarningReports, Settings, Admin, TeacherAdministration, Search, Schoolyear, Curricula, WebUntisOpenLessons },
 
     created() {
         this.syncSection(this.$route.params.section)
@@ -890,6 +913,11 @@ export default {
                     icon: 'mdi-magnify',
                     note: 'Schüler:innen und Klassen schnell finden.',
                 },
+                webuntis: {
+                    label: 'WebUntis',
+                    icon: 'mdi-calendar-clock',
+                    note: '',
+                },
                 schoolyear: {
                     label: 'Schuljahr',
                     icon: 'mdi-calendar-month-outline',
@@ -918,6 +946,12 @@ export default {
                     key: 'search',
                     label: 'Suche',
                     icon: 'mdi-magnify',
+                    visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
+                },
+                {
+                    key: 'webuntis',
+                    label: 'WebUntis',
+                    icon: 'mdi-calendar-clock',
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
@@ -1074,6 +1108,13 @@ export default {
             if (['administration', 'curricula'].includes(section) && this.main_action !== section) {
                 this.$router.replace({ path: '/admin/teaching', query: { panel: 'table' } })
             }
+            if (this.main_action === 'webuntis' && this.$route?.query?.panel !== 'open-entries') {
+                this.$router.replace({
+                    path: '/admin/teaching/webuntis',
+                    query: { ...this.$route.query, panel: 'open-entries' },
+                    hash: this.$route.hash,
+                })
+            }
         },
         ensureCourseStore() {
             if (!this.courseStore) {
@@ -1131,7 +1172,9 @@ export default {
 
             if (!this.v4TeachingWorkspace && !this.v4TeachingSection) this.main_action = section
             const path = section === 'overview' ? '/admin/teaching' : `/admin/teaching/${section}`
-            this.$router.replace({ path, query: section === 'reports' ? {} : { ...this.$route.query } })
+            const query = section === 'webuntis' ? { panel: 'open-entries' }
+                : section === 'reports' ? {} : { ...this.$route.query }
+            this.$router.replace({ path, query })
         },
         openSettings() {
             this.settings_view_key++

@@ -3,6 +3,7 @@ export const teachingPreviewTarget = `/admin?view=${teachingPreviewView}`
 
 const teachingSectionTitles = {
     'teaching-search': 'Suche',
+    'teaching-webuntis': 'WebUntis',
     'teaching-curricula': 'Curricula',
     'teaching-reports': 'Auswertungen',
     'teaching-settings': 'Einstellungen',

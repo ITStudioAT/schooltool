@@ -55,6 +55,7 @@ class CourseSummaryResource extends JsonResource
                         'status' => $courseDate->status ?? [],
                         'free_reason' => null,
                         'attendance_checked' => (bool) $courseDate->attendance_checked,
+                        ...$courseDate->webUntisStatus($this->resource),
                         'attendance_complete' => $attendanceCounts !== null,
                         'attendance_counts' => $attendanceCounts,
                         'has_curriculum_assignment' => (bool) $courseDate->materials_exists,

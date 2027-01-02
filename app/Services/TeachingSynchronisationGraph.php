@@ -31,6 +31,14 @@ class TeachingSynchronisationGraph
 
     public const array NOTIFICATION_READ_KEY = ['teaching_course_id', 'user_id', 'notification_key'];
 
+    private const array LOCAL_COURSE_DATE_COLUMNS = [
+        'webuntis_topic_status',
+        'webuntis_topic_hashes',
+        'webuntis_attendance_status',
+        'webuntis_checked_at',
+        'webuntis_schedule_key',
+    ];
+
     // Dependency order; recovery archives/history are separate functions.
     public const array TABLES = [
         'teaching_curricula' => 'school_id',
@@ -248,6 +256,19 @@ class TeachingSynchronisationGraph
             if ($table === 'users') {
                 [$sourceColumns, $localColumns] = $this->comparableUserColumns($sourceColumns, $localColumns);
             }
+            if ($table === 'teaching_course_dates') {
+                foreach ([...$sourceColumns, ...$localColumns] as $column) {
+                    if (in_array($column['name'], self::LOCAL_COURSE_DATE_COLUMNS, true)
+                        && (! ($column['nullable'] ?? false) || ($column['default'] ?? null) !== null
+                            || ! empty($column['auto_increment']) || ! empty($column['generation']))) {
+                        $conflicts[] = "Schema unterscheidet sich: {$table}.";
+                    }
+                }
+                // WebUntis observations belong to the installation and its mapped course dates.
+                $sharedColumn = fn (array $column): bool => ! in_array($column['name'], self::LOCAL_COURSE_DATE_COLUMNS, true);
+                $sourceColumns = array_values(array_filter($sourceColumns, $sharedColumn));
+                $localColumns = array_values(array_filter($localColumns, $sharedColumn));
+            }
             if ($shape($sourceColumns, $source['json_columns'][$table] ?? [])
                 !== $shape($localColumns, $local['json_columns'][$table] ?? [])) {
                 $conflicts[] = "Schema unterscheidet sich: {$table}.";
@@ -434,6 +455,7 @@ class TeachingSynchronisationGraph
                     $row['id'] = $maps[$table][$row['id']];
                     $studentMap = [];
                     if ($table === 'teaching_course_dates') {
+                        $row = array_diff_key($row, array_flip(self::LOCAL_COURSE_DATE_COLUMNS));
                         foreach ($source['tables']['teaching_course_students'] as $student) {
                             if ($student['teaching_course_id'] !== $row['teaching_course_id']) {
                                 continue;

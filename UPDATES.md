@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.60.19
+
+- Unter Unterricht → WebUntis lassen sich offene Einträge ab Schuljahresbeginn abrufen. Der ausgewählte Menüpunkt bleibt beim Neuladen erhalten. Falls eine Anmeldung nötig ist, erscheint ein separates Schooltool-Fenster, das nach dem Absenden schließt.
+- Der Kursabgleich speichert die WebUntis-Status für Stoff und Abwesenheiten getrennt. Das WebUntis-Symbol steht in der Stoffzelle und neben der Anwesenheitszahl. Zukünftige und entfallene Termine bleiben ohne Symbol.
+- Bei abweichendem Stoff stehen die Texte aus Schooltool und WebUntis nebeneinander. Die abweichende Textstelle wird markiert. Leerzeichen, Leerzeilen und Bindestriche innerhalb von Wörtern bleiben beim Vergleich außer Betracht.
+- Die lokale Unterrichtssynchronisation berücksichtigt WebUntis-Prüfmarken als lokale Zusatzdaten. Das Schema der synchronisierten Unterrichts- und Anwesenheitsdaten wird weiterhin geprüft.
+
 ## 3.60.18
 
 - „Neues herunterladen“ speichert offene Fehlzeiten aus WebUntis vor dem Outlook-Abruf. Die Karte zeigt den gerade laufenden Schritt des Hintergrundauftrags.

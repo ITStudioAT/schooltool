@@ -8,6 +8,8 @@ const { isAbsolute, join } = require('node:path');
 const { readOpenAbsenceReport, validateAbsenceScope } = require('./webuntis-absence-report.cjs');
 const { applyAbsenceDecisions } = require('./webuntis-absence-decisions.cjs');
 const { readWebUntisInbox } = require('./webuntis-inbox.cjs');
+const { readOpenLessons } = require('./webuntis-open-lessons.cjs');
+const { readCourseStatus } = require('./webuntis-course-status.cjs');
 
 const TIMETABLE = '/timetable/my-teacher';
 const ENTRIES = '/WebUntis/api/rest/view/v1/timetable/entries';
@@ -67,12 +69,18 @@ function normalizeLabel(label) {
         : '';
 }
 
-function webUntisTarget(schoolUrl) {
+function webUntisTarget(schoolUrl, { neutral = false } = {}) {
     const login = URL.canParse(schoolUrl) ? new URL(schoolUrl) : null;
     if (!login || login.protocol !== 'https:' || !/^[a-z0-9-]+\.webuntis\.com$/.test(login.hostname)
         || login.port || login.username || login.password || login.pathname !== '/WebUntis/'
         || !/^[a-z0-9-]+$/i.test(login.searchParams.get('school') || '')) {
         throw new TransferError('Für diese Schule ist kein WebUntis-Ziel eingerichtet.');
+    }
+
+    if (neutral) {
+        const school = login.searchParams.get('school');
+        login.search = new URLSearchParams({ school }).toString();
+        login.hash = '';
     }
 
     return { origin: login.origin, loginUrl: login.href };
@@ -405,7 +413,7 @@ function loadPlaywright() {
     return require(process.env.SCHOOLTOOL_WEBUNTIS_PLAYWRIGHT || 'playwright');
 }
 
-async function openProfile(profile, headless, online) {
+async function openProfile(profile, headless, { online = false, restoreTabs = true } = {}) {
     const defaultProfile = join(profile, 'Default');
     const preferences = join(defaultProfile, 'Preferences');
     if (!existsSync(preferences)) {
@@ -421,7 +429,7 @@ async function openProfile(profile, headless, online) {
         headless, chromiumSandbox: true, timeout: 10_000, locale: 'de-AT', timezoneId: 'Europe/Vienna',
         serviceWorkers: 'block', acceptDownloads: false,
         viewport: online ? { width: LOGIN_WIDTH, height: LOGIN_HEIGHT } : { width: 1366, height: 900 },
-        args: ['--disable-sync', '--no-first-run', '--restore-last-session'],
+        args: ['--disable-sync', '--no-first-run', ...(restoreTabs ? ['--restore-last-session'] : [])],
     };
 
     for (const channel of online ? [undefined] : ['msedge', 'chrome', undefined]) {
@@ -540,7 +548,7 @@ async function loginAction(page, target, privateKey, action) {
     return true;
 }
 
-async function loginForAbsenceReport(context, target, attempt) {
+async function loginWithCredentials(context, target, attempt) {
     const page = context.pages()[0];
     const fields = page ? await nativeLoginFields(page, target) : null;
     if (!fields) {
@@ -686,18 +694,21 @@ async function main() {
     for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
     const payload = JSON.parse(input);
     const report = checkFlag === '--absence-report';
+    const openLessons = checkFlag === '--open-lessons';
+    const courseStatus = checkFlag === '--course-status';
+    const classRegisterQuery = openLessons || courseStatus;
     const target = report
         ? { ...webUntisTarget(schoolUrl), absenceScope: validateAbsenceScope(payload) }
-        : validateTransfer(payload, schoolUrl);
+        : classRegisterQuery ? webUntisTarget(schoolUrl, { neutral: true }) : validateTransfer(payload, schoolUrl);
     const check = checkFlag === '--check';
     const online = ['--online-prepare', '--online-transfer'].includes(checkFlag);
-    if (online || report) process.umask(0o077);
+    if (online || report || classRegisterQuery) process.umask(0o077);
     const sessionFile = join(profile, 'webuntis-session.json');
     const progress = (step) => process.stderr.write(`webuntis-progress:${step}\n`);
-    let context = await openProfile(profile, true, online);
+    let context = await openProfile(profile, true, { online, restoreTabs: !classRegisterQuery });
 
     try {
-        if (online || report) {
+        if (online || report || classRegisterQuery) {
             if (online) await restoreOnlineSession(context, sessionFile);
             await context.route('**/*', async (route) => {
                 const request = route.request();
@@ -711,7 +722,7 @@ async function main() {
         }
         if (report) progress('connect');
         let page = await connectToWebUntis(context, target, false);
-        if (!page && report && existsSync(sessionFile)) {
+        if (!page && (report || classRegisterQuery) && existsSync(sessionFile)) {
             await restoreOnlineSession(context, sessionFile);
             page = await connectToWebUntis(context, target, false);
         }
@@ -723,9 +734,9 @@ async function main() {
                 ok: false, status: 'login_required', message: 'Die Anmeldung bei WebUntis wurde nicht abgeschlossen.',
             };
         }
-        if (!page && report) {
-            progress('login');
-            const result = await loginForAbsenceReport(context, target, payload.login);
+        if (!page && (report || classRegisterQuery)) {
+            if (report) progress('login');
+            const result = await loginWithCredentials(context, target, payload.login);
             if (result.challenge) return result.challenge;
             page = result.page;
         }
@@ -739,7 +750,24 @@ async function main() {
             context = await openProfile(profile, false);
             page = await connectToWebUntis(context, target, true);
         }
-        if (online || report) await rememberOnlineSession(context, target, sessionFile);
+        if (online || report || classRegisterQuery) await rememberOnlineSession(context, target, sessionFile);
+        if (courseStatus) {
+            try {
+                const statuses = payload.scopes.length
+                    ? await readCourseStatus(page, target, payload.scopes, validateTransfer, normalizeLabel) : [];
+                const openEntries = payload.includeOpenEntries ? await readOpenLessons(page, target) : null;
+                return { ok: true, statuses, openEntries };
+            } catch {
+                throw new TransferError('Die Kursstatus im WebUntis-Klassenbuch konnten nicht vollständig gelesen werden.');
+            }
+        }
+        if (openLessons) {
+            try {
+                return { ok: true, ...await readOpenLessons(page, target) };
+            } catch {
+                throw new TransferError('Die offenen Stunden ab Schuljahresbeginn konnten nicht vollständig gelesen werden.');
+            }
+        }
         if (report) {
             if (Array.isArray(payload.decisions)) {
                 return { ok: true, ...await applyAbsenceDecisions(page, target, payload.decisions, progress) };
@@ -788,6 +816,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-    connectToWebUntis, findLessonTargets, loadPlaywright, loginAction, loginForAbsenceReport, readTimetable, rememberOnlineSession, restoreOnlineSession,
-    transferTopic, validateTransfer, waitForOnlineLogin, weekStartFromLabel, weeksToPress, writeTopic,
+    connectToWebUntis, findLessonTargets, loadPlaywright, loginAction, loginWithCredentials, readTimetable, rememberOnlineSession, restoreOnlineSession,
+    transferTopic, validateTransfer, waitForOnlineLogin, webUntisTarget, weekStartFromLabel, weeksToPress, writeTopic,
 };

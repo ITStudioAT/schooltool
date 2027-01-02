@@ -49,6 +49,11 @@
                     @click="openCourseOverviewPdf">
                     PDF
                 </v-btn>
+                <WebUntisOpenLessons
+                    v-if="webUntisLocal && String(selected_course.user_id) === String(config?.user?.id)"
+                    :key="selected_course.id"
+                    :course-id="Number(selected_course.id)"
+                    @course-status="refreshWebUntisCourseStatus" />
                 <span
                     class="ml-auto course-table-date-count"
                     data-testid="course-table-date-count">{{ sortedCourseDates.length }} Termine</span>
@@ -181,6 +186,11 @@
                                                     open-on-focus
                                                     :text="courseDateDetailsTooltip(courseDate)" />
                                             </button>
+                                            <WebUntisStatusIcon
+                                                v-if="tableView === 'attendance' && !courseDateHeaderStatus.get(courseDate)?.label && showWebUntisDateStatus(courseDate)"
+                                                :status="courseDate.webuntis_attendance_status"
+                                                :checked-at="courseDate.webuntis_checked_at"
+                                                kind="Anwesenheit" />
                                             <span v-if="courseDateHeaderStatus.get(courseDate)?.completionLabel" class="course-table-date-completion">
                                                 <v-icon
                                                     v-bind="studentAttendanceIcon(true)"
@@ -196,13 +206,20 @@
                                             :title="pastCourseDateWarnings.get(courseDate)?.description">
                                             {{ courseDateHeaderWarningNote(courseDate) }}
                                         </span>
-                                        <span v-if="courseDateHeaderStatus.get(courseDate)?.label" class="course-table-date-attendance-summary"
-                                            :title="courseDateHeaderStatus.get(courseDate).accessibleLabel">
-                                            <span aria-hidden="true">{{ courseDateHeaderStatus.get(courseDate).label }}</span>
-                                            <span v-if="courseDateHeaderStatus.get(courseDate).accessibleLabel" class="d-sr-only">
-                                                {{ courseDateHeaderStatus.get(courseDate).accessibleLabel }}
+                                        <div v-if="courseDateHeaderStatus.get(courseDate)?.label" class="course-table-date-attendance-line">
+                                            <span class="course-table-date-attendance-summary"
+                                                :title="courseDateHeaderStatus.get(courseDate).accessibleLabel">
+                                                <span aria-hidden="true">{{ courseDateHeaderStatus.get(courseDate).label }}</span>
+                                                <span v-if="courseDateHeaderStatus.get(courseDate).accessibleLabel" class="d-sr-only">
+                                                    {{ courseDateHeaderStatus.get(courseDate).accessibleLabel }}
+                                                </span>
                                             </span>
-                                        </span>
+                                            <WebUntisStatusIcon
+                                                v-if="tableView === 'attendance' && showWebUntisDateStatus(courseDate)"
+                                                :status="courseDate.webuntis_attendance_status"
+                                                :checked-at="courseDate.webuntis_checked_at"
+                                                kind="Anwesenheit" />
+                                        </div>
                                         <div
                                             v-if="!v4Layout && tableView === 'attendance' && isAttendanceToggleable(courseDate)"
                                             class="course-table-date-attendance-actions">
@@ -572,14 +589,22 @@
                                     @click="openContentDialog(courseDate)"
                                     @keydown.enter.prevent="openContentDialog(courseDate)"
                                     @keydown.space.prevent="openContentDialog(courseDate)">
-                                    <div
-                                        v-if="courseDateContentPreview(courseDate)"
-                                        class="course-table-content-cell-preview">
-                                        {{ courseDateContentPreview(courseDate) }}
+                                    <div class="course-table-content-cell-layout">
+                                        <div
+                                            v-if="courseDateContentPreview(courseDate)"
+                                            class="course-table-content-cell-preview">
+                                            {{ courseDateContentPreview(courseDate) }}
+                                        </div>
+                                        <v-icon v-else class="course-table-content-cell-icon" color="primary" size="18">
+                                            mdi-text-box-plus-outline
+                                        </v-icon>
                                     </div>
-                                    <v-icon v-else class="course-table-content-cell-icon" color="primary" size="18">
-                                        mdi-text-box-plus-outline
-                                    </v-icon>
+                                    <WebUntisStatusIcon
+                                        v-if="showWebUntisDateStatus(courseDate)"
+                                        class="course-table-content-status"
+                                        :status="courseDate.webuntis_topic_status"
+                                        :checked-at="courseDate.webuntis_checked_at"
+                                        kind="Stoff" />
                                     <v-tooltip
                                         v-if="courseDateContentPreview(courseDate)"
                                         activator="parent"
@@ -3043,6 +3068,8 @@ import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { webuntisStoff } from '@/routes/admin/teaching'
 import { watchQueuedWebUntisTransfer } from '@/helpers/webUntisTransfer'
 import WebUntisOnlineStatus from './WebUntisOnlineStatus.vue'
+import WebUntisOpenLessons from '../../webuntis/WebUntisOpenLessons.vue'
+import WebUntisStatusIcon from '../../webuntis/WebUntisStatusIcon.vue'
 import { activeCourseDateHours, courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
@@ -3192,7 +3219,7 @@ export default {
         })
     },
 
-    components: { ItsRichTextEditor, WebUntisOnlineStatus, CourseStudentNotes, CourseGamesRow, CourseDateCellAction, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
+    components: { ItsRichTextEditor, WebUntisOnlineStatus, WebUntisOpenLessons, WebUntisStatusIcon, CourseStudentNotes, CourseGamesRow, CourseDateCellAction, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
     emits: ['update:activeSemester', 'change-view', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -5354,6 +5381,19 @@ export default {
             const loaded = await this.loadCourseTableData(courseId)
             if (!loaded && this.tableView === 'attendance' && String(this.selected_course?.id) === String(courseId)) {
                 await this.loadCourseWorks(courseId)
+            }
+        },
+        showWebUntisDateStatus(courseDate) {
+            const date = this.normalizeDateKey(courseDate.date)
+            return Boolean(date && date <= this.todayDateKey)
+                && !this.isFreeCourseDate(courseDate) && activeCourseDateHours(courseDate).length > 0
+        },
+        async refreshWebUntisCourseStatus(courseId) {
+            if (Number(this.selected_course?.id) !== courseId) return
+
+            const refreshed = await this.courseStore.loadCourseDetails(courseId, { force: true })
+            if (!refreshed && Number(this.selected_course?.id) === courseId) {
+                this.notificationStore.notify({ type: 'warning', message: 'Der WebUntis-Status ist gespeichert. Bitte die Kursansicht neu laden.' })
             }
         },
         async loadCourseTableData(courseId = this.selected_course?.id, forceReload = false) {
@@ -9339,6 +9379,12 @@ export default {
     padding-block-start: calc(var(--course-table-date-view-switch-height) + 4px);
 }
 
+.course-table-date-attendance-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
 .course-table-date-attendance-summary {
     color: #475569;
     font-size: 0.72rem;
@@ -10002,6 +10048,36 @@ export default {
 .course-table-content-cell--selected {
     background: #c7d2fe;
     box-shadow: inset 0 0 0 3px #4f46e5;
+}
+
+.course-table-content-cell-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.course-table-content-cell-layout > .course-table-content-cell-icon {
+    justify-self: center;
+}
+
+.course-table-content-cell:has(> .course-table-content-status) {
+    position: relative;
+}
+
+.course-table-content-cell:has(> .course-table-content-status) > .course-table-content-cell-layout {
+    padding-inline-end: 25px;
+}
+
+.course-table-panel--v4 .course-table-content-cell:has(> .course-table-content-status) .course-table-content-cell-preview {
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+}
+
+.course-table-content-cell > .course-table-content-status {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 7px;
 }
 
 .course-table-content-cell-icon {

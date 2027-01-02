@@ -34,11 +34,23 @@ class WebUntisStoffService
         return $this->runBrowser($user, $schoolUrl, [...$scope, 'login' => $login, 'checkOnly' => $checkOnly], '--absence-report', progress: $progress);
     }
 
+    public function readOpenLessons(User $user, string $schoolUrl, #[\SensitiveParameter] ?array $login = null): array
+    {
+        return $this->runBrowser($user, $schoolUrl, ['login' => $login], '--open-lessons');
+    }
+
+    public function readCourseStatus(User $user, string $schoolUrl, array $scopes, #[\SensitiveParameter] ?array $login = null, bool $includeOpenEntries = false): array
+    {
+        return $this->runBrowser($user, $schoolUrl, compact('scopes', 'login', 'includeOpenEntries'), '--course-status');
+    }
+
     private function runBrowser(User $user, string $schoolUrl, #[\SensitiveParameter] array $input, ?string $mode, ?string $socket = null, ?Closure $progress = null): array
     {
         $appData = getenv('LOCALAPPDATA');
         $report = $mode === '--absence-report';
-        $online = $mode !== null && ! $report;
+        $openLessons = $mode === '--open-lessons';
+        $courseStatus = $mode === '--course-status';
+        $online = $mode !== null && ! $report && ! $openLessons && ! $courseStatus;
         $root = ! $online && PHP_OS_FAMILY === 'Windows' && is_string($appData)
             ? $appData.'/Schooltool/WebUntisStoff'
             : storage_path('app/private/webuntis-stoff');
@@ -92,9 +104,12 @@ class WebUntisStoffService
                     }
                 });
             } catch (ProcessTimedOutException) {
-                return ['ok' => false, 'message' => $report
-                    ? 'WebUntis hat den Bericht nicht rechtzeitig geliefert. Bitte erneut versuchen.'
-                    : 'WebUntis hat die Übertragung nicht rechtzeitig bestätigt. Bitte erneut versuchen.'];
+                return ['ok' => false, 'message' => match (true) {
+                    $openLessons => 'WebUntis hat die offenen Stunden nicht rechtzeitig geliefert. Bitte erneut versuchen.',
+                    $courseStatus => 'WebUntis hat den Kursstatus nicht rechtzeitig geliefert. Bitte erneut versuchen.',
+                    $report => 'WebUntis hat den Bericht nicht rechtzeitig geliefert. Bitte erneut versuchen.',
+                    default => 'WebUntis hat die Übertragung nicht rechtzeitig bestätigt. Bitte erneut versuchen.',
+                }];
             } catch (RuntimeException) {
                 return ['ok' => false, 'message' => 'Der WebUntis-Browser konnte nicht gestartet werden.'];
             } finally {
@@ -103,6 +118,24 @@ class WebUntisStoffService
 
             $result = json_decode($process->getOutput(), true);
             if ($process->isSuccessful() && ($result['ok'] ?? null) === true) {
+                if ($courseStatus) {
+                    $openEntries = $result['openEntries'] ?? null;
+                    if (is_array($result['statuses'] ?? null) && (! $input['includeOpenEntries']
+                        || (is_string($openEntries['from'] ?? null) && is_array($openEntries['headers'] ?? null)
+                            && is_array($openEntries['rows'] ?? null)))) {
+                        return ['ok' => true, 'statuses' => $result['statuses'], 'openEntries' => $openEntries];
+                    }
+
+                    return ['ok' => false, 'message' => 'WebUntis hat keine lesbaren Kursstatus geliefert.'];
+                }
+                if ($openLessons) {
+                    if (is_string($result['from'] ?? null) && is_array($result['headers'] ?? null) && is_array($result['rows'] ?? null)) {
+                        return ['ok' => true, 'from' => $result['from'], 'headers' => $result['headers'], 'rows' => $result['rows']];
+                    }
+
+                    return ['ok' => false, 'message' => 'WebUntis hat keine lesbare Stundenliste geliefert.'];
+                }
+
                 if ($report && isset($input['decisions'])) {
                     return [
                         'ok' => true,
@@ -126,7 +159,7 @@ class WebUntisStoffService
                     'status' => ($result['status'] ?? null) === 'login_required' ? 'login_required' : 'failed',
                     'message' => $result['message'],
                 ];
-                if ($report && $failure['status'] === 'login_required'
+                if (($report || $openLessons || $courseStatus) && $failure['status'] === 'login_required'
                     && is_string($result['publicKey'] ?? null) && is_string($result['privateKey'] ?? null)) {
                     $failure['publicKey'] = $result['publicKey'];
                     $failure['privateKey'] = $result['privateKey'];

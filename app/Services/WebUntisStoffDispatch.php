@@ -7,6 +7,7 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseDate;
 use App\Models\TeachingSchoolHour;
 use App\Models\User;
+use App\Support\WebUntisTopic;
 use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Bus;
@@ -24,8 +25,7 @@ class WebUntisStoffDispatch
     {
         $course = $date->teachingCourse;
         abort_unless($course instanceof TeachingCourse, 409);
-        $hours = array_values(array_unique(array_diff(array_map('intval', $date->hours ?? []), $date->cancelledHours())));
-        sort($hours);
+        $hours = $date->activeHours();
         abort_if(array_intersect(['free', 'entfaellt'], $date->status ?? []) || $hours === [], 422,
             'Für diesen Termin gibt es keine reguläre Stunde zur Übertragung.');
 
@@ -46,14 +46,12 @@ class WebUntisStoffDispatch
         $url = config('services.webuntis.schools', [])[$code] ?? null;
         abort_unless(is_string($url), 422, 'Für die Schule dieses Kurses ist kein WebUntis-Ziel eingerichtet.');
 
-        $formatted = preg_replace('/<br\s*\/?>|<\/(?:div|h[1-6]|li|p|pre|blockquote)>/i', "\n", $date->content);
-        $text = html_entity_decode(strip_tags($formatted ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $lesson = [
             'title' => $course->title,
             'classes' => $course->classes ?? [],
             'date' => $date->date?->format('Y-m-d'),
             'periods' => $periods,
-            'text' => trim(preg_replace('/\n{3,}/', "\n\n", str_replace("\u{00a0}", ' ', $text)) ?? ''),
+            'text' => WebUntisTopic::plainText($date->content),
         ];
 
         return [

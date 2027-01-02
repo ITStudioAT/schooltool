@@ -180,12 +180,13 @@ describe('Teaching page navigation', () => {
         expect(items.map((item: { key: string }) => item.key)).toEqual([
             'overview',
             'search',
+            'webuntis',
             'curricula',
             'reports',
             'settings',
             'display',
         ])
-        expect(items.slice(0, 2).map((item: { label: string }) => item.label)).toEqual(['Unterricht', 'Suche'])
+        expect(items.slice(0, 3).map((item: { label: string }) => item.label)).toEqual(['Unterricht', 'Suche', 'WebUntis'])
         expect(items.find((item: { key: string }) => item.key === 'settings')).toMatchObject({
             icon: 'mdi-cog-outline',
             label: 'Einstellungen',
@@ -211,6 +212,7 @@ describe('Teaching page navigation', () => {
         expect(items.map((item: { key: string }) => item.key)).toEqual([
             'overview',
             'search',
+            'webuntis',
             'curricula',
             'reports',
             'settings',
@@ -595,9 +597,31 @@ describe('Teaching page navigation', () => {
         expect(routerReplace).not.toHaveBeenCalled()
     })
 
+    it('restores Offene Einträge from its URL and puts the default panel into a bare WebUntis URL', () => {
+        const methods = (Teaching as any).methods
+        const ctx = {
+            main_action: 'overview',
+            normalizedSection: methods.normalizedSection,
+            $route: { query: {}, hash: '' },
+            $router: { replace: vi.fn() },
+        }
+
+        methods.syncSection.call(ctx, 'webuntis')
+        expect(ctx.main_action).toBe('webuntis')
+        expect(ctx.$router.replace).toHaveBeenCalledOnce()
+        expect(ctx.$router.replace).toHaveBeenCalledWith({
+            path: '/admin/teaching/webuntis', query: { panel: 'open-entries' }, hash: '',
+        })
+
+        ctx.$route.query = { panel: 'open-entries' }
+        methods.syncSection.call(ctx, 'webuntis')
+        expect(ctx.$router.replace).toHaveBeenCalledOnce()
+    })
+
     it.each([
         ['search', { panel: 'basic' }, { panel: 'basic' }],
         ['reports', { panel: 'basic' }, {}],
+        ['webuntis', { course: '9', panel: 'table' }, { panel: 'open-entries' }],
     ])('switches to %s when unlocked', (section, fromQuery, expectedQuery) => {
         const routerReplace = vi.fn()
         const ctx = {

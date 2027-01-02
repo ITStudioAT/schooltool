@@ -64,6 +64,11 @@ class TeachingCourseController extends Controller
                     'status',
                     'attendance',
                     'attendance_checked',
+                    'webuntis_topic_status',
+                    'webuntis_topic_hashes',
+                    'webuntis_attendance_status',
+                    'webuntis_checked_at',
+                    'webuntis_schedule_key',
                 ])
                 ->withExists('materials')
                 ->orderBy('date')

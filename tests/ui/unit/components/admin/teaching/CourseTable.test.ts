@@ -3853,10 +3853,13 @@ describe('CourseTable hourly cancellation dialog', () => {
 
         try {
             await wrapper.setData({ deadlineNow: Date.parse('2026-10-23T12:00:00Z') })
-            const completedDates = () => wrapper.findAll('.course-table-title-row [role="img"]')
+            const completedDates = () => wrapper.findAll('.course-table-title-row .course-table-date-completed')
                 .map(marker => [marker.element.closest('th')?.dataset.courseDateKey, marker.attributes('aria-label')])
             const expected = [['course-date-1', 'Unterrichtsfrei'], ['course-date-2', 'Unterricht entfällt']]
             expect(completedDates()).toEqual(expected)
+            const webUntisDates = wrapper.findAll('.course-table-title-row [aria-label^="WebUntis · Anwesenheit:"]')
+                .map(marker => marker.element.closest('th')?.dataset.courseDateKey)
+            expect(webUntisDates).toEqual([])
             const attendanceLabels = wrapper.findAll('.course-table-date-attendance-summary [aria-hidden="true"]')
             expect(attendanceLabels.map(label => [label.element.closest('th')?.dataset.courseDateKey, label.text()]))
                 .toEqual([['course-date-2', '-']])
@@ -3864,6 +3867,63 @@ describe('CourseTable hourly cancellation dialog', () => {
             useAdminStore().config = { user: { teaching_show_attendance: false } } as never
             await flushPromises()
             expect(completedDates()).toEqual(expected)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows the saved WebUntis attendance in the column header and the saved topic in the Stoff cell', async () => {
+        const { wrapper, courses, date } = mountCancellationTable()
+        courses.selected_course = {
+            id: 18,
+            students_info: [{ id: 10, last_name: 'Test' }],
+            course_dates: [{
+                ...date,
+                attendance_checked: true,
+                webuntis_topic_status: 'entered',
+                webuntis_attendance_status: 'missing',
+                webuntis_checked_at: '2026-10-12T15:00:00Z',
+            }],
+        } as never
+
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-12T12:00:00Z') })
+            await flushPromises()
+            const dateHeader = wrapper.get('th[data-course-date-key="course-date-1"]')
+            const attendanceLine = dateHeader.get('.course-table-date-attendance-line')
+            expect(attendanceLine.get('.course-table-date-attendance-summary').text()).toContain('1/1')
+            expect(attendanceLine.find('[role="img"][aria-label^="WebUntis · Anwesenheit: offen"]').exists()).toBe(true)
+            expect(wrapper.find('.course-table-content-cell').exists()).toBe(false)
+
+            await wrapper.setProps({ view: 'entries' })
+            expect(wrapper.get('.course-table-content-cell').find('[role="img"][aria-label^="WebUntis · Stoff: eingetragen"]').exists())
+                .toBe(true)
+            expect(wrapper.find('[role="img"][aria-label^="WebUntis · Anwesenheit:"]').exists()).toBe(false)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it.each(['entries', 'attendance'] as const)('shows no WebUntis status for tomorrow in %s until midnight in Vienna', async (view) => {
+        const { wrapper, courses, date } = mountCancellationTable()
+        courses.selected_course = {
+            id: 18,
+            students_info: [{ id: 10, last_name: 'Test' }],
+            course_dates: [{
+                ...date,
+                webuntis_topic_status: 'entered',
+                webuntis_attendance_status: 'entered',
+            }],
+        } as never
+
+        try {
+            await wrapper.setProps({ view })
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-11T21:59:59Z') })
+            const icon = () => wrapper.find('[role="img"][aria-label^="WebUntis ·"]')
+            expect(icon().exists()).toBe(false)
+
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-11T22:00:00Z') })
+            expect(icon().attributes('aria-label')).toContain(view === 'entries' ? 'Stoff: eingetragen' : 'Anwesenheit: eingetragen')
         } finally {
             wrapper.unmount()
         }

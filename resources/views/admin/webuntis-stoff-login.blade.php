@@ -10,6 +10,10 @@
     @endunless
 </head>
 <body>
-    <div id="webuntis-stoff-login" data-course-date-id="{{ $courseDateId }}" data-operation="{{ $operation }}"></div>
+    @if($openLessons ?? false)
+        <div id="webuntis-stoff-login" data-purpose="open-lessons" data-course-id="{{ $courseId ?? '' }}"></div>
+    @else
+        <div id="webuntis-stoff-login" data-course-date-id="{{ $courseDateId }}" data-operation="{{ $operation }}"></div>
+    @endif
 </body>
 </html>

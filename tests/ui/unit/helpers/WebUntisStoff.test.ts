@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import assert from 'node:assert/strict';
-import { constants, generateKeyPairSync, publicEncrypt } from 'node:crypto';
+import { constants, createHash, generateKeyPairSync, publicEncrypt } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -9,9 +9,11 @@ import { join } from 'node:path';
 import { test } from 'vitest';
 
 const require = createRequire(import.meta.url);
+const { readOpenLessons } = require('../../../../scripts/webuntis-open-lessons.cjs');
+const { statusForDate } = require('../../../../scripts/webuntis-course-status.cjs');
 const {
     connectToWebUntis, findLessonTargets, loadPlaywright, loginAction, rememberOnlineSession, restoreOnlineSession,
-    transferTopic, validateTransfer, weekStartFromLabel, weeksToPress,
+    transferTopic, validateTransfer, webUntisTarget, weekStartFromLabel, weeksToPress,
 } = require('../../../../scripts/local-webuntis-stoff.cjs');
 
 test('calculates the arrow direction across the end of the year and rejects invalid weeks and dates', () => {
@@ -43,6 +45,126 @@ const sampleEntry = {
     position2: [sampleClass],
 };
 const entriesFor = (...entries) => ({ days: [{ date: mockTarget.date, gridEntries: entries }] });
+
+test('keeps WebUntis topic and attendance statuses separate across the periods of a course date', () => {
+    const normalize = (label?: string) => label?.replaceAll('-', '').toUpperCase() ?? '';
+    const lesson = {
+        date: '2027-01-12',
+        subject: 'FACH',
+        groupedSubject: 'FACH2',
+        classes: new Set(['1X']),
+        periods: [{ start: '08:40', end: '09:30' }, { start: '09:35', end: '10:25' }],
+    };
+    const first = {
+        date: 20270112, startTime: 840, endTime: 930, topic: 'Erfasst', absChecked: false,
+        classes: [{ el: { nameShort: '1-X' } }], subject: { el: { nameShort: 'FACH2' } },
+    };
+    const second = { ...first, startTime: 935, endTime: 1025, topic: null, absChecked: true };
+    const otherClass = { ...first, classes: [{ el: { nameShort: '2-X' } }] };
+    const topicHashes = [createHash('sha256').update('Erfasst').digest('hex')];
+
+    assert.deepEqual(statusForDate(lesson, [first, second, otherClass], true, normalize), {
+        topic: 'partial', attendance: 'partial', topicHashes,
+    });
+    assert.deepEqual(statusForDate(lesson, [first, { ...second, topic: 'Erfasst', absChecked: null }], true, normalize), {
+        topic: 'entered', attendance: 'missing', topicHashes,
+    });
+    assert.deepEqual(statusForDate(lesson, [first, second], false, normalize), {
+        topic: 'partial', attendance: null, topicHashes,
+    });
+    assert.deepEqual(statusForDate(lesson, [first, { ...first }, second], true, normalize), {
+        topic: null, attendance: null, topicHashes: [],
+    });
+    assert.deepEqual(statusForDate(lesson, [{ ...first, hasAbsences: true }, { ...second, absChecked: false }], true, normalize), {
+        topic: 'partial', attendance: 'partial', topicHashes,
+    });
+
+    const reportLesson = { ...lesson, periods: lesson.periods.map((period, index) => ({ ...period, hour: index + 2 })) };
+    const schooltoolHash = createHash('sha256').update('SchooltoolText').digest('hex');
+    const report = statusForDate(reportLesson, [
+        { ...first, topic: 'Erfasst\nText' },
+        { ...second, topic: 'Erfasst Text' },
+    ], true, normalize, schooltoolHash);
+    assert.deepEqual(report.topicVariants, [{ text: 'Erfasst\nText', hours: [2, 3] }]);
+    const sameText = statusForDate(reportLesson, [
+        { ...first, topic: 'Schooltool - Text\n\n' }, second,
+    ], true, normalize, schooltoolHash);
+    assert.deepEqual(sameText.topicVariants, []);
+});
+
+test('reads the open periods from the schoolyear start and rejects an incomplete rendered list', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const page = await browser.newPage();
+    const { origin } = mockTarget;
+    const api = '/WebUntis/api/rest/view/v1/classreg/open-periods';
+    const from = '2026-09-07';
+    let returnedIds = [1, 2];
+
+    try {
+        await page.route('**/*', route => {
+            const path = new URL(route.request().url()).pathname;
+            if (path === api + '/meta') {
+                return route.fulfill({ json: { schoolYear: { start: from, end: '2027-07-11' } } });
+            }
+            if (path === api) {
+                const scope = route.request().postDataJSON();
+                const ids = scope.dateRange.start === from ? returnedIds : [];
+                return route.fulfill({ json: { periods: ids.map(id => ({ period: { id } })), total: 188 } });
+            }
+            const pages: Record<string, string> = {
+                '/': '<a href="#" onclick="this.nextElementSibling.hidden=false;return false">Klassenbuch</a>'
+                    + '<a href="/open-periods" hidden>Offene Stunden</a>',
+                '/open-periods': `
+                    <h2>Offene Stunden</h2>
+                    <div class="page-header-date-picker">
+                        <div role="dropdown-container-layer" onclick="this.querySelector('span').hidden=false">
+                            Zeitraum <span hidden onclick="loadPeriods('${from}')">Beginn des Schuljahres</span>
+                        </div>
+                    </div>
+                    <table>
+                        <thead><tr><th></th><th>Datum</th><th>Lehrstoff</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                    <script>
+                        fetch('${api}/meta');
+                        async function loadPeriods(start) {
+                            const response = await fetch('${api}', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    filter: 'TOPIC_OR_ABSENCE_OPEN', dateRange: { start, end: '2027-01-02' },
+                                }),
+                            });
+                            const { periods } = await response.json();
+                            if (periods.length) document.querySelector('tbody').innerHTML =
+                                '<tr data-row-key="1"><td></td><td>07.09.2026</td><td>Offen</td></tr>'
+                                + '<tr data-row-key="2"><td></td><td>08.09.2026</td><td>Erfasst</td></tr>';
+                        }
+                        loadPeriods('2026-12-28');
+                    </script>`,
+            };
+            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[path] });
+        });
+
+        await page.goto(origin);
+        assert.deepEqual(await readOpenLessons(page, { origin }), {
+            from,
+            headers: ['Datum', 'Lehrstoff'],
+            rows: [['07.09.2026', 'Offen'], ['08.09.2026', 'Erfasst']],
+        });
+
+        returnedIds = [1, 2, 3];
+        await page.goto(origin);
+        await assert.rejects(readOpenLessons(page, { origin }), /incomplete/);
+
+        returnedIds = [];
+        await page.goto(origin);
+        assert.deepEqual(await readOpenLessons(page, { origin }), { from, headers: [], rows: [] });
+    } finally {
+        await browser.close();
+    }
+}, 15_000);
 
 test('prefers the WebUntis subject for the course group and excludes another group', () => {
     const groupEntry = (group: number, id: number) => ({
@@ -125,6 +247,11 @@ test('asks for an interactive WebUntis login only when the isolated profile is s
     } finally {
         await browser.close();
     }
+});
+
+test('uses the neutral school address for background login', () => {
+    const target = webUntisTarget(`${sampleSchool}&login=1#lesson`, { neutral: true });
+    assert.equal(target.loginUrl, sampleSchool);
 });
 
 test('relays encrypted login input and carries a session cookie into the next browser context', async () => {
